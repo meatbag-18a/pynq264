@@ -1,0 +1,33 @@
+# FPGA build outputs
+build/
+*.json.netlist
+*.fasm
+*.frames
+*.bit
+*.bin
+!vendor/**
+
+# Simulation
+sim_build/
+__pycache__/
+*.vcd
+*.fst
+results.xml
+.pytest_cache/
+
+# Software builds
+target/
+*.o
+*.elf
+*.map
+
+# Captures / large media
+captures/
+*.ts
+*.mkv
+*.mp4
+
+# Editors / OS
+*.swp
+*~
+.DS_Store
