@@ -29,6 +29,6 @@ HDMI video mirror on a **PYNQ-Z1** (Zynq XC7Z020):
 | `boot/` | U-Boot SPL configuration, device tree, SD-image assembly |
 | `sw/pump/` | Bare-metal Cortex-A9 application (GEM, UDP, MPEG-TS mux, rate control, control port) |
 | `sw/mirrorctl/` | PC tool (Rust) |
-| `tools/` | Pinned toolchain container and helper scripts |
+| `pynq/` | Pinned toolchain: Debian package versions, source submodules at fixed commits, `install.sh` / `env.sh` |
 
 Directories are created as each phase starts.

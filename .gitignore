@@ -31,3 +31,7 @@ captures/
 *.swp
 *~
 .DS_Store
+
+# Pinned toolchain build output
+pynq/opt/
+pynq/src/**/build/

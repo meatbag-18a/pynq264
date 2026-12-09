@@ -29,7 +29,8 @@ re-open a decision there without the user asking.
 - **Vendored code** goes under `vendor/<name>/`, unmodified, with a README
   giving source URL, commit, checksum and licence. Local changes go in
   separate files or as patches.
-- Builds are reproducible from a pinned toolchain container (`tools/`).
+- **No Docker or other containers.** Tool versions are pinned in `pynq/`
+  (`debs.txt`, submodules at fixed commits, `install.sh`).
 
 ## Fixed parameters (from PLAN.md)
 - Board IP `192.168.1.254/24`. Control UDP port 5000. Stream port 5004
@@ -43,8 +44,8 @@ re-open a decision there without the user asking.
   flagged per frame.
 
 ## Environment notes
-- Dev host is a Qubes OS VM. The PYNQ-Z1's USB (JTAG/UART) has to be
-  attached to this qube (`qvm-usb attach`).
-- Receiving the board's UDP stream in a qube needs inbound forwarding
-  through sys-net/sys-firewall, or a NIC assigned to a dedicated qube. See
-  `docs/phase0.md`.
+- Dev machine: a Debian 13 AppVM. Its root filesystem resets on reboot, so
+  rerun `pynq/install.sh`, then `source pynq/env.sh`.
+- `mirrorctl` runs on a different PC, the recording machine.
+- Private project: there's no licensing work to do.
+- **Never rename, delete or force-push git branches** unless the user asks.

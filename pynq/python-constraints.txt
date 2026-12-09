@@ -1,0 +1,18 @@
+# pip constraints for the toolchain venv (pynq/opt/venv).
+# install.sh passes this file via PIP_CONSTRAINT, so every pip install,
+# including the ones openXC7's builder functions run, is held to these versions.
+#
+# Top-level pins (PyPI versions as of 2026-12-09):
+pip==26.3
+setuptools==84.2.1
+wheel==0.48.0
+cython==3.3.2
+cocotb==2.1.0
+pytest==9.2.0
+yapf==0.24.0
+#
+# prjxray's requirements.txt (intervaltree, numpy, scipy, sympy, textx, ...) is
+# unpinned upstream. After the first successful build, run
+#   pynq/install.sh freeze
+# to record every installed version in python-constraints.lock. From then on
+# install.sh uses the lock file in preference to this one.

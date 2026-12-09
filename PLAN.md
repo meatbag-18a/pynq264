@@ -190,7 +190,8 @@ send it to this PC.
   mode uses a simple documented UDP protocol (`docs/protocol.md`).
 - Reception, decoding (CharLS), tile stitching, display and recording are
   handled by `mirrorctl` (§4a).
-- Open RTL to study (check licences before reusing any code):
+- Open RTL to study or reuse (private project, so licences don't restrict
+  reuse):
   WangXuan95/FPGA-JPEG-LS-encoder (GPL-3.0; supports NEAR),
   WangXuan95/UH-JLS, and hpcn-uam/LOCO-ANS-HW-coder.
 
@@ -369,6 +370,7 @@ This design does not implement or circumvent HDCP. Use sources without HDCP.
 | Simulation | Verilator + cocotb; GHDL for hardh264 (or a mixed-language flow via GHDL → Verilog netlist) |
 | Reference models | ffmpeg/libavcodec (H.264 decode, PSNR/SSIM/VMAF), x264 (quality baseline), CharLS (JPEG-LS bit-exact check) |
 | JTAG / debug | openFPGALoader, OpenOCD |
+| Toolchain pinning | `pynq/`: Debian `package=version` list, submodules at fixed commits (yosys v0.71, openXC7 nextpnr/prjxray/prjxray-db as pinned by openXC7's toolchain-installer, ghdl-yosys-plugin, U-Boot v2026.10), `install.sh`. No containers. |
 | Boot | U-Boot SPL + vendored ps7_init |
 | PS software | `arm-none-eabi-gcc`, bare metal |
 | PC tools | `mirrorctl` (Rust): control + receive + record, using CharLS and ffmpeg (libx265, FFV1, FLAC); VLC/mpv for live view |
@@ -536,7 +538,6 @@ network loss), latency measurement, docs.
 | Logic or BRAM too tight for both modes | Mode switch needs a PL reload | Two-bitstream fallback (§4). |
 | A9 packet rate for mode B | Lower mode B throughput | Move header generation into the PL. |
 | Vendored ps7_init errors | Boot/DDR issues | Memtest. Cross-check against UG585. Regenerate once with Vivado as a last resort. |
-| H.264 patents | Licensing | Personal, non-commercial project. Some H.264 patents are still in force: check before any distribution. |
 | HDCP sources | No video | Documented limitation. |
 
 ---

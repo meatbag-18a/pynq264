@@ -9,53 +9,22 @@ done yet.
 - ≥ 900 Mb/s UDP from the board;
 - the SERDES/MMCM spike runs at 742.5 MHz.
 
-## 0. Decisions needed before writing code
-- [ ] **Project licence.**
-  - Vendored ps7_init is MIT-style and hardh264 is BSD-style. Both are
-    compatible with anything.
-  - Reusing WangXuan95's GPL-3.0 JPEG-LS code would force GPL-3.0 on the
-    whole project. Otherwise MIT, BSD-2 or Apache-2.0 are all open.
-- [ ] Branch naming: the repo is on `master`, and tooling expects `main` for
-  PRs. Rename it if a remote will be added.
+## 1. Toolchain (this machine)
+Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
+`debs.txt`, sources as submodules, built into `pynq/opt` by
+`pynq/install.sh`.
 
-## 1. Host environment (this machine)
-State found on 2026-12-09:
-
-| Tool | Status |
-|---|---|
-| python3, docker, ffmpeg, vlc | present |
-| ffmpeg: libx265, ffv1, flac encoders; jpegls, s302m decoders | present |
-| yosys, nextpnr-xilinx, prjxray tools, ghdl + ghdl-yosys-plugin | **missing** |
-| openFPGALoader, openocd, arm-none-eabi-gcc, dtc, mkimage | **missing** |
-| verilator, iverilog, cocotb | **missing** |
-| cargo/rustc (for mirrorctl) | **missing** |
-
-- [ ] **Toolchain container** `tools/Dockerfile`, pinned by digest or
-  commit. It contains:
-  - FPGA flow: yosys, nextpnr-xilinx, prjxray + prjxray-db (xc7z020),
-    ghdl + ghdl-yosys-plugin;
-  - simulation: verilator, iverilog, cocotb;
-  - ARM side: `arm-none-eabi-gcc`, `arm-linux-gnueabihf-gcc` for U-Boot,
-    dtc, mkimage (u-boot-tools);
-  - board access: openFPGALoader, openocd.
-  - Candidate base: the openXC7 container (`regymm/openxc7`, as used in the
-    Mender write-up). Extend it rather than build everything from source.
-- [ ] Rust toolchain (rustup) on the host for `mirrorctl`. ffmpeg is already
-  present.
-- [ ] **Qubes USB:** attach the PYNQ-Z1's FTDI (JTAG + UART) to this qube
-  with `qvm-usb attach`. Confirm openFPGALoader sees the chain (ARM DAP +
-  xc7z020 TAP) and the UART enumerates as `/dev/ttyUSB1`.
-- [ ] **Qubes networking for 240–900 Mb/s UDP:** decide how the board's
-  stream reaches the recording qube:
-  - (a) Assign a physical NIC (or a USB-Ethernet adapter you already own)
-    directly to a dedicated qube via PCI/USB passthrough, and connect the
-    board point-to-point on 192.168.1.0/24. **Recommended:** no NAT and full
-    throughput.
-  - (b) Forward UDP 5004 (and the replies on 5000) through sys-net →
-    sys-firewall → AppVM. Measure the throughput: Qubes' inter-VM
-    networking may struggle near 900 Mb/s (mode B).
-  - Whichever is chosen, the PC side needs an address on 192.168.1.0/24,
-    e.g. 192.168.1.10.
+- [ ] Make room on `/home`: about 6 GB needed, 4.6 GB free as of
+  2026-12-09.
+- [ ] First `pynq/install.sh` run. Fix whatever the untested build trips
+  over, then `pynq/install.sh freeze` and commit the pip lock file.
+- [ ] Sanity checks:
+  - `yosys -V` (0.71);
+  - `yosys -m ghdl -p 'help ghdl'`;
+  - `nextpnr-xilinx --help`;
+  - `fasm2frames --help`;
+  - `openFPGALoader --detect` with the board attached (should show the ARM
+    DAP + xc7z020).
 
 ## 2. Board facts to verify (PYNQ-Z1 schematic, UG585)
 - [ ] HDMI IN and OUT TMDS pins, banks, and the HPD/DDC/CEC pins. The
@@ -92,7 +61,7 @@ State found on 2026-12-09:
   of Phase 6.)
 
 ## 4. Boot chain
-- [ ] U-Boot (current mainline) `xilinx_zynq_virt_defconfig`, PYNQ device
+- [ ] U-Boot (pinned `pynq/src/u-boot`, v2026.10) `xilinx_zynq_virt_defconfig`, PYNQ device
   tree (from the flokli/pynq patch set, rebased), and SPL with the vendored
   `ps7_init_gpl.c`.
 - [ ] SD card layout: FAT partition with `boot.bin` (SPL) + `u-boot.img`
@@ -115,7 +84,7 @@ State found on 2026-12-09:
   keepalive).
 
 ## 6. Done = Phase 0 exit
-- [ ] `make sdimage` (inside the container) builds everything from a clean
-  checkout.
+- [ ] `make sdimage` (with `pynq/env.sh` sourced) builds everything from a
+  clean checkout.
 - [ ] Results recorded in `docs/phase0-results.md`: primitive support,
   timing, UDP throughput, memtest.

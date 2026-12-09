@@ -1,0 +1,35 @@
+[submodule "pynq/src/toolchain-installer"]
+	path = pynq/src/toolchain-installer
+	url = https://github.com/openXC7/toolchain-installer.git
+	shallow = true
+	ignore = dirty
+[submodule "pynq/src/yosys"]
+	path = pynq/src/yosys
+	url = https://github.com/YosysHQ/yosys.git
+	shallow = true
+	ignore = dirty
+[submodule "pynq/src/nextpnr"]
+	path = pynq/src/nextpnr
+	url = https://github.com/openXC7/nextpnr.git
+	shallow = true
+	ignore = dirty
+[submodule "pynq/src/prjxray"]
+	path = pynq/src/prjxray
+	url = https://github.com/openXC7/prjxray.git
+	shallow = true
+	ignore = dirty
+[submodule "pynq/src/prjxray-db"]
+	path = pynq/src/prjxray-db
+	url = https://github.com/openXC7/prjxray-db.git
+	shallow = true
+	ignore = dirty
+[submodule "pynq/src/ghdl-yosys-plugin"]
+	path = pynq/src/ghdl-yosys-plugin
+	url = https://github.com/ghdl/ghdl-yosys-plugin.git
+	shallow = true
+	ignore = dirty
+[submodule "pynq/src/u-boot"]
+	path = pynq/src/u-boot
+	url = https://github.com/u-boot/u-boot.git
+	shallow = true
+	ignore = dirty
