@@ -14,14 +14,15 @@ HDMI video mirror on a **PYNQ-Z1** (Zynq XC7Z020):
 
 **Status:** planning complete; implementation has not started. See
 [PLAN.md](PLAN.md) for the design, phases and decisions, and
-[docs/phase0.md](docs/phase0.md) for the first implementation steps.
+[docs/phases/](docs/phases/README.md) for the implementation phases
+(currently Phase 0).
 
 ## Repository layout (planned)
 
 | Path | Contents |
 |---|---|
 | `PLAN.md` | Design, phased plan, decisions log |
-| `docs/` | Phase checklists, `protocol.md` (mode B / control protocol), measurements |
+| `docs/` | `phases/` (one file per phase, with checklist and results), `protocol.md` (control / mode B protocol) |
 | `vendor/` | Third-party code, unmodified, with provenance notes (`vendor/ps7_init/`, later hardh264 etc.) |
 | `rtl/` | Verilog/SystemVerilog (Yosys-compatible) for the PL |
 | `constraints/` | PYNQ-Z1 pin and timing constraints (XDC subset that nextpnr-xilinx understands) |

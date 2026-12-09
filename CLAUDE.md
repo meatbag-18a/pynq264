@@ -1,7 +1,9 @@
 # Project conventions
 
 Read `PLAN.md` first. Its decisions log (§13) is authoritative; don't
-re-open a decision there without the user asking.
+re-open a decision there without the user asking. Implementation phases
+are in `docs/phases/` (index: `docs/phases/README.md`). Tick checklist
+items and update a phase's status as work lands.
 
 ## Hard constraints
 - **Board: PYNQ-Z1** (XC7Z020-1CLG400C). **No additional hardware

@@ -1,7 +1,18 @@
-# Phase 0 checklist: platform and boot chain
+# Phase 0: Platform and boot chain
 
-This expands PLAN.md §11 Phase 0 into concrete steps. Nothing here has been
-done yet.
+**Goal:** get the PYNQ-Z1 booting our own code with no Vivado and no
+Linux:
+- an open-source FPGA build flow that produces working bitstreams;
+- a boot chain (U-Boot SPL + vendored ps7_init) that brings up DDR and
+  loads the PL;
+- a bare-metal ARM program that talks over UART and Gigabit Ethernet.
+
+It also proves that the open toolchain handles the fast I/O primitives that
+HDMI needs, before any real RTL is written.
+
+**Depends on:** nothing. This is the first phase.
+**Status:** in progress. The toolchain (§1) is built; everything else is
+open.
 
 **Exit criteria:**
 - reproducible build from source to SD image, with no Vivado;
@@ -86,5 +97,5 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
 ## 6. Done = Phase 0 exit
 - [ ] `make sdimage` (with `pynq/env.sh` sourced) builds everything from a
   clean checkout.
-- [ ] Results recorded in `docs/phase0-results.md`: primitive support,
+- [ ] Results recorded in `docs/phases/00-results.md`: primitive support,
   timing, UDP throughput, memtest.

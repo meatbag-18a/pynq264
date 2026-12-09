@@ -419,110 +419,23 @@ and `TMDS_33` at 742.5 MHz.
 
 ## 11. Phased plan
 
-Each phase ends with a demonstrable result. Every RTL block is simulated
-before it goes on hardware.
+Each phase has its own file under [`docs/phases/`](docs/phases/README.md),
+with goal, dependencies, step checklist and exit criteria. Summary:
 
-### Phase 0: Platform and boot chain
-- Build openXC7 and ghdl-yosys-plugin. JTAG blinky, then a blinky with
-  `PS7` instantiated.
-- U-Boot SPL with the vendored ps7_init. SD boot, DDR memtest,
-  cross-check against UG585 and the schematic.
-- SPL loads the bitstream and runs a bare-metal "hello" over UART.
-- Bare-metal GEM at 192.168.1.254: ping, then ≥ 900 Mb/s UDP with
-  zero-copy descriptors.
-- SERDES/IDELAY/MMCM spike at 742.5 MHz.
-- **Exit:** reproducible build from source to SD image, with no Vivado.
-
-### Phase 1: HDMI output
-Test pattern at 720p60, then 1080p60, plus data islands carrying a test tone.
-
-### Phase 2: HDMI input
-EDID/HPD, clock recovery, IDELAY eye-centring, alignment, deskew, decode,
-error counters. **Go/no-go for 1080p60 input.**
-
-### Phase 3: Passthrough
-Symbol-level repeater, robust to unplugging and mode changes. A 1080p60
-mirror with audio.
-
-### Phase 4: Data-island and audio decode
-TERC4/BCH/packet parsing → LPCM with PTS. Bit-exact against a known source.
-
-### Phase 5: Capture plumbing and MPEG-TS
-- DDR rings, index FIFO, PTS counter, PS mux framework.
-- MPEG-TS muxer on the PS with audio only (SMPTE 302M).
-- Record it with ffmpeg and verify the audio is bit-exact.
-- Control port v1, and `mirrorctl` v1 (status/set/start/stop, record audio).
-- **Exit:** a lossless audio stream recorded on the PC, in a standard
-  container.
-
-### Phase 6: hardh264 evaluation (simulation first) ← key go/no-go
-- Run hardh264 in GHDL on test clips (desktop, game, film/VHS).
-- Decode its output with ffmpeg and check it conforms (decodes cleanly, no
-  errors).
-- Measure:
-  - quality vs bitrate (PSNR/SSIM/VMAF) against x264 baseline;
-  - maximum sustainable bitrate (CAVLC at low QP);
-  - motion search capability;
-  - deblocking presence.
-- Synthesise through GHDL → Yosys → openXC7: resources and Fmax on the -1
-  part.
-- Decide the improvements needed for 1080p30 at good quality. Candidates:
-  larger search range, more intra modes, CAVLC throughput,
-  macroblock-level QP input.
-- **Exit:** a written evaluation, and the go-ahead for 1080p30, possibly
-  with the list of improvements. If hardh264 is unworkable, choose between
-  extending it and writing a new Baseline encoder, informed by what it
-  taught us.
-
-### Phase 7: H.264 1080p30 on hardware
-- Frame-rate selection, colour conversion, raster→MB buffer, frame-store
-  DMA, NAL writer.
-- PS: SPS/PPS/VUI, rate control (CBR default / capped VBR, 1–240 Mb/s,
-  default 240), IDR every 10 frames (configurable), SPS/PPS on every IDR, MPEG-TS mux of video + LPCM audio.
-- **Exit:**
-  - 1080p30 H.264 + lossless audio, streamed while the 1080p60 passthrough
-    runs;
-  - recorded with `mirrorctl record` (copy, and x265 at a chosen CRF and
-    bitrate), playable in VLC;
-  - bitrate holds to the target across content;
-  - A/V in sync over a 1-hour recording.
-
-### Phase 8: JPEG-LS mode (lossless / near-lossless)
-- Encoder core (regular + run mode, contexts, Golomb, NEAR), bit-exact
-  against CharLS on the corpus.
-- 4-tile splitter/merger, per-frame NEAR policy, custom UDP protocol.
-- `mirrorctl` mode B: reception, CharLS decode, stitching, FFV1/x265/raw
-  recording.
-- Integrate mode switching: one bitstream if it fits, otherwise two
-  bitstreams with a PCAP reload.
-- **Exit:**
-  - lossless desktop capture at 1080p60;
-  - film/games flagged as NEAR ≤ 2 when needed;
-  - every frame flagged lossless verified bit-exact.
-
-### Phase 9: H.264 quality improvements
-Implement the improvements chosen in Phase 6 (search range, intra modes,
-deblocking, adaptive QP). Re-measure against x264.
-
-### Phase 10: Polish
-Control CLI, robustness (unplug, mode or resolution changes mid-stream,
-network loss), latency measurement, docs.
-
-### Phase 11 (future): H.264 1080p60
-- **Two encoder engines**, each encoding one half of the frame (top/bottom)
-  as its own slice:
-  - motion search restricted to the engine's own region;
-  - deblocking across the slice boundary disabled
-    (`disable_deblocking_filter_idc = 2`) or handled with a shared edge
-    pass.
-  - A slice-aware NAL merger in the PL or PS.
-- Alternative or addition: 2 pixels/clock per engine, or a higher clock
-  where timing allows.
-- Check DDR bandwidth (~1.0 GB/s at 1080p60) against the 16-bit DDR3. Raise
-  the level signalling.
-- **Exit:** 1080p60 H.264 at up to 240 Mb/s alongside the passthrough. At
-  60 fps that's about half the bits per frame of 1080p30 at the same rate,
-  which is still very high quality.
+| # | Phase | Key result |
+|---|---|---|
+| 0 | [Platform and boot chain](docs/phases/00-platform-and-boot.md) | Open toolchain, SPL boot, DDR test, bare-metal GbE ≥ 900 Mb/s, SERDES spike |
+| 1 | [HDMI output](docs/phases/01-hdmi-output.md) | 1080p60 pattern + tone on HDMI OUT |
+| 2 | [HDMI input](docs/phases/02-hdmi-input.md) | Error-free 1080p60 receive (**go/no-go for 1080p60**) |
+| 3 | [Passthrough](docs/phases/03-passthrough.md) | Bit-exact 1080p60 mirror with audio |
+| 4 | [Data-island and audio decode](docs/phases/04-audio-decode.md) | Bit-exact LPCM + PTS |
+| 5 | [Capture plumbing and MPEG-TS](docs/phases/05-capture-plumbing.md) | DDR rings → TS mux → UDP → `mirrorctl` (audio only) |
+| 6 | [hardh264 evaluation](docs/phases/06-hardh264-evaluation.md) | **Go/no-go for mode A** (can run in parallel with 1–5) |
+| 7 | [H.264 1080p30 on hardware](docs/phases/07-h264-1080p30.md) | Mode A working end to end |
+| 8 | [JPEG-LS mode](docs/phases/08-jpegls-mode.md) | Mode B working end to end |
+| 9 | [H.264 quality improvements](docs/phases/09-h264-quality.md) | Closer to x264 quality |
+| 10 | [Polish](docs/phases/10-polish.md) | Robustness, CLI, docs |
+| 11 | [H.264 1080p60 (future)](docs/phases/11-h264-1080p60.md) | Mode A at 1080p60 |
 
 ---
 
