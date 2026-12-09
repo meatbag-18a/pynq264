@@ -16,8 +16,9 @@ The design itself (and the decisions log) is in [PLAN.md](../../PLAN.md).
 | 3 | [Passthrough](03-passthrough.md) | Bit-exact 1080p60 mirror with audio; capture tap | 1, 2 | not started |
 | 4 | [Data-island and audio decode](04-audio-decode.md) | Bit-exact LPCM + PTS, InfoFrames | 3 | not started |
 | 5 | [Capture plumbing and MPEG-TS](05-capture-plumbing.md) | DDR rings, PS TS mux, UDP, control port, `mirrorctl` v1 (audio only) | 0, 4 | not started |
-| 6 | [hardh264 evaluation](06-hardh264-evaluation.md) | Quality/bitrate/resource numbers; **go/no-go for mode A** | 0 (parallel with 1–5) | not started |
-| 7 | [H.264 1080p30 on hardware](07-h264-1080p30.md) | Mode A: H.264 + lossless audio, CBR ≤ 240 Mb/s, `mirrorctl` copy/x265 | 3, 5, 6 | not started |
+| 6 | [hardh264 evaluation](06-hardh264-evaluation.md) | Quality/bitrate/resource numbers; **go/no-go for mode A** | 0 (parallel with 1–5) | **in progress** (interim results: intra-only) |
+| 6b | [hardh264 extensions](06b-hardh264-extensions.md) | Upstream bugs fixed (no deadlock), Intra 16×16, P frames (P_16x16/P_Skip, integer ME), one core for 1080p30 | 6 | not started |
+| 7 | [H.264 1080p30 on hardware](07-h264-1080p30.md) | Mode A: H.264 + lossless audio, CBR ≤ 240 Mb/s, `mirrorctl` copy/x265 | 3, 5, 6, 6b | not started |
 | 8 | [JPEG-LS mode](08-jpegls-mode.md) | Mode B: lossless / NEAR ≤ 2, FFV1/x265 recording | 3, 5, (7) | not started |
 | 9 | [H.264 quality improvements](09-h264-quality.md) | Phase 6's improvement list, re-measured | 6, 7 | not started |
 | 10 | [Polish](10-polish.md) | Robustness, full CLI, latency, docs | 7, 8 | not started |

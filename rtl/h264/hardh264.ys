@@ -1,0 +1,19 @@
+# Read the hardh264 encoder core into yosys: the vendored VHDL entities, as
+# RTLIL from rtl/h264/import_hardh264.sh, plus the Verilog glue.
+# From the repository root:
+#   rtl/h264/import_hardh264.sh && yosys -s rtl/h264/hardh264.ys -p '<synthesis or netlist commands>'
+read_rtlil build/h264/il/h264intra4x4.il
+read_rtlil build/h264/il/h264intra8x8cc.il
+read_rtlil build/h264/il/h264coretransform.il
+read_rtlil build/h264/il/h264invtransform.il
+read_rtlil build/h264/il/h264dctransform.il
+read_rtlil build/h264/il/h264dctransform_together.il
+read_rtlil build/h264/il/h264quantise.il
+read_rtlil build/h264/il/h264dequantise_la2.il
+read_rtlil build/h264/il/h264recon.il
+read_rtlil build/h264/il/h264buffer.il
+read_rtlil build/h264/il/h264cavlc.il
+read_rtlil build/h264/il/h264header.il
+read_rtlil build/h264/il/h264tobytes.il
+read_verilog rtl/h264/h264_intra_core.v
+hierarchy -check -top h264_intra_core

@@ -431,6 +431,7 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 | 4 | [Data-island and audio decode](docs/phases/04-audio-decode.md) | Bit-exact LPCM + PTS |
 | 5 | [Capture plumbing and MPEG-TS](docs/phases/05-capture-plumbing.md) | DDR rings → TS mux → UDP → `mirrorctl` (audio only) |
 | 6 | [hardh264 evaluation](docs/phases/06-hardh264-evaluation.md) | **Go/no-go for mode A** (can run in parallel with 1–5) |
+| 6b | [hardh264 extensions](docs/phases/06b-hardh264-extensions.md) | Bug fixes, Intra 16×16, P frames, single 1080p30 core |
 | 7 | [H.264 1080p30 on hardware](docs/phases/07-h264-1080p30.md) | Mode A working end to end |
 | 8 | [JPEG-LS mode](docs/phases/08-jpegls-mode.md) | Mode B working end to end |
 | 9 | [H.264 quality improvements](docs/phases/09-h264-quality.md) | Closer to x264 quality |
@@ -467,5 +468,10 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 - Network: fixed IP 192.168.1.254/24. Streams to the PC that requests it.
 - PC tool: `mirrorctl`, with `--video copy` and `--video x265` (arbitrary
   CRF or bitrate), plus FFV1 for mode B.
+- Mode A encoder (2026-12-09, after Phase 6 found hardh264 intra-only):
+  extend hardh264 in Phase 6b: fix the upstream bugs (no deadlock
+  permitted), add Intra 16×16 and simple P frames (integer-pel ME,
+  P_16x16 + P_Skip), and make **one core** handle 1080p30 (one slice per
+  frame, up to ~50 % of the LUTs) rather than several slice-parallel cores.
 
 No open questions at the moment.

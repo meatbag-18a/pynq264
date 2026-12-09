@@ -7,18 +7,23 @@ improved. **This is the key go/no-go for the main recording path.**
 
 **Depends on:** Phase 0 toolchain only: GHDL, yosys + ghdl plugin,
 openXC7. It can run in parallel with Phases 1–5.
-**Status:** not started.
+**Status:** in progress. Interim results in [06-results.md](06-results.md):
+hardh264 turned out to be **intra-only** (no inter prediction released);
+Phase 6b extends it.
 
 ## Steps
-- [ ] Vendor hardh264 unmodified under `vendor/hardh264/`, with provenance
+- [x] Vendor hardh264 unmodified under `vendor/hardh264/`, with provenance
   (source, commit/revision, checksum).
-- [ ] GHDL testbench: feed YUV 4:2:0 frames from files, write the Annex B
-  bitstream out.
+- [x] GHDL testbench: feed YUV 4:2:0 frames from files, write the Annex B
+  bitstream out (`sim/hardh264/h264enc_tb.vhd`; plus a cycle-exact
+  Verilator model of the synthesised netlist, `sim/hardh264/verilator/`).
 - [ ] Test corpus (1080p, short clips): desktop/text, game footage,
-  film/camera, VHS-style noisy material.
-- [ ] Conformance: decode every output with ffmpeg, with no errors or
+  film/camera, VHS-style noisy material. (Film, game, VHS-style and
+  synthetic done, under `build/corpus/`; desktop/text still needs a screen
+  capture.)
+- [x] Conformance: decode every output with ffmpeg, with no errors or
   warnings, and check that the decoder's reconstruction matches the
-  encoder's own reconstruction.
+  encoder's own reconstruction (`sim/hardh264/run.py`; bit-exact).
 - [ ] Measure:
   - PSNR/SSIM/VMAF versus bitrate, compared with x264
     `-profile baseline` at the same bitrates;
@@ -27,8 +32,9 @@ openXC7. It can run in parallel with Phases 1–5.
   - motion search range, sub-pixel support, deblocking (present or not),
     intra modes actually used;
   - input format (raster vs macroblock order) and the interface timing.
-- [ ] Synthesis: GHDL → yosys → nextpnr-xilinx for xc7z020-1. Report
+- [x] Synthesis: GHDL → yosys → nextpnr-xilinx for xc7z020-1. Report
   resources (LUT/FF/BRAM/DSP) and Fmax; check 1 pixel/clock at ≥ 65 MHz.
+  (Fmax 116 MHz, but ~860–1,400 CLK2/MB: one core does not reach 1080p30.)
 - [ ] Write `docs/phases/06-results.md`: the numbers above, plus the list
   of improvements needed (search range, intra modes, CAVLC throughput,
   macroblock-level QP input, deblocking) and an effort estimate for each.

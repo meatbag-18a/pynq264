@@ -1,0 +1,257 @@
+# Phase 6b: hardh264 extensions (P frames, Intra 16×16, one 1080p30 core, bug fixes)
+
+**Goal:** turn the vendored hardh264 (intra-only, 3 intra modes, ~860
+CLK2/MB, with upstream bugs; see [06-results.md](06-results.md) and
+[../vendor-bugs.md](../vendor-bugs.md)) into the mode A encoder:
+- **P frames** with simple motion estimation: the equivalent of the
+  held-back hardh264 inter component, with a somewhat larger search;
+- **Intra 16×16** and the matching chroma modes;
+- **one core that encodes 1080p30 by itself**, one slice per frame, up to
+  ~50 % of the device's LUTs;
+- **all upstream bugs fixed, and no deadlock possible.**
+
+Still simulation first: everything is verified in Verilator/GHDL against
+ffmpeg before Phase 7 puts it on the board.
+
+**Depends on:** Phase 6 (toolchain flow, test harness, findings).
+**Status:** not started. Decided 2026-12-09 (user): extend hardh264,
+rather than run several slice-parallel intra-only cores.
+
+## Background: what H.264 Baseline allows
+
+- **Macroblocks are always 16×16.** The largest prediction unit in H.264
+  is the whole macroblock:
+  - intra: **Intra 16×16** (4 modes: vertical, horizontal, DC, plane), with
+    a 4×4 Hadamard transform on the 16 luma DC coefficients;
+  - inter: **P_16x16** (one motion vector) and **P_Skip**.
+
+  Bigger blocks (HEVC's 64×64, AV1's 128×128) do not exist in H.264 and a
+  decoder could not play them. The "bigger" tool H.264 does have is
+  **P_Skip**: a skipped macroblock costs no bits of its own, and a run of
+  skipped macroblocks is coded as one number. So static regions of any
+  size (desktop backgrounds, letterboxing) are nearly free. With Intra
+  16×16 that covers what "16×16 or bigger" asks for.
+- **Chroma intra modes:** DC, horizontal, vertical, plane. hardh264 has
+  only DC.
+- **Intra 4×4:** 9 modes; hardh264 has 3 (V, H, DC). Adding the other six
+  is listed as a stretch goal: their gain is mostly on fine diagonal
+  detail.
+- **Deblocking:** the in-loop filter is mandatory unless the PPS/slice
+  header switch it off. Once P frames reference earlier pictures, the
+  encoder must either run the same filter or switch it off. **Plan:
+  switch it off** (`deblocking_filter_control_present_flag = 1`,
+  `disable_deblocking_filter_idc = 1`). At 50–240 Mb/s blocking is rarely
+  visible, and the filter is ~5–10k LUTs. It can be added later (Phase 9)
+  without changing anything else.
+
+## Design decisions (proposed; revisit at step 2)
+
+1. **One clock domain, 4 samples per cycle.** The two-clock (CLK/CLK2)
+   scheme and the 1-coefficient-per-cycle transform loop are the reason
+   for 860 cycles per MB. The new core moves a row of 4 samples (or 4
+   coefficients) per cycle through prediction, transform, quantisation and
+   reconstruction.
+   - Cycle budget: at **100 MHz**, 1080p30 (8,160 MBs) allows **408
+     cycles/MB**.
+   - Target: **≤ 370 cycles/MB worst case up to 1,100 bits/MB** (240 Mb/s),
+     leaving ~10 % margin.
+   - Above 240 Mb/s it may slow down: that rate is outside the product
+     range.
+2. **One slice per frame**, single core: no loss of prediction context
+   at slice boundaries, and a simpler stream.
+3. **What is reused from hardh264 and what is new.**
+   - Reused, as vendored VHDL with patches for the fixes:
+     - `h264cavlc` (HH-1 fixed), possibly run at the full clock or
+       duplicated (luma/chroma) if step 7 shows it is the bottleneck;
+     - `h264tobytes`;
+     - the transform and quantiser arithmetic, as reference.
+   - New, in Verilog (CLAUDE.md: VHDL only for vendored code):
+     - the 4-wide transform/quantise/reconstruct loop;
+     - prediction and mode decision;
+     - motion estimation;
+     - the header/macroblock-layer writer (it outgrows `h264header`);
+     - the scheduler/arbiter that replaces the fragile READY wiring.
+
+   The result is effectively a new pipeline built around hardh264's
+   CAVLC and byte packer, informed by its algorithms.
+4. **Motion estimation:** predictive search, not full search.
+   - Candidates:
+     - zero MV;
+     - the median predictor;
+     - the MVs of the left, top and top-right MBs;
+     - the co-located MV of the previous frame.
+   - Then a ±2-pel refinement around the best candidate (~25 points),
+     evaluated by a 64-PE SAD unit (4 rows per cycle, so 4 cycles per
+     16×16 candidate).
+   - **MV range ±32 horizontal, ±16 vertical (integer pel)**, held in a
+     reference window cache of 3 MB rows (48 lines × 1920, ~23 BRAM36).
+   - Compared with hardh264's held-back `h264interz` (2-bit MVs, i.e. ±1–2
+     pel), this is a moderate extension. Larger motion falls back to intra
+     coding.
+   - Sub-pel:
+     - **first, even integer MVs only**, so chroma MVs stay integer and no
+       interpolation is needed;
+     - then odd integer MVs with bilinear chroma interpolation;
+     - half/quarter-pel luma (6-tap filter) is a stretch goal.
+
+   At 240 Mb/s, P_Skip, zero-residual blocks and plain integer MVs bring
+   most of the gain.
+5. **Reference frame:** one (`num_ref_frames = 1`), stored externally
+   (DDR in Phase 7, a memory model in simulation) behind a simple burst
+   read/write interface.
+   - Traffic: ~3.1 MB/frame reconstruction write plus ~3.1–4.7 MB/frame
+     reference read, about 0.2–0.25 GB/s at 30 fps.
+   - That's within PLAN.md §9's budget.
+6. **IDR interval** comes from the PS per frame (default 10, as in PLAN.md).
+   P slices: `frame_num` increments mod 16, with no reordering and no
+   memory-management commands.
+7. **No deadlock, by construction and by checking:**
+   - every stage-to-stage interface is valid/ready, and every shared
+     resource has an explicit arbiter that grants a whole transaction;
+   - no stage assumes a fixed latency of another stage;
+   - always-on simulation assertions for every handshake;
+   - bounded-liveness checks (each MB finishes within N cycles);
+   - formal proofs (SymbiYosys/yosys-smtbmc, with an SMT solver pinned in
+     `pynq/`) on the scheduler and arbiters;
+   - long randomised stress runs with random output back-pressure.
+
+   As a safety net, never as the fix, a hardware watchdog aborts a frame
+   that stops making progress, resets the encoder, reports the frame as
+   dropped and restarts with an IDR. Passthrough is never affected
+   (CLAUDE.md).
+
+## Steps
+
+### 1. Test infrastructure (≈ 1 week)
+- [ ] Regression runner over the corpus (`build/corpus/`) and the synthetic
+  set, all QPs 0–51, with conformance (decoder == reconstruction, every
+  frame, P frames included) as a hard failure.
+- [ ] Stress mode in the Verilator bench:
+  - random content (noise, edges, flat areas);
+  - random output back-pressure;
+  - random input gaps;
+  - frame-level watchdog;
+  - goal: ≥ 10 million MBs per change.
+- [ ] Protocol checker modules (bound in simulation): valid/ready rules,
+  no shared-port collisions.
+- [ ] cocotb environment for block-level tests (CLAUDE.md: every RTL block
+  gets a cocotb testbench).
+- [ ] Pin an SMT solver (e.g. Debian `yices2` or `z3`) and SymbiYosys in
+  `pynq/`; prove a toy property end to end.
+
+### 2. Upstream bug fixes on the current core (≈ 1–2 weeks)
+These give a correct intra-only baseline to compare against and lock the
+fixes in with tests before the rework.
+- [ ] **HH-1** CAVLC run_before overwrite: the input stalls until the
+  target parity buffer is released (patch to `h264cavlc`).
+  `sim/hardh264/bugs/repro.sh HH-1` reports ok; randomised CAVLC unit
+  stress test (blocks and gaps).
+- [ ] **HH-2** chroma-DC/coretransform collision (also hangs real footage:
+  `crowd_run` at QP 12): a reservation-based
+  arbiter on the quantiser input; the DC burst starts only with 4 free
+  cycles. `repro.sh HH-2` ok; the CIF `alls=60` cases at QP 0–16 finish
+  and are conformant.
+- [ ] **HH-3** chroma QP mapping (Table 8-15) in quantise/dequantise/DC
+  paths. `repro.sh HH-3` ok at QP 30–51.
+- [ ] HH-4/5/6 stay worked around (not used in the new design).
+- [ ] Stress run: zero hangs and zero mismatches over the full QP range.
+
+### 3. Architecture specification (≈ 1 week)
+- [ ] Measure where the current core's ~825 cycles/MB go (per stage, from
+  the Verilator model).
+- [ ] Write `docs/h264-core.md`:
+  - pipeline stages and buffers;
+  - cycle budget per MB for I4x4, I16x16, P16x16 and P_Skip;
+  - interfaces (pixel input in MB order, reference store, NAL output,
+    per-frame control: QP, IDR flag);
+  - resource estimate.
+- [ ] A small Python cycle model of the pipeline to check the budget
+  before writing RTL.
+
+### 4. Bitstream layer (≈ 2–3 weeks)
+- [ ] New slice-header writer:
+  - I/IDR and P slices;
+  - `frame_num`, `idr_pic_id`;
+  - `num_ref_idx_active_override_flag = 0`;
+  - deblocking disabled;
+  - `slice_qp_delta`.
+- [ ] New macroblock-layer writer:
+  - `mb_skip_run`;
+  - `mb_type` for I4x4 / I16x16 (which also encodes prediction mode and
+    CBP) / P_L0_16x16, and intra MBs in P slices (offset 5);
+  - real `coded_block_pattern` (`me(v)`, intra and inter tables);
+  - `mb_qp_delta` only where the syntax has it;
+  - `mvd_l0` (`se(v)`).
+- [ ] CAVLC for Intra16x16DCLevel (16 coeffs, nC of block 0) and AC blocks
+  (15 coeffs), skipping empty 4×4 blocks according to the CBP.
+- [ ] SPS/PPS (`h264hdr.py` and later the PS) updated: `num_ref_frames = 1`,
+  deblocking control present.
+
+### 5. Enlarged transform loop (≈ 3–4 weeks)
+- [ ] 4-wide forward 4×4 integer transform, quantiser and dequantiser with
+  QPy/QPc, inverse transform, reconstruction.
+- [ ] 4×4 luma DC Hadamard (Intra 16×16) and 2×2 chroma DC, with
+  explicitly arbitrated access to the shared quantiser.
+- [ ] cocotb tests against Python models of the standard formulas
+  (8.5.6–8.5.12), all QPs, random coefficients including extremes.
+
+### 6. Intra prediction and mode decision (≈ 3–4 weeks)
+- [ ] Intra 4×4 (V, H, DC as now), on the new loop: the serial dependency
+  between 4×4 blocks dominates the I4x4 cycle count. Budget about 16 ×
+  (4 + loop latency) cycles.
+- [ ] Intra 16×16: vertical, horizontal, DC and plane.
+- [ ] Chroma: DC, horizontal, vertical, plane.
+- [ ] Mode decision I4x4 vs I16x16: SATD (Hadamard) or SAD cost plus a
+  λ·bits estimate.
+- [ ] Stretch: the 6 diagonal Intra 4×4 modes.
+
+### 7. P frames (≈ 6–10 weeks)
+- [ ] Reference-store interface and memory model; recon write, reference
+  read into a 3-MB-row window cache.
+- [ ] MV predictor exactly per the standard: median of A/B/C with
+  availability rules, the 16×16 special cases and the P_Skip derivation.
+  Needed for MVD coding and skip.
+- [ ] Integer ME: candidate set plus ±2 refinement, 64-PE SAD unit, MV range
+  ±32 × ±16. First even MVs only.
+- [ ] P_16x16 with residual; P_Skip when the skip MV gives an all-zero
+  residual; intra-in-P when cheaper; mode decision by cost.
+- [ ] Odd integer MVs with bilinear chroma MC.
+- [ ] Conformance over long sequences (e.g. 300 frames, IDR every 10):
+  decoder == reconstruction for every frame.
+- [ ] Stretch: half/quarter-pel luma.
+
+### 8. Throughput and timing closure (≈ 2–4 weeks)
+- [ ] ≤ 370 cycles/MB worst case up to 1,100 bits/MB on the whole corpus;
+  measure cycles/MB vs bits/MB.
+- [ ] Fmax ≥ 100 MHz on the XC7Z020-1 with nextpnr-xilinx
+  (`rtl/h264/eval/pnr.sh` adapted).
+- [ ] ≤ ~50 % LUTs (≈ 26k), BRAM and DSP use reported. Note whether
+  mode A + mode B still fit together (PLAN.md §9); otherwise the
+  two-bitstream fallback applies.
+- [ ] If CAVLC limits throughput: run it at the full clock or split luma
+  and chroma into two engines.
+
+### 9. Evaluation (≈ 1 week)
+- [ ] Re-run the corpus:
+  - PSNR/SSIM (and VMAF if added) versus bitrate, against x264 Baseline
+    (all-intra and IDR-10);
+  - bits per frame at fixed QP for I and P frames;
+  - share of P_Skip MBs on static content.
+- [ ] Write `docs/phases/06b-results.md`; update PLAN.md §3 and the Phase 7
+  checklist (deblocking off, single core, reference store).
+
+## Exit criteria
+- One core encodes 1080p30 in simulation at ≤ 370 cycles/MB (≥ 100 MHz),
+  one slice per frame, IDR every 10, P frames with P_Skip/P_16x16 and
+  Intra 4×4/16×16.
+- Every stream in the regression decodes in ffmpeg with no warnings, and
+  the decoder output equals the encoder reconstruction for every frame.
+- **No hang in ≥ 10⁸ macroblocks** of randomised stress with random
+  back-pressure. Formal proofs of the scheduler/arbiters pass. All
+  `repro.sh` cases report ok.
+- Synthesis + place-and-route for the XC7Z020-1 at ≥ 100 MHz in ≤ ~50 % of
+  the LUTs.
+- Quality versus x264 Baseline recorded on the corpus.
+
+**Rough total: 20–30 weeks of focused work.** Steps 2 and 3 can overlap;
+step 7 is the largest and riskiest.
