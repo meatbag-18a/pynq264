@@ -38,3 +38,6 @@
 	url = https://github.com/ghdl/ghdl.git
 	shallow = true
 	ignore = dirty
+[submodule "vendor/hardh264"]
+	path = vendor/hardh264
+	url = https://github.com/meatbag-18a/hardh264.git

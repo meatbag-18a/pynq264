@@ -23,7 +23,7 @@ HDMI video mirror on a **PYNQ-Z1** (Zynq XC7Z020):
 |---|---|
 | `PLAN.md` | Design, phased plan, decisions log |
 | `docs/` | `phases/` (one file per phase, with checklist and results), `protocol.md` (control / mode B protocol) |
-| `vendor/` | Third-party code, unmodified, with provenance notes (`vendor/ps7_init/`, later hardh264 etc.) |
+| `vendor/` | Third-party code with provenance notes: `vendor/ps7_init/` (unmodified), `vendor/hardh264/` (submodule: the project's fork, see `vendor/hardh264.md`) |
 | `rtl/` | Verilog/SystemVerilog (Yosys-compatible) for the PL |
 | `constraints/` | PYNQ-Z1 pin and timing constraints (XDC subset that nextpnr-xilinx understands) |
 | `sim/` | cocotb testbenches, reference models (ffmpeg, CharLS, x264) |

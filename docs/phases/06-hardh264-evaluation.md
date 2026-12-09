@@ -14,6 +14,8 @@ Phase 6b extends it.
 ## Steps
 - [x] Vendor hardh264 unmodified under `vendor/hardh264/`, with provenance
   (source, commit/revision, checksum).
+  Now a submodule (fork https://github.com/meatbag-18a/hardh264, pinned at
+  upstream `ce5e6c47`); provenance in `vendor/hardh264.md`.
 - [x] GHDL testbench: feed YUV 4:2:0 frames from files, write the Annex B
   bitstream out (`sim/hardh264/h264enc_tb.vhd`; plus a cycle-exact
   Verilator model of the synthesised netlist, `sim/hardh264/verilator/`).
