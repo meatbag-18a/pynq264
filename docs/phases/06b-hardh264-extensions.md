@@ -178,14 +178,21 @@ fixes in with tests before the rework.
   (`repro.sh HH-4`, `skeleton_tb.vhd`).
 - [x] Toolchain bugs GH-1/2/3: reports ready to file in
   `docs/bug-reports/` (GHDL for GH-1, ghdl-yosys-plugin for GH-2/3).
-- [ ] Stress run: zero hangs and zero mismatches over the full QP range.
-  So far:
+- [x] Stress run: zero hangs and zero mismatches over the full QP range.
   - 1080p corpus re-run (8 clips × QP 12–28, 10 frames, the Phase 6
     set): **40/40 finish and are conformant**. That includes the former
     hangs (crowd_run QP 12, Minecraft QP 12/16, noise QP 12) and the six
     HH-1 points. Results: `build/h264/runs/*_6b/`.
   - CIF noise at QP 0–51: all conformant.
-  - Open: the randomised Verilator stress mode (step 1).
+  - `sim/hardh264/stress.py` (random sizes and content, per-frame QP,
+    input gaps and stalls), 2026-12-09:
+    - smoke run (seed 99): 20,227 MBs in 202 frames;
+    - seed 1: 176,176 MBs in 691 frames, all 52 QPs. Stopped early by
+      decision (user) instead of the planned 10M MBs.
+    - Together: ~196k MBs, **no hangs, no mismatches**; peak 2,625
+      CLK2/MB and 4,797 bits/MB.
+    - The same harness flags 24 of 151 jobs as hangs on the pre-fix
+      model.
 
 ### 3. Architecture specification (≈ 1 week)
 - [ ] Measure where the current core's ~825 cycles/MB go (per stage, from
