@@ -17,12 +17,20 @@ Revision history:
   - **H.264 via hardh264 is now the main recording path**: 1080p30 now,
     1080p60 in a later phase, configurable bitrate (now capped at 240 Mb/s, see Rev 5).
   - **JPEG-LS (lossless / near-lossless)** is kept as a second capture mode.
-- **Rev 5 (current):**
+- **Rev 5:**
   - H.264 bitrate capped at **240 Mb/s (default 240)**, with no work to go
     beyond it. If the encoder tops out lower, its practical maximum becomes
     the default.
   - Keyframe (IDR) every **10 frames** by default.
   - Fixed board IP address **192.168.1.254**.
+- **Rev 6 (current):**
+  - **CBR is the default** rate-control mode.
+  - **`mirrorctl` becomes the single PC tool:** control, receive, record.
+    It can record H.264 as-is (`--video copy`) or re-encode with **x265** at
+    any bitrate or quality, and in mode B it can record losslessly with
+    FFV1.
+  - **Full range** by default.
+  - **MPEG-TS only** for mode A (RTP dropped).
 
 ---
 
@@ -32,7 +40,7 @@ Revision history:
 |---|---|
 | Board | **PYNQ-Z1** (XC7Z020-1CLG400C). The Atlys and Spartan-3 boards are unused: no open toolchain, too slow, and no usable link (§10). |
 | Passthrough | **1080p60**, bit-exact, audio included. Phase 2 is a go/no-go for 1080p60 *input* on the `-1` I/O. |
-| Main capture mode | **H.264 Baseline (hardh264)** at **1080p30**, CBR or capped VBR, **1–240 Mb/s (default 240)**, IDR every 10 frames, sent as MPEG-TS over UDP from **192.168.1.254**. The PC records with `ffmpeg -c copy`, so the only lossy step happens on the board. |
+| Main capture mode | **H.264 Baseline (hardh264)** at **1080p30**, **CBR (default)** or capped VBR, **1–240 Mb/s (default 240)**, IDR every 10 frames, full range, sent as MPEG-TS over UDP from **192.168.1.254**. `mirrorctl` records it as-is (`--video copy`: the only lossy step is on the board) or re-encodes with x265 at any bitrate or quality. |
 | Second capture mode | **JPEG-LS**, RGB 4:4:4. Lossless when the frame fits the link, otherwise near-lossless with a hard bound (every sample within ±1 or ±2), flagged per frame. |
 | Future | H.264 at **1080p60** using two slice-parallel encoder engines (Phase 11). |
 | Audio | Always lossless (24-bit LPCM) in both modes. |
@@ -83,8 +91,13 @@ Revision history:
    Passthrough is unaffected.
 2. **Colour conversion:**
    - RGB (or YCbCr from the source, read from the AVI InfoFrame) → YCbCr
-     4:2:0, 8-bit, BT.709. Full or limited range is configurable and
-     signalled in the VUI.
+     4:2:0, 8-bit, BT.709. **Full range (0–255) by default**, limited
+     (16–235) selectable, signalled in the VUI (`video_full_range_flag`).
+   - The input's own range (RGB full/limited, from the AVI InfoFrame) is
+     honoured by the conversion matrix, so blacks and whites map correctly
+     whatever the source sends.
+   - The EDID advertises selectable RGB quantization range (the QS bit), so
+     sources that respect it send full-range RGB.
    - Baseline H.264 only supports 4:2:0. This chroma subsampling is part of
      the one lossy step. Mode B (JPEG-LS) stays 4:4:4 for desktop/text
      content where that matters.
@@ -109,10 +122,15 @@ Revision history:
   QP, its practical maximum becomes both the ceiling and the default. No
   effort goes into raising it.
 - Modes:
-  - **Capped VBR (default):** constant-quality target (QP floor, e.g. QP
-    ~10–14) with a 240 Mb/s cap. Simple scenes use fewer bits, and complex
-    scenes are held at the cap.
-  - **CBR:** null-packet padding, for anything that wants a constant rate.
+  - **CBR (default):** the TS stream runs at exactly the target rate.
+    - The encoder's QP is steered frame by frame to spend the budget, down
+      to a configurable QP floor. Simple or static scenes that hit the floor
+      are padded with TS null packets.
+    - The padding is discarded on remux, so recordings of static scenes
+      stay small.
+  - **Capped VBR:** constant-quality target (QP floor) with a maximum
+    bitrate. Simple scenes use fewer bits, and complex scenes are held at
+    the cap.
 - Target bitrate, maximum bitrate, QP min/max and IDR interval are all set
   at runtime over the control port.
 - Frame-level QP decisions run on the PS, from the actual bit counts.
@@ -143,15 +161,9 @@ PSNR/SSIM/VMAF versus bitrate against x264 `-profile baseline`, on desktop,
 game and film/VHS clips.
 
 ### Recording on the PC
-The board streams to whichever PC asked for it (see §6 Networking). Start it
-with the small control tool, then record:
-```
-mirrorctl --board 192.168.1.254 start --mode h264 --port 5004
-ffmpeg -i "udp://@:5004?fifo_size=1000000&overrun_nonfatal=1" -map 0 -c:v copy -c:a flac out.mkv
-```
-- Video is copied as-is, with no re-encoding.
-- Audio goes from LPCM to FLAC, which is lossless.
-- The same stream is playable live in VLC or mpv.
+Use `mirrorctl` (§4a). The stream is also playable live with
+`vlc udp://@:5004` or mpv, once `mirrorctl start` has asked the board to
+send it to this PC.
 
 ---
 
@@ -176,14 +188,71 @@ ffmpeg -i "udp://@:5004?fifo_size=1000000&overrun_nonfatal=1" -map 0 -c:v copy -
   ~1.6:1).
 - Transport: there's no standard container for JPEG-LS over UDP, so this
   mode uses a simple documented UDP protocol (`docs/protocol.md`).
-- Receiver tool (Rust or C, using CharLS):
-  - reassembles and stitches the tiles;
-  - records raw JPEG-LS, or remuxes to FFV1 + FLAC in MKV (lossless to
-    lossless);
-  - displays live.
+- Reception, decoding (CharLS), tile stitching, display and recording are
+  handled by `mirrorctl` (§4a).
 - Open RTL to study (check licences before reusing any code):
   WangXuan95/FPGA-JPEG-LS-encoder (GPL-3.0; supports NEAR),
   WangXuan95/UH-JLS, and hpcn-uam/LOCO-ANS-HW-coder.
+
+---
+
+## 4a. PC tool: `mirrorctl`
+
+A single command-line tool (Rust) that controls the board and receives,
+displays and records both modes. It drives `ffmpeg` for muxing and
+encoding.
+
+```
+# Control
+mirrorctl --board 192.168.1.254 status
+mirrorctl set rc cbr --bitrate 240M --idr 10 --range full
+mirrorctl set mode h264|jpegls
+
+# Live view
+mirrorctl view
+
+# Mode A (H.264 from the board)
+mirrorctl record out.mkv                                # = --video copy (default)
+mirrorctl record --video copy out.mkv                   # bit-exact copy of the board's H.264
+mirrorctl record --video x265 --crf 18 --preset slow out.mkv
+mirrorctl record --video x265 --bitrate 20M out.mkv
+mirrorctl record --video x265 --crf 16 --x265-params "tune=grain" out.mkv
+
+# Mode B (JPEG-LS from the board)
+mirrorctl record --mode jpegls --video ffv1 out.mkv     # lossless archive (huge)
+mirrorctl record --mode jpegls --video x265 --crf 16 --pix-fmt yuv444p10 out.mkv
+mirrorctl record --mode jpegls --video jpegls out/      # raw tiles as received
+```
+
+- **What each command does:**
+  - sends `start` with keepalives, and `stop` when finished (§6
+    Networking);
+  - receives the stream;
+  - runs `ffmpeg`, with `-c:v copy`, or `-c:v libx265` and the requested
+    `-crf` / `-b:v` / `-preset` / `-x265-params`.
+  - Audio always becomes FLAC (lossless) in both modes.
+- **Colour metadata:** set correctly in every output (range, BT.709
+  matrix/primaries/transfer), including x265 output, so full-range video
+  plays back with the right levels.
+- **x265 and generation loss:**
+  - From **mode A**, x265 re-encodes already-lossy H.264. That's a second
+    lossy step. It's small when the source is 240 Mb/s, but not zero. Use
+    `--video copy` for maximum fidelity, and x265 when you want much smaller
+    files.
+  - From **mode B**, x265 is the **only** lossy step. The source is lossless
+    or within ±1–2, and RGB 4:4:4. This is the best route to
+    high-quality H.265 archives, and supports 4:4:4 and 10-bit x265 output.
+- **Real-time limits:**
+  - x265 at slower presets may not keep up with 1080p30/60 on every PC.
+    `mirrorctl` watches the encoder speed. If it drops below real time,
+    `mirrorctl` warns and, with `--later`, falls back to recording the
+    source (copy, or FFV1 in mode B) and transcodes after capture ends:
+    `mirrorctl transcode in.mkv out.mkv ...`.
+  - The temporary space needed is shown up front: ~108 GB/hour at 240 Mb/s
+    CBR before padding is removed.
+- **Mode B tile reassembly:** `mirrorctl` checks every frame flagged
+  lossless against its CRC, and reports per-recording statistics: % of
+  frames lossless, NEAR=1, NEAR=2, dropped.
 
 ### Switching modes
 - Preferred: **both encoders in one bitstream**, with the mode selected at
@@ -281,8 +350,9 @@ HDMI IN ──►  │ EDID ROM + HPD; MMCM clock recovery; ISERDES/IDELAY; alig
              │ GEM0 zero-copy TX · ARP/ICMP · UDP control port                     │
              └──────────────────────────────── GEM0 ─► RTL8211E ─► GbE ───────────┘
 
-PC: Mode A → ffmpeg -c:v copy (MKV/MP4) or VLC live.
-    Mode B → receiver tool (CharLS) → raw JPEG-LS / FFV1 MKV / live view.
+PC: mirrorctl  Mode A → copy (bit-exact H.264) or x265 (any bitrate/CRF) → MKV
+               Mode B → CharLS decode → FFV1 (lossless) / x265 / raw JPEG-LS
+    VLC/mpv for live view of mode A.
 ```
 
 ### Out of scope: HDCP
@@ -301,7 +371,7 @@ This design does not implement or circumvent HDCP. Use sources without HDCP.
 | JTAG / debug | openFPGALoader, OpenOCD |
 | Boot | U-Boot SPL + vendored ps7_init |
 | PS software | `arm-none-eabi-gcc`, bare metal |
-| PC tools | ffmpeg / VLC (mode A); Rust or C receiver + CharLS (mode B) |
+| PC tools | `mirrorctl` (Rust): control + receive + record, using CharLS and ffmpeg (libx265, FFV1, FLAC); VLC/mpv for live view |
 
 Phase 0 must confirm that openXC7 supports and routes `ISERDESE2`,
 `OSERDESE2`, `IDELAYE2`, `BUFIO`/`BUFR`, `MMCME2_ADV`, `PS7` (HP/GP/IRQ)
@@ -379,7 +449,7 @@ TERC4/BCH/packet parsing → LPCM with PTS. Bit-exact against a known source.
 - DDR rings, index FIFO, PTS counter, PS mux framework.
 - MPEG-TS muxer on the PS with audio only (SMPTE 302M).
 - Record it with ffmpeg and verify the audio is bit-exact.
-- Control port v1.
+- Control port v1, and `mirrorctl` v1 (status/set/start/stop, record audio).
 - **Exit:** a lossless audio stream recorded on the PC, in a standard
   container.
 
@@ -405,20 +475,22 @@ TERC4/BCH/packet parsing → LPCM with PTS. Bit-exact against a known source.
 ### Phase 7: H.264 1080p30 on hardware
 - Frame-rate selection, colour conversion, raster→MB buffer, frame-store
   DMA, NAL writer.
-- PS: SPS/PPS/VUI, rate control (capped VBR / CBR, 1–240 Mb/s, default
-  240), IDR every 10 frames (configurable), SPS/PPS on every IDR, MPEG-TS mux of video + LPCM audio.
+- PS: SPS/PPS/VUI, rate control (CBR default / capped VBR, 1–240 Mb/s,
+  default 240), IDR every 10 frames (configurable), SPS/PPS on every IDR, MPEG-TS mux of video + LPCM audio.
 - **Exit:**
   - 1080p30 H.264 + lossless audio, streamed while the 1080p60 passthrough
     runs;
-  - recorded with `ffmpeg -c:v copy`, playable in VLC;
+  - recorded with `mirrorctl record` (copy, and x265 at a chosen CRF and
+    bitrate), playable in VLC;
   - bitrate holds to the target across content;
   - A/V in sync over a 1-hour recording.
 
 ### Phase 8: JPEG-LS mode (lossless / near-lossless)
 - Encoder core (regular + run mode, contexts, Golomb, NEAR), bit-exact
   against CharLS on the corpus.
-- 4-tile splitter/merger, per-frame NEAR policy, custom UDP protocol,
-  receiver tool.
+- 4-tile splitter/merger, per-frame NEAR policy, custom UDP protocol.
+- `mirrorctl` mode B: reception, CharLS decode, stitching, FFV1/x265/raw
+  recording.
 - Integrate mode switching: one bitstream if it fits, otherwise two
   bitstreams with a PCAP reload.
 - **Exit:**
@@ -469,14 +541,17 @@ network loss), latency measurement, docs.
 
 ---
 
-## 13. Open questions
+## 13. Decisions log
 
-1. Is MPEG-TS over UDP fine as the mode A transport, or do you also want
-   RTP (RFC 6184 + L24 with SDP)?
-2. Full or limited range in the H.264 stream? Proposed default: limited
-   range (video standard, most compatible), with full range selectable.
+- Board: PYNQ-Z1. No additional purchases.
+- Mode A: hardh264 H.264 at 1080p30 (1080p60 later), CBR default,
+  1–240 Mb/s, default 240. No work to exceed 240 Mb/s; if the encoder tops
+  out lower, its maximum becomes the default.
+- Keyframes: IDR every 10 frames.
+- Colour range: full by default.
+- Transport: MPEG-TS over UDP (RTP not planned).
+- Network: fixed IP 192.168.1.254/24. Streams to the PC that requests it.
+- PC tool: `mirrorctl`, with `--video copy` and `--video x265` (arbitrary
+  CRF or bitrate), plus FFV1 for mode B.
 
-Decided:
-- Bitrate cap 240 Mb/s, default 240.
-- IDR every 10 frames.
-- Fixed IP 192.168.1.254.
+No open questions at the moment.
