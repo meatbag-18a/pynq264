@@ -14,8 +14,8 @@ Still simulation first: everything is verified in Verilator/GHDL against
 ffmpeg before Phase 7 puts it on the board.
 
 **Depends on:** Phase 6 (toolchain flow, test harness, findings).
-**Status:** in progress (step 2: HH-1/2/3 fixed, plus HH-7 found and
-fixed; 1080p corpus 40/40 conformant, no hangs). Decided 2026-12-09 (user): extend
+**Status:** in progress (step 2: HH-1/2/3/6 fixed, plus HH-7 and HH-8
+found and fixed; 1080p corpus 40/40 conformant, no hangs). Decided 2026-12-09 (user): extend
 hardh264, rather than run several slice-parallel intra-only cores.
 
 ## Background: what H.264 Baseline allows
@@ -162,7 +162,17 @@ fixes in with tests before the rework.
   blocks). `repro.sh HH-3` ok; QP 30–51 conformant.
 - [x] **HH-7** (new) the (de)quantiser's scale step had no QP 48–51 case,
   so luma was wrong at QP ≥ 48. Fixed on the fork; `repro.sh HH-7` ok.
-- [x] HH-4/5/6 stay worked around (not used in the new design).
+- [x] **HH-6** fixed on the fork: `h264intra8x8cc` drives `CMODEO` (DC)
+  and `XXC` ('0'); the glue takes the header's `CMODE` from it.
+- [x] **HH-8** (new) `h264dctransform` shared one counter and one register
+  set between input and output (the HH-2 stray-burst mechanism), and its
+  `READYI` was two cycles late. Fixed on the fork: separate counters and
+  registers, with the same timing; an overrun assertion in simulation.
+  cocotb benches `dctransform0`/`dctransform1` pass, and fail on the
+  upstream module. Encoder output and cycles unchanged (CIF QP 0–51 A/B).
+- [x] HH-4/5 stay worked around (not used in the new design).
+- [x] Toolchain bugs GH-1/2/3: reports ready to file in
+  `docs/bug-reports/` (GHDL for GH-1, ghdl-yosys-plugin for GH-2/3).
 - [ ] Stress run: zero hangs and zero mismatches over the full QP range.
   So far:
   - 1080p corpus re-run (8 clips × QP 12–28, 10 frames, the Phase 6

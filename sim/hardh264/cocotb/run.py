@@ -5,6 +5,7 @@
     sim/hardh264/cocotb/run.py                 # all benches
     sim/hardh264/cocotb/run.py cavlc           # one bench
     CAVLC_BLOCKS=200000 CAVLC_SEED=3 sim/hardh264/cocotb/run.py cavlc
+    DCT_SETS=100000 sim/hardh264/cocotb/run.py dctransform0 dctransform1
 
 Builds go to build/h264/cocotb/<bench>/. Exit status is non-zero if any
 test fails.
@@ -19,9 +20,13 @@ SRC = ROOT / "vendor/hardh264/src"
 HERE = Path(__file__).resolve().parent
 GHDL_ARGS = ["--std=08", "-frelaxed", "-fsynopsys"]
 
-# bench name -> (toplevel entity, VHDL sources, test module)
+# bench name -> (toplevel entity, VHDL sources, test module, generics, env)
 BENCHES = {
-    "cavlc": ("h264cavlc", ["h264cavlc.vhd"], "test_cavlc"),
+    "cavlc": ("h264cavlc", ["h264cavlc.vhd"], "test_cavlc", {}, {}),
+    "dctransform0": ("h264dctransform", ["h264dctransform.vhd"], "test_dctransform",
+                     {"TOGETHER": 0}, {"DCT_TOGETHER": "0"}),
+    "dctransform1": ("h264dctransform", ["h264dctransform.vhd"], "test_dctransform",
+                     {"TOGETHER": 1}, {"DCT_TOGETHER": "1"}),
 }
 
 
@@ -29,14 +34,15 @@ def main(names):
     names = names or list(BENCHES)
     failed = []
     for name in names:
-        top, srcs, module = BENCHES[name]
+        top, srcs, module, generics, env = BENCHES[name]
         build = ROOT / "build/h264/cocotb" / name
         runner = get_runner("ghdl")
         runner.build(sources=[SRC / s for s in srcs], hdl_toplevel=top,
                      build_args=GHDL_ARGS, build_dir=build, always=True)
         results = runner.test(test_module=module, hdl_toplevel=top,
                               test_dir=build, build_dir=build,
-                              extra_env={"PYTHONPATH": str(HERE)},
+                              extra_env={"PYTHONPATH": str(HERE), **env},
+                              parameters=generics,
                               test_args=GHDL_ARGS,	# ghdl -r options
                               # simulation options (after the toplevel)
                               plusargs=["--assert-level=error",

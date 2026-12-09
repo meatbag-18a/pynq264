@@ -8,7 +8,7 @@
 | `h264hdr.py` | SPS/PPS matching hardh264's slice-header assumptions (Baseline, Level 5.1, VUI range/BT.709, cropping) |
 | `table.py` | Markdown table from `run.py` results (x264 interpolated at hardh264's bitrates) |
 | `bugs/` | Reproducers for `docs/vendor-bugs.md` (`bugs/repro.sh`) |
-| `cocotb/` | Block-level cocotb tests of fork entities under GHDL (`cocotb/run.py [bench]`). `cavlc`: `h264cavlc` vs the independent reference model `cavlc_model.py`: the HH-1 sequence, isolated blocks, randomised back-to-back/gapped stress (`CAVLC_BLOCKS`, `CAVLC_SEED`) |
+| `cocotb/` | Block-level cocotb tests of fork entities under GHDL (`cocotb/run.py [bench]`). `cavlc`: `h264cavlc` vs the independent reference model `cavlc_model.py`: the HH-1 sequence, isolated blocks, randomised back-to-back/gapped stress (`CAVLC_BLOCKS`, `CAVLC_SEED`); `dctransform0`/`dctransform1`: `h264dctransform` with `TOGETHER` 0/1 vs the 2x2 Hadamard model, READYO/burst protocol, two 2x2s in flight, reset (`DCT_SETS`, `DCT_SEED`) |
 | `run.py` | Clip → padded YUV → encode at several QPs → SPS/PPS + slices → ffmpeg conformance (decode with no warnings; unfiltered decode == encoder reconstruction) → PSNR/SSIM, bitrate, CLK2/MB; optional x264 Baseline curves |
 
 ```bash

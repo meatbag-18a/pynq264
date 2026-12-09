@@ -10,8 +10,8 @@
 //     later for the reference-frame store.
 //   * Top-row memories are sized for MBX_BITS bits of macroblock x
 //     (default 7: 128 MBs = 2048 pixels wide), not IMGWIDTH entries.
-//   * h264header CMODE is tied to 2'b00 (DC), as upstream: intra8x8cc
-//     always predicts DC and never drives its CMODEO port.
+//   * h264header CMODE comes from intra8x8cc CMODEO (always DC; the fork
+//     drives it since HH-6).
 //   * Chroma blocks are tagged for the quantiser/dequantiser CHROMA ports
 //     (chroma QP mapping, HH-3 in docs/vendor-bugs.md; fork ports).
 //   * dctransform is also reset by NEWLINE (HH-2 hardening; the cause of
@@ -157,7 +157,7 @@ module h264_intra_core #(
 		.SINTRA(1'b1), .MINTRA(1'b1),
 		.LSTROBE(intra4x4_STROBEO), .CSTROBE(intra4x4_STROBEO),
 		.QP(QP),
-		.PMODE(intra4x4_PMODEO), .RMODE(intra4x4_RMODEO), .CMODE(2'b00),
+		.PMODE(intra4x4_PMODEO), .RMODE(intra4x4_RMODEO), .CMODE(intra8x8cc_CMODEO),
 		.PTYPE(2'b00), .PSUBTYPE(2'b00), .MVDX(12'd0), .MVDY(12'd0),
 		.VE(header_VE), .VL(header_VL), .VALID(header_VALID)
 	);

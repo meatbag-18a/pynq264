@@ -11,7 +11,7 @@ sim/hardh264/build.sh            # models of hardh264 (vendor/hardh264 submodule
 sim/hardh264/bugs/repro.sh       # all cases (~10 s); or e.g. repro.sh HH-1 GH-1
 ```
 Versions: hardh264 GitHub mirror `ce5e6c47` (= SourceForge CVS head) when found;
-HH-1/2/3/7 are fixed on the fork (Phase 6b), so `repro.sh` now reports `ok` for them.
+HH-1/2/3/6/7/8 are fixed (Phase 6b), so `repro.sh` now reports `ok` for them.
 Toolchain:
 GHDL 6.1.0, ghdl-yosys-plugin `c21051d6`, yosys 0.71 (see `pynq/README.md`).
 
@@ -23,10 +23,11 @@ GHDL 6.1.0, ghdl-yosys-plugin `c21051d6`, yosys 0.71 (see `pynq/README.md`).
 | HH-7 | hardh264 (de)quantise: no scale step for QP 48–51 | Wrong output at QP ≥ 48 | **Fixed** (fork) |
 | HH-4 | hardh264 `h264topskeleton`: `align_VALID` never driven | Skeleton never finishes a slice | Worked around (`rtl/h264/h264_intra_core.v`) |
 | HH-5 | hardh264 `tests/h264topsim`: ambiguous textio calls | Does not compile in GHDL | Worked around (`sim/hardh264/h264enc_tb.vhd`) |
-| HH-6 | hardh264 `h264intra8x8cc`: `CMODEO` never assigned | Cosmetic (undriven output) | Worked around (header CMODE tied to DC) |
-| GH-1 | GHDL synthesis: `std_logic_signed` `=` with an integer | **Synthesis ≠ simulation** | Worked around (fork commit `e5cfddd`) |
-| GH-2 | ghdl-yosys-plugin: `-g` overrides persist | Import fails | Worked around (`rtl/h264/import_hardh264.sh`) |
-| GH-3 | ghdl-yosys-plugin `ghdl -read` + Verilog instance | Crash | Worked around (per-entity import) |
+| HH-6 | hardh264 `h264intra8x8cc`: `CMODEO` (and `XXC`) never assigned | Undriven outputs | **Fixed** (fork) |
+| HH-8 | hardh264 `h264dctransform`: input and output share one counter and one register set; `READYI` 2 cycles late | Stray burst / overwritten 2x2 if input overlaps output (HH-2 mechanism) | **Fixed** (fork: separate counters and registers, overrun assertion) |
+| GH-1 | GHDL synthesis: `std_logic_signed` `=` with an integer | **Synthesis ≠ simulation** | Worked around (fork commit `e5cfddd`); [report](bug-reports/GH-1-ghdl-synth-signed-eq.md) |
+| GH-2 | ghdl-yosys-plugin: `-g` overrides persist | Import fails, or **silently wrong generic** | Worked around (`rtl/h264/import_hardh264.sh`); [report](bug-reports/GH-2-plugin-generic-override-persists.md) |
+| GH-3 | ghdl-yosys-plugin `ghdl -read` + Verilog instance | Crash | Worked around (per-entity import); [report](bug-reports/GH-3-plugin-read-generics-crash.md) |
 
 ---
 
@@ -248,7 +249,56 @@ directly.
 
 **Expected.** No undriven output ports.
 
-**Observed.** `port "CMODEO" is never assigned`.
+**Observed.** `port "CMODEO" is never assigned` (also `port "XXC" is
+never assigned`).
+
+**Fix (fork).** `CMODEO <= "00"` (DC, the only mode this module predicts).
+`XXC <= '0'`: nothing uses it, and `XXO` (`crcb & quad`) never carries
+into the macroblock X. The glue now takes the header's `CMODE` from
+`CMODEO`. `repro.sh HH-6` reports ok, and the build no longer warns.
+
+### HH-8: `h264dctransform` shares its counter and registers between input and output
+
+**Explanation.** The 2x2 DC transform (used forward with `TOGETHER=1`
+for chroma DC, and inverse) uses one counter `ixx` and one register set
+for both the input and the output side:
+
+- a 2x2 that starts arriving while the previous one is still held (or
+  being output) overwrites it;
+- it also moves the counter off 0, and with `TOGETHER=1` an output burst
+  then starts without `READYO` ("two strobes clash" in HH-2);
+- `READYI` (`not iout`) is two cycles late, because inputs are
+  registered (`enablei`) before use. A producer that waits for `READYI`
+  can still overlap.
+
+The encoder's sequencing normally avoids the overlap, which is why it
+only showed up through the HH-2 feeder problem.
+
+**Test case.** `sim/hardh264/cocotb/run.py dctransform0 dctransform1`:
+random 2x2s with random gaps and random `READYO`, a second 2x2 completing
+while the first waits, and `RESET` recovery. Each test checks the outputs
+against the Hadamard model and checks the burst and `READYO` rules.
+
+**Observed (upstream).** All three tests fail for both `TOGETHER` values:
+- lost values (e.g. 10,451 of 16,000);
+- outputs without `READYO`, and broken `TOGETHER` bursts;
+- `READYI` stays 0 although there is room.
+
+**Fix (fork).**
+- Separate input and output counters (`ixx`, `oxx`) and output
+  registers.
+- A completed 2x2 goes straight to the output registers when they are
+  free. This keeps upstream timing: encoder streams, reconstruction and
+  cycle counts are identical, as checked on CIF noise at QP 0–51
+  (104 encodes).
+- Otherwise the 2x2 is held in the input registers (`READYI = 0`) until
+  the output side is free.
+- `READYI` also accounts for a 2x2 still on its way in.
+- A third 2x2 arriving while one is held fails the assertion
+  "h264dctransform: input overrun" in simulation.
+
+Cost: four 16-bit registers and a few flip-flops. Both `TOGETHER`
+benches pass. The GHDL encoder model runs without the assertion firing.
 
 ---
 

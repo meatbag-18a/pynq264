@@ -13,6 +13,9 @@ fork commit. The fork starts from upstream
 - `884f505` quantise, dequantise: chroma QP (QPc, Table 8-15) for chroma
   samples; new `CHROMA`/`CHROMAO` ports (HH-3).
 - `48cddcd` quantise, dequantise: scale step for QP 48..51 (HH-7).
+- `e895c74` intra8x8cc: drive CMODEO and XXC (HH-6).
+- `ae093fd` dctransform: separate input and output counters and registers
+  (HH-8).
 
 In the submodule checkout: remote `origin` = the fork, `upstream` =
 bcattle/hardh264. Commits made there are attributed to meatbag-18a

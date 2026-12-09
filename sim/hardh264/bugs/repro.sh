@@ -86,6 +86,14 @@ if run HH-7; then
 	done
 fi
 
+if run HH-8; then
+	for b in dctransform0 dctransform1; do
+		out=$(python3 sim/hardh264/cocotb/run.py $b 2>&1)
+		if grep -q "TESTS=3 PASS=3 FAIL=0" <<<"$out"; then echo "HH-8 ok: $b (TOGETHER=${b: -1}) passes: model, READYO/burst rules, two 2x2s in flight, reset"
+		else echo "HH-8 BUG PRESENT: $b: $(grep -m1 -oE '(AssertionError|assertion failure).*' <<<"$out" | cut -c1-120)"; fi
+	done
+fi
+
 if run HH-4; then
 	n=$(tr -d '\r' < $V/h264topskeleton.vhd | grep -cE '^\s*align_VALID\s*<=')
 	if [[ $n == 0 ]]; then echo "HH-4 BUG PRESENT: h264topskeleton never assigns align_VALID (no slice trailer, tobytes DONE never set)"
