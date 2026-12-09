@@ -12,11 +12,17 @@ data in `vendor/ps7_init/`.
 Revision history:
 - **Rev 2:** MJPEG → lossless JPEG-LS; no Linux.
 - **Rev 3:** board confirmed as PYNQ-Z1; explored USB 3.0 add-ons.
-- **Rev 4 (current):**
+- **Rev 4:**
   - No purchases or adapter boards, so the USB 3.0 option is dropped.
   - **H.264 via hardh264 is now the main recording path**: 1080p30 now,
-    1080p60 in a later phase, configurable bitrate up to 300 Mb/s.
+    1080p60 in a later phase, configurable bitrate (now capped at 240 Mb/s, see Rev 5).
   - **JPEG-LS (lossless / near-lossless)** is kept as a second capture mode.
+- **Rev 5 (current):**
+  - H.264 bitrate capped at **240 Mb/s (default 240)**, with no work to go
+    beyond it. If the encoder tops out lower, its practical maximum becomes
+    the default.
+  - Keyframe (IDR) every **10 frames** by default.
+  - Fixed board IP address **192.168.1.254**.
 
 ---
 
@@ -26,7 +32,7 @@ Revision history:
 |---|---|
 | Board | **PYNQ-Z1** (XC7Z020-1CLG400C). The Atlys and Spartan-3 boards are unused: no open toolchain, too slow, and no usable link (§10). |
 | Passthrough | **1080p60**, bit-exact, audio included. Phase 2 is a go/no-go for 1080p60 *input* on the `-1` I/O. |
-| Main capture mode | **H.264 Baseline (hardh264)** at **1080p30**, CBR/VBR **1–300 Mb/s**, sent as MPEG-TS over UDP. The PC records with `ffmpeg -c copy`, so the only lossy step happens on the board. |
+| Main capture mode | **H.264 Baseline (hardh264)** at **1080p30**, CBR or capped VBR, **1–240 Mb/s (default 240)**, IDR every 10 frames, sent as MPEG-TS over UDP from **192.168.1.254**. The PC records with `ffmpeg -c copy`, so the only lossy step happens on the board. |
 | Second capture mode | **JPEG-LS**, RGB 4:4:4. Lossless when the frame fits the link, otherwise near-lossless with a hard bound (every sample within ±1 or ±2), flagged per frame. |
 | Future | H.264 at **1080p60** using two slice-parallel encoder engines (Phase 11). |
 | Audio | Always lossless (24-bit LPCM) in both modes. |
@@ -66,7 +72,8 @@ Revision history:
   - motion search range and sub-pixel support;
   - whether a deblocking filter is included (if not, signal
     `disable_deblocking_filter_idc = 1`);
-  - CAVLC throughput at very low QP (high bitrates);
+  - the highest bitrate CAVLC sustains at low QP (whatever it reaches, up to
+    240 Mb/s, is accepted; no extra work to raise it);
   - input format (raster vs macroblock order);
   - how cleanly it synthesises through GHDL + Yosys + openXC7.
 
@@ -93,33 +100,53 @@ Revision history:
    - muxes video and audio into **MPEG-TS** and sends it over UDP using
      zero-copy GEM scatter-gather.
 
-### Rate control (configurable 1–300 Mb/s)
-- Modes: **CBR** (with filler or null-packet padding) and **capped VBR**
-  (constant-quality target QP with a max bitrate). Target bitrate, max
-  bitrate, QP min/max and GOP length are all set at runtime over the control
-  port.
+### Rate control (configurable 1–240 Mb/s, default 240)
+- Goal: **the highest quality that fits comfortably inside GbE.** 240 Mb/s
+  uses about a quarter of the link and keeps the stream within H.264
+  Level 5.1, so hardware decoders accept it too.
+- Ceiling: `min(240 Mb/s, encoder's practical maximum)`. Phase 6 measures
+  the encoder's maximum. If the CAVLC coder can't sustain 240 Mb/s at low
+  QP, its practical maximum becomes both the ceiling and the default. No
+  effort goes into raising it.
+- Modes:
+  - **Capped VBR (default):** constant-quality target (QP floor, e.g. QP
+    ~10–14) with a 240 Mb/s cap. Simple scenes use fewer bits, and complex
+    scenes are held at the cap.
+  - **CBR:** null-packet padding, for anything that wants a constant rate.
+- Target bitrate, maximum bitrate, QP min/max and IDR interval are all set
+  at runtime over the control port.
 - Frame-level QP decisions run on the PS, from the actual bit counts.
 - Optional macroblock-level QP adjustment in the PL, using a simple
   activity measure.
-- GOP: IDR every N frames (default 1 s). An all-intra option is available
-  for editing-friendly recordings.
-- **H.264 level signalling:** use Level 5.1 for ≤ 240 Mb/s and Level 6.1
-  above that (MaxBR limits per H.264 Table A-1; verify the exact values).
-  ffmpeg/VLC software decoders ignore the level. Some hardware decoders may
-  refuse very high levels, so document this.
-- 300 Mb/s at 1080p30 is about 10 Mbit per frame, about 1,225 bits per
-  macroblock. CAVLC has to sustain this (risk: §11).
+- **Keyframes: IDR every 10 frames by default** (1/3 s at 30 fps).
+  Configurable: 1 = all-intra, 5, 10, 30, …
+  - At these bitrates frequent IDRs cost little quality.
+  - They make seeking and cutting precise and limit the spread of errors
+    after a lost packet.
+  - They also mean a player that joins the stream mid-way locks on almost
+    immediately.
+  - Every IDR is preceded by SPS/PPS, and the TS random-access indicator is
+    set on it, for maximum compatibility with players and recorders.
+- **Signalling:** `profile_idc = 66` (Baseline, flagged
+  constrained-baseline where the encoder qualifies), **Level 5.1**. Its
+  MaxBR is 240 Mb/s per H.264 Table A-1; verify the exact value and the CPB
+  size.
+- 240 Mb/s at 1080p30 is 8 Mbit per frame, about 980 bits per macroblock on
+  average. Phase 6 measures whether CAVLC keeps up.
 
 ### Expected quality
 hardh264 has a limited mode search and simple motion estimation, so it needs
-noticeably more bitrate than x264 for the same quality. The 300 Mb/s ceiling
-is roughly 6–15× what x264 needs for good 1080p30, which should give very
+noticeably more bitrate than x264 for the same quality. The 240 Mb/s ceiling
+is roughly 5–12× what x264 needs for good 1080p30, which should give very
 high quality even from a basic encoder. Phase 6 measures this:
 PSNR/SSIM/VMAF versus bitrate against x264 `-profile baseline`, on desktop,
 game and film/VHS clips.
 
 ### Recording on the PC
+The board streams to whichever PC asked for it (see §6 Networking). Start it
+with the small control tool, then record:
 ```
+mirrorctl --board 192.168.1.254 start --mode h264 --port 5004
 ffmpeg -i "udp://@:5004?fifo_size=1000000&overrun_nonfatal=1" -map 0 -c:v copy -c:a flac out.mkv
 ```
 - Video is copied as-is, with no re-encoding.
@@ -203,9 +230,23 @@ ffmpeg -i "udp://@:5004?fifo_size=1000000&overrun_nonfatal=1" -map 0 -c:v copy -
   - mode A: SPS/PPS/VUI writer, rate control, MPEG-TS mux (PAT/PMT, PES,
     PCR, null padding for CBR);
   - mode B: protocol framing of tiles and audio;
-  - UDP control port (mode, bitrate, GOP, QP limits, NEAR, frame rate,
+  - UDP control port (mode, bitrate, IDR interval, QP limits, NEAR, frame rate,
     EDID profile, stats);
   - PL reload over PCAP if a mode change needs a second bitstream.
+- **Networking defaults:**
+  - Fixed IPv4 **192.168.1.254/24**, no gateway, no DHCP. Values are
+    compiled in as defaults and can be changed over the control port, saved
+    to a config file on the SD card if needed.
+  - **MAC address:** a locally administered address derived from the Zynq
+    device DNA, so it is stable per board. Check whether the PYNQ-Z1 stores a
+    factory MAC in its QSPI flash's OTP area, and use that if it does.
+  - **Control port:** UDP 5000.
+  - **Destination:** the board doesn't broadcast a 240 Mb/s stream. A PC
+    sends `start` to the control port, and the board streams to that PC's
+    IP address at the requested port (default 5004). It stops on `stop` or
+    when keepalives stop arriving. This avoids flooding the LAN and needs no
+    destination to be configured.
+  - It answers ARP and ICMP echo, so `ping 192.168.1.254` works.
 - The ARM never touches pixel data. It builds headers, and the GEM DMA reads
   payloads straight from the DDR rings the PL wrote.
 - Fallback if the A9 can't keep up with mode B's ~900 Mb/s packet rate: move
@@ -315,7 +356,8 @@ before it goes on hardware.
 - U-Boot SPL with the vendored ps7_init. SD boot, DDR memtest,
   cross-check against UG585 and the schematic.
 - SPL loads the bitstream and runs a bare-metal "hello" over UART.
-- Bare-metal GEM: ≥ 900 Mb/s UDP with zero-copy descriptors.
+- Bare-metal GEM at 192.168.1.254: ping, then ≥ 900 Mb/s UDP with
+  zero-copy descriptors.
 - SERDES/IDELAY/MMCM spike at 742.5 MHz.
 - **Exit:** reproducible build from source to SD image, with no Vivado.
 
@@ -363,8 +405,8 @@ TERC4/BCH/packet parsing → LPCM with PTS. Bit-exact against a known source.
 ### Phase 7: H.264 1080p30 on hardware
 - Frame-rate selection, colour conversion, raster→MB buffer, frame-store
   DMA, NAL writer.
-- PS: SPS/PPS/VUI, rate control (CBR / capped VBR, 1–300 Mb/s), GOP/IDR
-  control, MPEG-TS mux of video + LPCM audio.
+- PS: SPS/PPS/VUI, rate control (capped VBR / CBR, 1–240 Mb/s, default
+  240), IDR every 10 frames (configurable), SPS/PPS on every IDR, MPEG-TS mux of video + LPCM audio.
 - **Exit:**
   - 1080p30 H.264 + lossless audio, streamed while the 1080p60 passthrough
     runs;
@@ -404,7 +446,9 @@ network loss), latency measurement, docs.
   where timing allows.
 - Check DDR bandwidth (~1.0 GB/s at 1080p60) against the 16-bit DDR3. Raise
   the level signalling.
-- **Exit:** 1080p60 H.264 ≤ 300 Mb/s alongside the passthrough.
+- **Exit:** 1080p60 H.264 at up to 240 Mb/s alongside the passthrough. At
+  60 fps that's about half the bits per frame of 1080p30 at the same rate,
+  which is still very high quality.
 
 ---
 
@@ -415,9 +459,8 @@ network loss), latency measurement, docs.
 | 1080p60 TMDS input beyond the `-1` I/O spec | No 1080p60 passthrough | Phase 2 go/no-go. Fallback to 1080p30 or 720p60. |
 | openXC7 gaps (SERDES/IDELAY/MMCM/PS7, timing) | Toolchain blocker | Phase 0 spike. Vendor-neutral RTL. |
 | hardh264 VHDL through GHDL/Yosys/openXC7 | Synthesis friction | Try early (Phase 6). Port problem parts to Verilog if needed. |
-| hardh264 quality or features weaker than hoped | Lower quality per bit | We have bitrate to spare (≤ 300 Mb/s). Phase 9 improvements. |
-| CAVLC throughput at very low QP (≈ 300 Mb/s) | Bitrate ceiling below 300 Mb/s | Measure in Phase 6. Faster CAVLC clock domain or parallel coding of luma and chroma. Document the real ceiling. |
-| Hardware decoders rejecting Level 6.1 streams | Playback on some devices | Software decoders are fine. Cap at 240 Mb/s for Level 5.1 compatibility. |
+| hardh264 quality or features weaker than hoped | Lower quality per bit | We have bitrate to spare (≤ 240 Mb/s). Phase 9 improvements. |
+| CAVLC throughput at low QP below 240 Mb/s | Lower ceiling | Accepted: use whatever it sustains as the ceiling and the default. No dedicated work. |
 | Logic or BRAM too tight for both modes | Mode switch needs a PL reload | Two-bitstream fallback (§4). |
 | A9 packet rate for mode B | Lower mode B throughput | Move header generation into the PL. |
 | Vendored ps7_init errors | Boot/DDR issues | Memtest. Cross-check against UG585. Regenerate once with Vivado as a last resort. |
@@ -428,8 +471,12 @@ network loss), latency measurement, docs.
 
 ## 13. Open questions
 
-1. Default mode A settings: bitrate (e.g. 100 Mb/s capped VBR?), GOP
-   length (1 s?), and full vs limited range?
-2. Is MPEG-TS over UDP fine as the mode A transport, or do you also want
+1. Is MPEG-TS over UDP fine as the mode A transport, or do you also want
    RTP (RFC 6184 + L24 with SDP)?
-3. Fixed IP/port configuration, or DHCP on the board?
+2. Full or limited range in the H.264 stream? Proposed default: limited
+   range (video standard, most compatible), with full range selectable.
+
+Decided:
+- Bitrate cap 240 Mb/s, default 240.
+- IDR every 10 frames.
+- Fixed IP 192.168.1.254.
