@@ -4,9 +4,10 @@
 https://github.com/meatbag-18a/hardh264, created from the GitHub mirror
 https://github.com/bcattle/hardh264 and keeping its history. Fixes and
 extensions (Phase 6b) are committed on the fork; this repository pins a
-fork commit. Until then the pin is upstream `ce5e6c4791bb82546fd8cd5d09af6fbc1523a5ed`
-(2018-03-07), unmodified, and local changes are applied at build time from
-`rtl/h264/patches/` (`rtl/h264/prepare_src.sh`).
+fork commit. The fork starts from upstream
+`ce5e6c4791bb82546fd8cd5d09af6fbc1523a5ed` (2018-03-07). Fork commits so far:
+- `e5cfddd` quantise, dequantise: compare zig with bit-string literals
+  (GHDL synthesis/simulation mismatch, GH-1 in docs/vendor-bugs.md).
 
 In the submodule checkout: remote `origin` = the fork, `upstream` =
 bcattle/hardh264. Commits made there are attributed to meatbag-18a

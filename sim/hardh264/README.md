@@ -2,7 +2,7 @@
 
 | File | What |
 |---|---|
-| `build.sh` | Patches the vendored VHDL (`rtl/h264/prepare_src.sh`), imports it into yosys (`rtl/h264/import_hardh264.sh`), writes the netlist of `rtl/h264/h264_intra_core.v`, builds the Verilator model (`build/h264/vl/tb`) and the GHDL library (`build/h264/ghdl/`) |
+| `build.sh` | Imports the hardh264 VHDL from the `vendor/hardh264` submodule into yosys (`rtl/h264/import_hardh264.sh`), writes the netlist of `rtl/h264/h264_intra_core.v`, builds the Verilator model (`build/h264/vl/tb`) and the GHDL library (`build/h264/ghdl/`) |
 | `h264enc_tb.vhd` | Behavioural GHDL testbench (adapted from upstream `tests/h264topsim.vhd`): raw yuv420p in, Annex B slices + reconstruction out, cycle counts. Slow (~4k CLK2/s) |
 | `verilator/tb.cpp` | Cycle-exact C++ equivalent driving the synthesised netlist; ~150× faster. Watchdog reports encoder hangs |
 | `h264hdr.py` | SPS/PPS matching hardh264's slice-header assumptions (Baseline, Level 5.1, VUI range/BT.709, cropping) |

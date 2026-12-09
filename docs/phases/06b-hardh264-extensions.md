@@ -60,7 +60,7 @@ rather than run several slice-parallel intra-only cores.
 2. **One slice per frame**, single core: no loss of prediction context
    at slice boundaries, and a simpler stream.
 3. **What is reused from hardh264 and what is new.**
-   - Reused, as vendored VHDL with patches for the fixes:
+   - Reused from the fork (`vendor/hardh264`, fixes committed there):
      - `h264cavlc` (HH-1 fixed), possibly run at the full clock or
        duplicated (luma/chroma) if step 7 shows it is the bottleneck;
      - `h264tobytes`;
@@ -143,7 +143,7 @@ rather than run several slice-parallel intra-only cores.
 These give a correct intra-only baseline to compare against and lock the
 fixes in with tests before the rework.
 - [ ] **HH-1** CAVLC run_before overwrite: the input stalls until the
-  target parity buffer is released (patch to `h264cavlc`).
+  target parity buffer is released (commit on the fork, `h264cavlc`).
   `sim/hardh264/bugs/repro.sh HH-1` reports ok; randomised CAVLC unit
   stress test (blocks and gaps).
 - [ ] **HH-2** chroma-DC/coretransform collision (also hangs real footage:

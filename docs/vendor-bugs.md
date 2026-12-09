@@ -7,7 +7,7 @@ All tests are in `sim/hardh264/bugs/repro.sh` (prints `BUG PRESENT` or
 `ok` per case):
 ```bash
 source pynq/env.sh
-sim/hardh264/build.sh            # models of the patched hardh264
+sim/hardh264/build.sh            # models of hardh264 (vendor/hardh264 submodule)
 sim/hardh264/bugs/repro.sh       # all cases (~10 s); or e.g. repro.sh HH-1 GH-1
 ```
 Versions: hardh264 GitHub mirror `ce5e6c47` (= SourceForge CVS head),
@@ -21,7 +21,7 @@ GHDL 6.1.0, ghdl-yosys-plugin `c21051d6`, yosys 0.71 (see `pynq/README.md`).
 | HH-4 | hardh264 `h264topskeleton`: `align_VALID` never driven | Skeleton never finishes a slice | Worked around (`rtl/h264/h264_intra_core.v`) |
 | HH-5 | hardh264 `tests/h264topsim`: ambiguous textio calls | Does not compile in GHDL | Worked around (`sim/hardh264/h264enc_tb.vhd`) |
 | HH-6 | hardh264 `h264intra8x8cc`: `CMODEO` never assigned | Cosmetic (undriven output) | Worked around (header CMODE tied to DC) |
-| GH-1 | GHDL synthesis: `std_logic_signed` `=` with an integer | **Synthesis ≠ simulation** | Worked around (`rtl/h264/patches/0001-…`) |
+| GH-1 | GHDL synthesis: `std_logic_signed` `=` with an integer | **Synthesis ≠ simulation** | Worked around (fork commit `e5cfddd`) |
 | GH-2 | ghdl-yosys-plugin: `-g` overrides persist | Import fails | Worked around (`rtl/h264/import_hardh264.sh`) |
 | GH-3 | ghdl-yosys-plugin `ghdl -read` + Verilog instance | Crash | Worked around (per-entity import) |
 
@@ -211,8 +211,8 @@ from `ghdl --synth --out=vhdl`.
 emitted VHDL compares `resize(signed(zig), 32)` with
 `"…00001111"`.
 
-**Workaround.** `rtl/h264/patches/0001-zig-bitstring-literals.patch`
-compares with bit-string literals (`zig = x"F"`), which mean the same in
+**Workaround.** Commit `e5cfddd` on the fork
+(https://github.com/meatbag-18a/hardh264) compares with bit-string literals (`zig = x"F"`), which mean the same in
 both. Simulation output is unchanged (bit-identical). Worth reporting to
 GHDL with this test case.
 

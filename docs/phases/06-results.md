@@ -9,7 +9,7 @@ content is still missing. Decision: extend hardh264 (Phase 6b).
 
 How to reproduce (after `source pynq/env.sh`):
 ```bash
-sim/hardh264/build.sh                       # patch, import, netlist, Verilator + GHDL models
+sim/hardh264/build.sh                       # import, netlist, Verilator + GHDL models
 sim/hardh264/run.py lavfi:testsrc2=size=1920x1080:rate=30 --frames 4 --qp 16,20,24,28 --x264
 rtl/h264/eval/pnr.sh                        # resources + Fmax (nextpnr-xilinx, xc7z020-1)
 ```
@@ -65,8 +65,8 @@ rtl/h264/eval/pnr.sh                        # resources + Fmax (nextpnr-xilinx, 
 | Upstream synth top `src/h264topskeleton.vhd` | Unusable as is: its `align_VALID` is never driven, so the end-of-slice stop bit/alignment is never emitted and `tobytes_DONE` never fires; it also hides the reconstruction. Replaced by the Verilog glue `rtl/h264/h264_intra_core.v` (VHDL is allowed only for vendored code). |
 | `ghdl -read` (mixed-language import) | Crashes libghdl (`STORAGE_ERROR`). Per-entity `ghdl ... -e <entity>` works. |
 | `-g` generic overrides in the plugin | Persist across `ghdl` commands in one yosys session (`no generic "together" for -g`). Worked around by importing each entity in its own yosys process to RTLIL (`rtl/h264/import_hardh264.sh`). |
-| **GHDL synthesis vs simulation mismatch** | In `h264quantise`/`h264dequantise` (`std_logic_signed`), `zig=15` on a 4-bit `zig="1111"` is **true in GHDL simulation** (the Synopsys behaviour the author relied on) but **false in GHDL synthesis**, which sign-extends and compares with +15. The synthesised (de)quantiser uses wrong scale factors for 4 of 16 positions and the reconstruction no longer matches a decoder. Found by swapping GHDL-synthesised netlists (`ghdl --synth --out=vhdl`) into the behavioural testbench one entity at a time. **Fixed** by `rtl/h264/patches/0001-zig-bitstring-literals.patch` (compare with `x"F"` etc.; simulation output unchanged, bit-identical). Worth reporting upstream to GHDL. |
-| After the patch | The Verilator model of the yosys netlist is **bit-identical** to the GHDL behavioural simulation (bitstream, reconstruction and cycle counts), at CIF and on noisy content. |
+| **GHDL synthesis vs simulation mismatch** | In `h264quantise`/`h264dequantise` (`std_logic_signed`), `zig=15` on a 4-bit `zig="1111"` is **true in GHDL simulation** (the Synopsys behaviour the author relied on) but **false in GHDL synthesis**, which sign-extends and compares with +15. The synthesised (de)quantiser uses wrong scale factors for 4 of 16 positions and the reconstruction no longer matches a decoder. Found by swapping GHDL-synthesised netlists (`ghdl --synth --out=vhdl`) into the behavioural testbench one entity at a time. **Fixed** by commit `e5cfddd` on the fork (`vendor/hardh264`) (compare with `x"F"` etc.; simulation output unchanged, bit-identical). Worth reporting upstream to GHDL. |
+| After the fix | The Verilator model of the yosys netlist is **bit-identical** to the GHDL behavioural simulation (bitstream, reconstruction and cycle counts), at CIF and on noisy content. |
 | Simulation speed | GHDL mcode: ~4.4k CLK2/s (a 1080p frame ≈ 27 min). Verilator on the netlist: ~620k CLK2/s (≈ 11 s per 1080p frame). |
 | synth_xilinx → nextpnr-xilinx (himbaechel) | Clean: no logic loops, places and routes. xc7z020 chipdb generated locally (77 s). |
 

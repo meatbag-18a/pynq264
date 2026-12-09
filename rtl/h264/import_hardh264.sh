@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=${1:-build/h264/il}
 mkdir -p "$out"
-V=${HARDH264_SRC:-build/h264/src}   # patched copy from rtl/h264/prepare_src.sh
+V=${HARDH264_SRC:-vendor/hardh264/src}   # the submodule (project fork)
 G=(--std=08 -frelaxed -fsynopsys)
 FILES=("$V/misc.vhd" "$V/h264components.vhd" "$V/h264intra4x4.vhd" "$V/h264intra8x8cc.vhd"
        "$V/h264coretransform.vhd" "$V/h264invtransform.vhd" "$V/h264dctransform.vhd"

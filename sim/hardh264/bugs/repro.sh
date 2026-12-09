@@ -2,7 +2,8 @@
 # Reproducers for docs/vendor-bugs.md. Each case prints
 #   <ID> BUG PRESENT: <what was observed>    or    <ID> ok: <expected behaviour seen>
 # Needs `source pynq/env.sh` and sim/hardh264/build.sh (Verilator model and
-# GHDL library of the *patched* hardh264, i.e. with GH-1 worked around).
+# GHDL library of hardh264 from the vendor/hardh264 submodule, whose fork
+# already carries the GH-1 workaround).
 # Usage: sim/hardh264/bugs/repro.sh [ID...]     (default: all)
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
