@@ -1,313 +1,270 @@
 # FPGA HDMI Video Mirror: Feasibility & Plan
 
-Goal: HDMI in → HDMI out (passthrough with audio). In parallel, capture the
-video and audio **losslessly, for any content** (desktop sessions, games, old
-home movies) and get it to a PC. Use open-source toolchains wherever possible,
-and use the Zynq's ARM cores as little as possible.
+Goal: HDMI in → HDMI out (bit-exact passthrough with audio, 1080p60). In
+parallel, the board captures video and audio and streams them over Gigabit
+Ethernet in a form the PC can **record without re-encoding**. Open-source
+toolchains wherever possible. Minimal use of the Zynq ARM cores (no Linux).
+**No additional hardware purchases.**
 
 Status: **plan only. Nothing implemented yet**, except the vendored PS init
 data in `vendor/ps7_init/`.
 
 Revision history:
-- **Rev 2:** MJPEG replaced by lossless JPEG-LS. No Linux.
-- **Rev 3:** Board confirmed as **PYNQ-Z1**. "Lossless for any content" is a
-  hard requirement, so Gigabit Ethernet alone is no longer enough. Added a
-  USB 3.0 capture link (§4).
+- **Rev 2:** MJPEG → lossless JPEG-LS; no Linux.
+- **Rev 3:** board confirmed as PYNQ-Z1; explored USB 3.0 add-ons.
+- **Rev 4 (current):**
+  - No purchases or adapter boards, so the USB 3.0 option is dropped.
+  - **H.264 via hardh264 is now the main recording path**: 1080p30 now,
+    1080p60 in a later phase, configurable bitrate up to 300 Mb/s.
+  - **JPEG-LS (lossless / near-lossless)** is kept as a second capture mode.
 
 ---
 
-## 1. Short answers
+## 1. Summary
 
-| Question | Answer |
+| Item | Decision / answer |
 |---|---|
-| Which board? | **PYNQ-Z1** (Zynq XC7Z020-1CLG400C). The Atlys is not viable (§2). |
-| 1080p60 passthrough? | **Probably.** 1.485 Gb/s per TMDS lane is above the datasheet limit for the `-1` HR I/O, but it often works. Phase 2 is a go/no-go test. |
-| 4K30? | **No.** It needs 2.97 Gb/s per lane, and the 7020 has no transceivers. |
-| Audio? | **Yes.** Passthrough is bit-exact. Captured audio is decoded to PCM and sent losslessly. |
-| H.264/H.265 on the board? | **No**, and not needed: the plan is lossless. |
-| Lossless for any content over GbE? | **No.** Lossless 1080p60 needs about 3.2:1 compression to fit GbE, and film or game content gives about 2–2.5:1. |
-| A faster interface? | **None on the stock Z1:** GbE is the fastest built-in link (§4). The fix is **a USB 3.0 bridge (FTDI FT601) on a small adapter board** on the Z1's PL headers. It gives about 2–2.8 Gb/s, and with JPEG-LS that is lossless 1080p60 for any real content. The alternative is a different board with an FMC connector, where an off-the-shelf FT601 module just plugs in (§4). |
-| Avoid the Zynq processor? | **Mostly.** It is needed for boot, DDR and Ethernet. No Linux; a small bare-metal loop only (§5). On the USB 3.0 path the CPU isn't involved at all after boot. |
-| Without proprietary tools? | **Yes, for the fabric:** openXC7. The PS init data is a vendored one-time blob. |
+| Board | **PYNQ-Z1** (XC7Z020-1CLG400C). The Atlys and Spartan-3 boards are unused: no open toolchain, too slow, and no usable link (§10). |
+| Passthrough | **1080p60**, bit-exact, audio included. Phase 2 is a go/no-go for 1080p60 *input* on the `-1` I/O. |
+| Main capture mode | **H.264 Baseline (hardh264)** at **1080p30**, CBR/VBR **1–300 Mb/s**, sent as MPEG-TS over UDP. The PC records with `ffmpeg -c copy`, so the only lossy step happens on the board. |
+| Second capture mode | **JPEG-LS**, RGB 4:4:4. Lossless when the frame fits the link, otherwise near-lossless with a hard bound (every sample within ±1 or ±2), flagged per frame. |
+| Future | H.264 at **1080p60** using two slice-parallel encoder engines (Phase 11). |
+| Audio | Always lossless (24-bit LPCM) in both modes. |
+| Not feasible on this hardware | 4K30 (no transceivers); H.265 (CABAC entropy coding and size); full-strength H.264 at 1080p60 in the first pass. |
+| PS (ARM) role | Boot (U-Boot SPL + vendored ps7_init), then a bare-metal program: stream muxing, rate control, GEM/UDP, and a control port. No Linux. The ARM never touches pixel data. |
+| Toolchain | openXC7 (Yosys + nextpnr-xilinx + Project X-Ray). hardh264 is VHDL, which goes through **ghdl-yosys-plugin**. No Vivado is needed to build. |
 
 ---
 
-## 2. Board comparison
+## 2. Hardware: PYNQ-Z1
 
-| | **PYNQ-Z1**, XC7Z020-1 | Atlys, XC6SLX45-3 |
-|---|---|---|
-| Logic | 53k LUT, 220 DSP, 140 BRAM36 | 27k LUT, 58 DSP, 116 BRAM18 |
-| CPU | Dual Cortex-A9 @ 650 MHz | none |
-| DRAM | 512 MB DDR3, 16-bit (PS only) | 128 MB DDR2, 16-bit |
-| HDMI | 1 in + 1 out, TMDS direct to fabric | 2 in + 2 out |
-| 1080p60 I/O | out of spec at `-1`, often works | 720p realistic |
-| Ethernet | GbE PHY on PS MIO → PS GEM only | GbE PHY wired to fabric |
-| Spare PL I/O | 2 Pmods (16) + chipKIT/Arduino shield (~49), LVCMOS33 | 1 Pmod + VHDC |
-| Open toolchain | openXC7 | none (ISE only) |
-
-**Board: PYNQ-Z1** (the built-in microphone identifies it). The vendored
-`vendor/ps7_init/pynq-z1/` init file is for exactly this board.
+- XC7Z020-1: 53k LUT, 220 DSP, 140 BRAM36. Dual Cortex-A9 @ 650 MHz.
+- 512 MB DDR3, 16-bit, PS-side (~2.1 GB/s peak, plan on ~1.3 GB/s usable).
+- HDMI in + HDMI out, with TMDS wired directly to the PL (HR banks).
+- GbE: RTL8211E PHY on PS MIO pins (GEM0). This is the only fast link (§10).
+- The vendored `vendor/ps7_init/pynq-z1/ps7_init_gpl.c` is for exactly this
+  board.
 
 ---
 
-## 3. Lossless compression (JPEG-LS)
+## 3. Capture mode A: H.264 (main recording path)
 
-### Data rates
+### Encoder: hardh264
+- Source: hardh264 by Zexia, BSD-style licence, VHDL, 2008
+  (sourceforge `hardh264`, GitHub mirror `bcattle/hardh264`).
+- Per its manual:
+  - Baseline profile, progressive only, CAVLC.
+  - Intra 4×4 and intra 8×8 chroma, but only a subset of modes, chosen by
+    SAD.
+  - Simple P-frame inter prediction.
+  - About 1 pixel per clock, designed for ≤ 60 MHz (512 double-rate clocks
+    per macroblock).
+  - About 3,200 slices on a Spartan-3.
+- 1080p30 = 62.2 Mpixel/s. On the 7020 that means ~65–100 MHz with
+  1 pixel/clock: a plausible target, but **unverified** (Phase 6).
+- Unknowns to settle in Phase 6:
+  - motion search range and sub-pixel support;
+  - whether a deblocking filter is included (if not, signal
+    `disable_deblocking_filter_idc = 1`);
+  - CAVLC throughput at very low QP (high bitrates);
+  - input format (raster vs macroblock order);
+  - how cleanly it synthesises through GHDL + Yosys + openXC7.
 
-| Stream | Rate |
-|---|---|
-| 1080p60 RGB 8-bit 4:4:4 (active pixels) | 2.99 Gb/s (373 MB/s) |
-| 1080p30 RGB 8-bit | 1.49 Gb/s |
-| 2-ch 48 kHz 24-bit PCM | 2.3 Mb/s |
+### Pipeline (1080p30)
+1. **Frame-rate selection:** inputs ≤ 30 fps are encoded every frame. 50 or
+   60 fps inputs are encoded every second frame (→ 25 or 30 fps).
+   Passthrough is unaffected.
+2. **Colour conversion:**
+   - RGB (or YCbCr from the source, read from the AVI InfoFrame) → YCbCr
+     4:2:0, 8-bit, BT.709. Full or limited range is configurable and
+     signalled in the VUI.
+   - Baseline H.264 only supports 4:2:0. This chroma subsampling is part of
+     the one lossy step. Mode B (JPEG-LS) stays 4:4:4 for desktop/text
+     content where that matters.
+3. **Raster → macroblock conversion:** a 16-line buffer in BRAM,
+   double-buffered (~92 KB, ~23 BRAM36). No input frame buffer is needed.
+4. **hardh264 core** with the reference/reconstructed frame store in DDR via
+   `S_AXI_HP`. Configurable search window cache.
+5. **Bitstream writer:** NAL units (Annex B) into a DDR ring, plus per-frame
+   size/type records into an index FIFO.
+6. **PS:**
+   - writes the SPS/PPS/VUI headers;
+   - runs rate control;
+   - muxes video and audio into **MPEG-TS** and sends it over UDP using
+     zero-copy GEM scatter-gather.
 
-Chroma subsampling is lossy, so the design keeps full RGB 4:4:4 throughout.
+### Rate control (configurable 1–300 Mb/s)
+- Modes: **CBR** (with filler or null-packet padding) and **capped VBR**
+  (constant-quality target QP with a max bitrate). Target bitrate, max
+  bitrate, QP min/max and GOP length are all set at runtime over the control
+  port.
+- Frame-level QP decisions run on the PS, from the actual bit counts.
+- Optional macroblock-level QP adjustment in the PL, using a simple
+  activity measure.
+- GOP: IDR every N frames (default 1 s). An all-intra option is available
+  for editing-friendly recordings.
+- **H.264 level signalling:** use Level 5.1 for ≤ 240 Mb/s and Level 6.1
+  above that (MaxBR limits per H.264 Table A-1; verify the exact values).
+  ffmpeg/VLC software decoders ignore the level. Some hardware decoders may
+  refuse very high levels, so document this.
+- 300 Mb/s at 1080p30 is about 10 Mbit per frame, about 1,225 bits per
+  macroblock. CAVLC has to sustain this (risk: §11).
 
-### Typical JPEG-LS ratios and what each link can carry losslessly at 1080p60
+### Expected quality
+hardh264 has a limited mode search and simple motion estimation, so it needs
+noticeably more bitrate than x264 for the same quality. The 300 Mb/s ceiling
+is roughly 6–15× what x264 needs for good 1080p30, which should give very
+high quality even from a basic encoder. Phase 6 measures this:
+PSNR/SSIM/VMAF versus bitrate against x264 `-profile baseline`, on desktop,
+game and film/VHS clips.
 
-| Content | Typical ratio | GbE (~0.93 Gb/s, needs ≥3.2:1) | FT601 @ 66 MHz (~2.0 Gb/s, needs ≥1.5:1) | FT601 @ 100 MHz (~2.8 Gb/s, needs ≥1.1:1) |
-|---|---|---|---|---|
-| Desktop / UI / text | 4:1 to 20:1+ | ✔ | ✔ | ✔ |
-| Games / rendered | ~2.5:1 to 4:1 | borderline | ✔ | ✔ |
-| Film, camera, home movies (grain, tape noise) | ~2:1 to 2.5:1 | ✘ | ✔ usually | ✔ |
-| Pathological (white noise, broken signal) | ~1:1 | ✘ | ✘ | borderline |
-
-Old home movies played back at 1080p are usually SD video scaled up. Scaling
-makes the picture smoother, which helps compression. Heavy tape noise or film
-grain works against it.
-
-### Policy when a frame doesn't fit
-With the USB 3.0 link, a frame should practically never exceed the budget.
-512 MB of DDR (more than 1.5 s at full raw rate) also absorbs bursts. As a
-safety net, these policies stay selectable:
-1. **Strict lossless (default):** if the DDR buffer would overflow, drop
-   whole frames, flag the gap, and keep timestamps intact.
-2. **Bounded near-lossless:** JPEG-LS `NEAR=n`, every sample within ±n,
-   flagged per frame.
-
-The GbE stream (for previewing on the network) will use these policies
-routinely. The USB 3.0 recording should never need them.
-
-### Why JPEG-LS
-- Lossless, with an optional bounded near-lossless mode.
-- No multipliers, and it fits in hardware.
-- ISO standard with expired patents. CharLS (BSD) and ffmpeg can decode it.
-- Alternatives considered: PNG/"MPNG" (DEFLATE is expensive at this rate and
-  compresses photos worse), QOI and lossless JPEG (worse ratios), FFV1 (best
-  ratio but hard in hardware: use it on the host for archiving), JPEG XS and
-  DSC (not lossless, and encumbered by patents/licensing).
-
-Open RTL to study (check licences before reusing any code):
-WangXuan95/FPGA-JPEG-LS-encoder (GPL-3.0), WangXuan95/UH-JLS, and
-hpcn-uam/LOCO-ANS-HW-coder.
-
-### Throughput: column tiles
-Each line is split into **K vertical tiles** (K = 4 → 480 px wide). Each tile
-is encoded as an independent, standard JPEG-LS image (RGB, line-interleaved).
-With K = 4, each encoder handles about 31 Mpixel/s. No frame buffer is needed.
-The receiver stitches the tiles back together. Cost: less than ~1% ratio loss
-at tile edges.
-
-### Host side: no second lossy step
-The receiver tool decodes with CharLS and stitches the tiles. It then
-displays, or records losslessly: raw JPEG-LS as captured, or remuxed to
-FFV1 + FLAC/PCM in MKV. A lossy H.265 copy is made only if you ask for one.
-
----
-
-## 4. Capture link: getting beyond Gigabit Ethernet
-
-### What the stock PYNQ-Z1 offers
-
-| Interface | Usable rate | Notes |
-|---|---|---|
-| **GbE (PS GEM)** | ~0.93 Gb/s | Fastest built-in link. Not enough for "any content". |
-| USB 2.0 host (PS USB0, ULPI) | < 0.48 Gb/s | Slower, and it's a host port. |
-| microSD (PS SDIO) | ~0.2 Gb/s | Zynq-7000 SD tops out at High Speed (25 MB/s). |
-| FTDI USB-UART/JTAG | negligible | |
-| HDMI out | 4.5 Gb/s | Already the bit-exact passthrough. See the last option below. |
-
-There are no multi-gigabit transceivers, so PCIe, 10GbE, 2.5GbE (SGMII),
-native USB 3.0 and Thunderbolt are all impossible directly from the 7020. Any
-link faster than GbE has to be a **parallel bus** from the PL headers to an
-external bridge chip.
-
-### Options
-
-| Option | Rate | Effort | Lossless for any content? | Open-source fit |
-|---|---|---|---|---|
-| **A. FT601 USB 3.0 bridge on a custom Z1 adapter board** *(recommended)* | ~2.0 Gb/s at 66 MHz, ~2.8 Gb/s at 100 MHz | Design a small 2-layer PCB: FT601Q + crystal + USB 3.0 Micro-B/Type-C connector, plugged into the shield and Pmod headers | ✔ at 100 MHz; ✔ for almost everything at 66 MHz | FT601 needs no firmware. Host side: open Linux driver (lambdaconcept/ft60x_driver) or ft60x-rs via libusb. FTDI's own D3XX library is closed: avoid it. |
-| B. FT600 (16-bit) on an adapter | ~1.1–1.4 Gb/s | Same, fewer pins | ✘ for film/grain | same |
-| C. Second GbE PHY on a Pmod/shield adapter (RGMII from the PL), bonded with the onboard GbE | ~1.9 Gb/s | Adapter PCB + a PL Ethernet MAC + 2 NICs or a switch on the host | ✘ for the worst case | ✔ (e.g. verilog-ethernet) |
-| D. Different board: Artix-7 board with an FMC connector (e.g. Nexys Video, XC7A200T) + FTDI's UMFT601X-B FMC module | ~2.8 Gb/s | No PCB design. It's a purchase plus a port to a pure-PL design (LiteDRAM for DDR3; that board's GbE PHY is wired to the PL) | ✔ | ✔ openXC7 supports Artix-7. **No processor at all.** |
-| E. Off-the-shelf PC capture card fed from the mirror's HDMI out | full rate | None for the capture path | ✔ only if the card captures **RGB 4:4:4** (most capture cards are 4:2:2 or compressed) | Depends on the card's drivers |
-
-**Recommendation: Option A on the PYNQ-Z1, keeping GbE for previewing on the
-network.**
-- The FT601 provides a 32-bit synchronous FIFO bus: 32 data + 4 byte-enable
-  + ~8 control pins + clock, about 45 single-ended pins. The Z1 has about 65
-  spare PL I/O at 3.3 V across the shield and Pmods. *To verify from the
-  PYNQ-Z1 schematic:* whether the shield and Pmod pins have 200 Ω series
-  protection resistors (common on Digilent boards). If they do, 100 MHz is
-  unlikely. Start at 66 MHz, or remove or bypass the resistors (they're
-  footprints on the board).
-- Measured FT601 throughput in published projects ranges from ~230 MB/s
-  (with a generic AXI bridge) to ~350–364 MB/s with streaming-optimised
-  designs. Budget conservatively, and let DDR absorb bursts.
-- The cable runs straight to the recording PC (≤ 3 m), not a network. The
-  PC can re-share the stream if needed.
-- Option D is the clean alternative if you'd rather buy than build a PCB. It
-  also fully satisfies "no processor". The HDMI, JPEG-LS and audio RTL carry
-  over almost unchanged, since it's the same 7-series fabric.
+### Recording on the PC
+```
+ffmpeg -i "udp://@:5004?fifo_size=1000000&overrun_nonfatal=1" -map 0 -c:v copy -c:a flac out.mkv
+```
+- Video is copied as-is, with no re-encoding.
+- Audio goes from LPCM to FLAC, which is lossless.
+- The same stream is playable live in VLC or mpv.
 
 ---
 
-## 5. Use of the Zynq PS (unchanged in principle)
+## 4. Capture mode B: JPEG-LS (lossless / slightly degraded)
 
-- **Why it can't be removed:** the GbE PHY (MIO 16–27), the DDR3 and the
-  SD/flash boot path are all wired to the PS. The PL can't configure itself
-  from flash.
-- **Boot:** BootROM → U-Boot SPL with the vendored
-  `vendor/ps7_init/pynq-z1/ps7_init_gpl.c` (MIO, PLLs, clocks, DDR3) → load
-  the bitstream from SD into the PL → jump to the bare-metal pump.
-- **Bare-metal pump (GbE preview only):** owns the GEM0 descriptor rings and
-  posts pointers to Eth/IP/UDP packets that the fabric has already built in
-  DDR. It also handles ARP/ICMP and a UDP control port. It never touches
-  payload bytes.
-- **USB 3.0 path:** the fabric reads from the DDR ring through an HP port
-  and drives the FT601 bus directly. **The CPU plays no part.**
-- **Research option:** the fabric drives the GEM through `S_AXI_GP0` and the
-  CPU is parked after boot. (Check UG585 to confirm PL masters can reach the
-  IOP registers.)
+- RGB 4:4:4, 8-bit. Each line is split into K = 4 vertical tiles, each
+  encoded as an independent, standard JPEG-LS image (line-interleaved RGB).
+  Four encoders, each handling ~31 Mpixel/s at 1080p60, or half that at
+  1080p30.
+- **Policy, per frame:**
+  - **Lossless** if the frame fits the link budget.
+  - Otherwise **near-lossless** with `NEAR = 1`, or `NEAR = 2` if still too
+    large. Every sample is guaranteed within ±NEAR of the original.
+  - Each frame is flagged, so the receiver knows exactly which frames were
+    bit-exact.
+  - Whole frames are dropped (and flagged) only if even `NEAR = 2` would
+    overflow the DDR buffer.
+  - The maximum allowed NEAR and the frame rate (60 or 30) are configurable.
+- Link: GbE, ~0.93 Gb/s. Lossless 1080p60 needs ~3.2:1 compression, which
+  desktop/UI content usually reaches. Film and games will mostly run at
+  NEAR = 1–2 at 60 fps. At 30 fps they will often be lossless (they need
+  ~1.6:1).
+- Transport: there's no standard container for JPEG-LS over UDP, so this
+  mode uses a simple documented UDP protocol (`docs/protocol.md`).
+- Receiver tool (Rust or C, using CharLS):
+  - reassembles and stitches the tiles;
+  - records raw JPEG-LS, or remuxes to FFV1 + FLAC in MKV (lossless to
+    lossless);
+  - displays live.
+- Open RTL to study (check licences before reusing any code):
+  WangXuan95/FPGA-JPEG-LS-encoder (GPL-3.0; supports NEAR),
+  WangXuan95/UH-JLS, and hpcn-uam/LOCO-ANS-HW-coder.
+
+### Switching modes
+- Preferred: **both encoders in one bitstream**, with the mode selected at
+  runtime over the control port. Passthrough is never interrupted.
+- If they don't fit together (§9): **two bitstreams**. The PS reloads the PL
+  over PCAP to switch modes, which interrupts passthrough for about a
+  second. Acceptable for a mode change that only happens between
+  recordings.
+
+---
+
+## 5. Audio (both modes)
+
+- HDMI data islands are passed through bit-exact (symbol-level repeater).
+- For capture they are decoded:
+  - TERC4 decode, BCH ECC check/correct;
+  - ACR packets → sample rate;
+  - Audio Sample Packets (IEC 60958) → LPCM;
+  - AVI and Audio InfoFrames parsed.
+- The EDID advertises LPCM 2-ch 32/44.1/48 kHz. Multichannel and compressed
+  bitstream audio (AC-3 and so on) are later options.
+- Packaging:
+  - **Mode A:** 24-bit LPCM in MPEG-TS as **SMPTE 302M**, a standard format
+    for LPCM in TS that ffmpeg can read.
+  - **Mode B:** an audio record in the custom protocol.
+- Timestamps: one shared 90 kHz PTS counter in the PL stamps video frames
+  and audio blocks. MPEG-TS PCR is derived from it. A/V sync is exact.
+
+---
+
+## 6. Use of the Zynq PS
+
+- **Why it can't be avoided:** the GbE PHY, the DDR3 and the SD boot path
+  are all wired to the PS, and the PL can't configure itself.
+- **Boot:**
+  1. BootROM → U-Boot SPL, which runs the vendored ps7_init (MIO, PLLs,
+     clocks, DDR3).
+  2. SPL loads the bitstream from SD into the PL.
+  3. SPL jumps to the bare-metal application.
+- **The bare-metal application** (C, `arm-none-eabi-gcc`, no vendor BSP):
+  - GEM0 + PHY driver with zero-copy scatter-gather TX descriptors and
+    checksum offload;
+  - minimal UDP/IP plus ARP/ICMP (hand-written, or lwIP in raw mode);
+  - mode A: SPS/PPS/VUI writer, rate control, MPEG-TS mux (PAT/PMT, PES,
+    PCR, null padding for CBR);
+  - mode B: protocol framing of tiles and audio;
+  - UDP control port (mode, bitrate, GOP, QP limits, NEAR, frame rate,
+    EDID profile, stats);
+  - PL reload over PCAP if a mode change needs a second bitstream.
+- The ARM never touches pixel data. It builds headers, and the GEM DMA reads
+  payloads straight from the DDR rings the PL wrote.
+- Fallback if the A9 can't keep up with mode B's ~900 Mb/s packet rate: move
+  the UDP/IP header generation into the PL.
 - PL designs must instantiate `PS7` and use or keep `FCLKCLK`.
 
 ---
 
-## 6. Architecture
+## 7. Architecture
 
 ```
-             ┌──────────────────────── PL (fabric) ─────────────────────────┐
-HDMI IN ──►  │ EDID ROM + HPD; MMCM clock recovery; ISERDES/IDELAY; align    │
-             │        │ 10-bit symbols ×3                                    │
-             │        ├──────────► OSERDES ──────────────────────────────► HDMI OUT
-             │        │  symbol-level repeater (bit-exact, incl. audio)      │
-             │        ▼                                                      │
-             │ TMDS / TERC4 decode → pixels + timing | data-island packets   │
-             │        │                                       │              │
-             │ K-tile splitter                     BCH, parser → PCM         │
-             │ K × JPEG-LS encoders (lossless / NEAR n)       │              │
-             │        │  ◄── rate control (buffer level, policy)              │
-             │ shared 90 kHz PTS counter ─────────────────────┤              │
-             │        ▼                                       ▼              │
-             │ stream framer (video tiles + audio + PTS, per docs/protocol)  │
-             │        ▼                                                      │
-             │ AXI writer → S_AXI_HP0 → DDR ring (512 MB)                    │
-             │        │                                                      │
-             │        ├─► AXI reader → FT601 FIFO controller ─────► USB 3.0 ──► recording PC
-             │        │       (primary: lossless, any content)              │
-             │        └─► UDP packet builder → DDR → GEM (via pump) ───► GbE ──► network preview
-             └───────────────────────────────────────────────────────────────┘
+             ┌──────────────────────────── PL (fabric) ────────────────────────────┐
+HDMI IN ──►  │ EDID ROM + HPD; MMCM clock recovery; ISERDES/IDELAY; align/deskew    │
+             │        │ 10-bit symbols ×3                                           │
+             │        ├────────────► OSERDES ───────────────────────────────────► HDMI OUT 1080p60
+             │        │  symbol-level repeater (bit-exact, incl. audio)             │
+             │        ▼                                                             │
+             │ TMDS / TERC4 decode → pixels + timing │ data islands → BCH → PCM     │
+             │        │                                              │              │
+             │   ┌────┴──────────────── mode select ───────┐         │              │
+             │   ▼ Mode A                                  ▼ Mode B  │              │
+             │ frame-rate select (60→30)            K-tile splitter  │              │
+             │ RGB→YCbCr 4:2:0                      4× JPEG-LS       │              │
+             │ raster→MB (16-line BRAM)             (NEAR 0/1/2)     │              │
+             │ hardh264 (Baseline, CAVLC) ◄─ QP ─┐         │         │              │
+             │   ▲ ref/recon frames ◄─► DDR      │         │         │              │
+             │   ▼                               │         ▼         ▼              │
+             │ NAL writer ────────────► DDR rings + index FIFO (90 kHz PTS) ◄───────┘
+             └─────────────────────────────────┼──────────┬──────────────────────────┘
+             ┌──── PS: bare-metal, no OS ──────┴──────────▼──────────────────────────┐
+             │ rate control · SPS/PPS · MPEG-TS mux (A) / protocol framing (B)      │
+             │ GEM0 zero-copy TX · ARP/ICMP · UDP control port                     │
+             └──────────────────────────────── GEM0 ─► RTL8211E ─► GbE ───────────┘
+
+PC: Mode A → ffmpeg -c:v copy (MKV/MP4) or VLC live.
+    Mode B → receiver tool (CharLS) → raw JPEG-LS / FFV1 MKV / live view.
 ```
-
-Both outputs carry the same container format. Only the transport framing
-differs (a USB bulk stream vs. UDP datagrams).
-
-Key decisions:
-1. Bit-exact symbol-level passthrough, independent of capture.
-2. Inline, column-tiled JPEG-LS. DDR is used only for buffering.
-3. USB 3.0 is the lossless recording path; GbE is the network preview.
-4. EDID advertises ≤1080p60, RGB 8-bit, LPCM 2-ch.
-5. One hardware PTS counter drives A/V sync.
-
-### Transport / container (`docs/protocol.md`, to be written)
-Packets/records carry: stream type (video tile / audio / control), frame
-number, tile index, length, PTS, flags (lossless / NEAR n / dropped-frame
-marker), and CRC.
-- **Over USB:** a continuous byte stream of these records, with sync words
-  for resynchronisation.
-- **Over UDP:** the same records, fragmented to the MTU.
-- **On the host:** the receiver tool writes them as-is or remuxes them.
 
 ### Out of scope: HDCP
 This design does not implement or circumvent HDCP. Use sources without HDCP.
 
 ---
 
-## 7. Toolchain
+## 8. Toolchain
 
 | Function | Tool |
 |---|---|
-| Synthesis / P&R / bitstream | Yosys, nextpnr-xilinx (openXC7), Project X-Ray |
-| Simulation | Verilator + cocotb; CharLS-based reference model |
-| HDL | Verilog / Yosys-compatible SystemVerilog |
+| Synthesis | Yosys (`synth_xilinx -arch xc7`). VHDL (hardh264) through **ghdl-yosys-plugin**. |
+| Place & route / bitstream | nextpnr-xilinx (openXC7), Project X-Ray |
+| Simulation | Verilator + cocotb; GHDL for hardh264 (or a mixed-language flow via GHDL → Verilog netlist) |
+| Reference models | ffmpeg/libavcodec (H.264 decode, PSNR/SSIM/VMAF), x264 (quality baseline), CharLS (JPEG-LS bit-exact check) |
 | JTAG / debug | openFPGALoader, OpenOCD |
 | Boot | U-Boot SPL + vendored ps7_init |
-| Bare-metal pump | `arm-none-eabi-gcc`, no vendor BSP |
-| Adapter PCB | KiCad |
-| Host | Rust (or C) receiver: FT60x via the open driver or libusb, UDP, CharLS, ffmpeg/mpv |
+| PS software | `arm-none-eabi-gcc`, bare metal |
+| PC tools | ffmpeg / VLC (mode A); Rust or C receiver + CharLS (mode B) |
 
-Phase 0 must settle openXC7 support for `ISERDESE2`, `OSERDESE2`,
-`IDELAYE2`, `BUFIO`/`BUFR`, `MMCME2_ADV`, `PS7` (HP/GP/IRQ) and `TMDS_33`
-at 742.5 MHz.
-
----
-
-## 8. Phased plan
-
-### Phase 0: Platform and boot chain
-- Build openXC7. JTAG blinky, then a blinky with `PS7` instantiated.
-- U-Boot SPL with the vendored ps7_init. SD boot, DDR memtest, cross-check
-  against UG585 and the schematic.
-- SPL loads the bitstream and runs a bare-metal "hello" over UART.
-- Bare-metal GEM: ≥ 900 Mb/s of UDP test packets.
-- SERDES/IDELAY/MMCM spike at 742.5 MHz.
-- Read the PYNQ-Z1 schematic: shield/Pmod series resistors and pin and bank
-  mapping, to inform the adapter design.
-- **Exit:** reproducible build from source to SD image, with no Vivado.
-
-### Phase 1: HDMI output
-Test pattern at 720p60, then 1080p60, plus data islands carrying a test tone.
-
-### Phase 2: HDMI input
-EDID/HPD, clock recovery, IDELAY eye-centring, alignment, deskew, decode,
-error counters. **Go/no-go for 1080p60.**
-
-### Phase 3: Passthrough
-Symbol-level repeater, robust to unplugging and mode changes. Mirrored with
-audio.
-
-### Phase 4: Data-island and audio decode
-TERC4/BCH/packet parsing, PCM with PTS. Bit-exact against a known source.
-
-### Phase 5: Capture over GbE, uncompressed, reduced rate
-Stream framer → DDR ring → pump → GEM. `docs/protocol.md`. Host receiver v1.
-**Exit:** bit-exact A/V on the host at reduced rate.
-
-### Phase 6: USB 3.0 link (can start in parallel from Phase 0)
-- Design the KiCad adapter: FT601Q, 30 MHz crystal, USB connector, power,
-  header pinout matched to the Z1 (66/100 MHz layout, length-matched data).
-- Before the custom PCB arrives, prototype with an FT601 dev module wired
-  by hand at low clock, to validate the protocol.
-- FT601 245-FIFO controller in RTL, DDR ring reader, flow control.
-- Host: open driver or libusb receiver integrated into the receiver tool.
-- **Exit:** sustained throughput measured. Raw (uncompressed) reduced-rate
-  capture bit-exact over USB.
-
-### Phase 7: Lossless JPEG-LS
-- Encoder core (regular + run mode, contexts, Golomb, NEAR), bit-exact
-  against CharLS on a corpus: desktop, games, camera, film grain, VHS
-  captures, noise.
-- K-tile splitter/merger, rate control and policies.
-- Receiver v2: decode, stitch, lossless record (raw / FFV1 MKV), display.
-- **Exit:** 1080p60 lossless over USB 3.0 for the whole corpus (except
-  pathological noise). The GbE preview works with bounded near-lossless
-  fallback.
-
-### Phase 8: Polish
-Control CLI, robustness, latency measurement, docs.
-
-### Stretch
-CPU fully parked (fabric-driven GEM); port to an FMC board (Option D);
-NACK retransmission on GbE; EDID proxying.
+Phase 0 must confirm that openXC7 supports and routes `ISERDESE2`,
+`OSERDESE2`, `IDELAYE2`, `BUFIO`/`BUFR`, `MMCME2_ADV`, `PS7` (HP/GP/IRQ)
+and `TMDS_33` at 742.5 MHz.
 
 ---
 
@@ -317,36 +274,162 @@ NACK retransmission on GbE; EDID proxying.
 |---|---|---|---|
 | HDMI RX + align + EDID | 2–3k | 1–2 | 0 |
 | HDMI TX / repeater | 1k | 0 | 0 |
-| Data island + audio | 2k | 2 | 0 |
-| K = 4 JPEG-LS encoders + tiler/merger | 12–25k | 10–20 | 0–8 |
-| Framer, rate control, AXI writer/readers | 3–5k | 8–16 | 0 |
-| FT601 controller + FIFOs | 1k | 4–8 | 0 |
-| UDP packet builder | 1–2k | 2–4 | 0 |
-| **Total** | **~22–39k of 53k** | **~27–52 of 140** | **few** |
+| Data islands + audio | 2k | 2 | 0 |
+| Mode A: colour conversion + raster→MB | 1–2k | ~23 | 6–9 |
+| Mode A: hardh264 + frame-store DMA + search cache | 8–20k (guess: ~3.2k Spartan-3 slices reported) | 10–30 | 0–10 |
+| Mode B: 4× JPEG-LS + tiler | 12–25k | 10–20 | 0–8 |
+| DDR rings, index FIFOs, AXI, regs | 3–5k | 8–16 | 0 |
+| **Both modes together** | **~29–58k of 53k** | **~54–93 of 140** | **≤ 30** |
+
+- Mode A alone and Mode B alone each fit comfortably.
+- Both modes together may fit, so the single-bitstream option needs real
+  numbers from Phase 6/8.
+- DDR bandwidth for mode A at 1080p30 is ~0.5 GB/s (reference read + recon
+  write + bitstream), within the ~1.3 GB/s usable.
 
 ---
 
-## 10. Risks
+## 10. Alternatives considered and rejected
+
+| Option | Why not |
+|---|---|
+| USB 3.0 bridge (FT601) adapter | Requires a purchase or a custom PCB. Ruled out. |
+| Pmod jumper wires to the Atlys, using its GbE as a second link | Its Pmod has only 8 signals (~0.4–0.7 Gb/s over jumpers). Total stays well below the ~3 Gb/s needed for worst-case lossless. Needs two NICs on the PC. Atlys requires ISE (proprietary). |
+| Spartan-3 board | At most 10/100 Ethernet. ISE only. |
+| USB 2.0 / SD on the Z1 | Slower than GbE. |
+| H.265 | CABAC entropy coding is mandatory and hard to sustain in the 7020 fabric. The open HEVC hardware encoders found are intra-only and target large FPGAs. |
+| Full-strength H.264 1080p60 | A commercial 1080p30 core used ~66% of the 7020's LUTs and nearly all BRAM, on a faster speed grade with 32-bit DDR. |
+| Software encoding on the A9 | Far too slow for 1080p. |
+| MJPEG | Superseded: H.264 gives better quality per bit, and JPEG-LS covers the high-fidelity case. |
+
+---
+
+## 11. Phased plan
+
+Each phase ends with a demonstrable result. Every RTL block is simulated
+before it goes on hardware.
+
+### Phase 0: Platform and boot chain
+- Build openXC7 and ghdl-yosys-plugin. JTAG blinky, then a blinky with
+  `PS7` instantiated.
+- U-Boot SPL with the vendored ps7_init. SD boot, DDR memtest,
+  cross-check against UG585 and the schematic.
+- SPL loads the bitstream and runs a bare-metal "hello" over UART.
+- Bare-metal GEM: ≥ 900 Mb/s UDP with zero-copy descriptors.
+- SERDES/IDELAY/MMCM spike at 742.5 MHz.
+- **Exit:** reproducible build from source to SD image, with no Vivado.
+
+### Phase 1: HDMI output
+Test pattern at 720p60, then 1080p60, plus data islands carrying a test tone.
+
+### Phase 2: HDMI input
+EDID/HPD, clock recovery, IDELAY eye-centring, alignment, deskew, decode,
+error counters. **Go/no-go for 1080p60 input.**
+
+### Phase 3: Passthrough
+Symbol-level repeater, robust to unplugging and mode changes. A 1080p60
+mirror with audio.
+
+### Phase 4: Data-island and audio decode
+TERC4/BCH/packet parsing → LPCM with PTS. Bit-exact against a known source.
+
+### Phase 5: Capture plumbing and MPEG-TS
+- DDR rings, index FIFO, PTS counter, PS mux framework.
+- MPEG-TS muxer on the PS with audio only (SMPTE 302M).
+- Record it with ffmpeg and verify the audio is bit-exact.
+- Control port v1.
+- **Exit:** a lossless audio stream recorded on the PC, in a standard
+  container.
+
+### Phase 6: hardh264 evaluation (simulation first) ← key go/no-go
+- Run hardh264 in GHDL on test clips (desktop, game, film/VHS).
+- Decode its output with ffmpeg and check it conforms (decodes cleanly, no
+  errors).
+- Measure:
+  - quality vs bitrate (PSNR/SSIM/VMAF) against x264 baseline;
+  - maximum sustainable bitrate (CAVLC at low QP);
+  - motion search capability;
+  - deblocking presence.
+- Synthesise through GHDL → Yosys → openXC7: resources and Fmax on the -1
+  part.
+- Decide the improvements needed for 1080p30 at good quality. Candidates:
+  larger search range, more intra modes, CAVLC throughput,
+  macroblock-level QP input.
+- **Exit:** a written evaluation, and the go-ahead for 1080p30, possibly
+  with the list of improvements. If hardh264 is unworkable, choose between
+  extending it and writing a new Baseline encoder, informed by what it
+  taught us.
+
+### Phase 7: H.264 1080p30 on hardware
+- Frame-rate selection, colour conversion, raster→MB buffer, frame-store
+  DMA, NAL writer.
+- PS: SPS/PPS/VUI, rate control (CBR / capped VBR, 1–300 Mb/s), GOP/IDR
+  control, MPEG-TS mux of video + LPCM audio.
+- **Exit:**
+  - 1080p30 H.264 + lossless audio, streamed while the 1080p60 passthrough
+    runs;
+  - recorded with `ffmpeg -c:v copy`, playable in VLC;
+  - bitrate holds to the target across content;
+  - A/V in sync over a 1-hour recording.
+
+### Phase 8: JPEG-LS mode (lossless / near-lossless)
+- Encoder core (regular + run mode, contexts, Golomb, NEAR), bit-exact
+  against CharLS on the corpus.
+- 4-tile splitter/merger, per-frame NEAR policy, custom UDP protocol,
+  receiver tool.
+- Integrate mode switching: one bitstream if it fits, otherwise two
+  bitstreams with a PCAP reload.
+- **Exit:**
+  - lossless desktop capture at 1080p60;
+  - film/games flagged as NEAR ≤ 2 when needed;
+  - every frame flagged lossless verified bit-exact.
+
+### Phase 9: H.264 quality improvements
+Implement the improvements chosen in Phase 6 (search range, intra modes,
+deblocking, adaptive QP). Re-measure against x264.
+
+### Phase 10: Polish
+Control CLI, robustness (unplug, mode or resolution changes mid-stream,
+network loss), latency measurement, docs.
+
+### Phase 11 (future): H.264 1080p60
+- **Two encoder engines**, each encoding one half of the frame (top/bottom)
+  as its own slice:
+  - motion search restricted to the engine's own region;
+  - deblocking across the slice boundary disabled
+    (`disable_deblocking_filter_idc = 2`) or handled with a shared edge
+    pass.
+  - A slice-aware NAL merger in the PL or PS.
+- Alternative or addition: 2 pixels/clock per engine, or a higher clock
+  where timing allows.
+- Check DDR bandwidth (~1.0 GB/s at 1080p60) against the 16-bit DDR3. Raise
+  the level signalling.
+- **Exit:** 1080p60 H.264 ≤ 300 Mb/s alongside the passthrough.
+
+---
+
+## 12. Risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| 1080p60 TMDS beyond the `-1` I/O spec | No 1080p60 | Phase 2 go/no-go. Fallback to 1080p30 or 720p60. |
-| openXC7 gaps | Toolchain blocker | Phase 0 spike. Vendor-neutral RTL. |
+| 1080p60 TMDS input beyond the `-1` I/O spec | No 1080p60 passthrough | Phase 2 go/no-go. Fallback to 1080p30 or 720p60. |
+| openXC7 gaps (SERDES/IDELAY/MMCM/PS7, timing) | Toolchain blocker | Phase 0 spike. Vendor-neutral RTL. |
+| hardh264 VHDL through GHDL/Yosys/openXC7 | Synthesis friction | Try early (Phase 6). Port problem parts to Verilog if needed. |
+| hardh264 quality or features weaker than hoped | Lower quality per bit | We have bitrate to spare (≤ 300 Mb/s). Phase 9 improvements. |
+| CAVLC throughput at very low QP (≈ 300 Mb/s) | Bitrate ceiling below 300 Mb/s | Measure in Phase 6. Faster CAVLC clock domain or parallel coding of luma and chroma. Document the real ceiling. |
+| Hardware decoders rejecting Level 6.1 streams | Playback on some devices | Software decoders are fine. Cap at 240 Mb/s for Level 5.1 compatibility. |
+| Logic or BRAM too tight for both modes | Mode switch needs a PL reload | Two-bitstream fallback (§4). |
+| A9 packet rate for mode B | Lower mode B throughput | Move header generation into the PL. |
 | Vendored ps7_init errors | Boot/DDR issues | Memtest. Cross-check against UG585. Regenerate once with Vivado as a last resort. |
-| Series resistors / header signal integrity limit the FT601 clock | ~2.0 Gb/s instead of ~2.8 | 66 MHz mode still covers nearly all content. Bypass the resistors. Fall back to Option D. |
-| FT601 host throughput with the open driver | Lower ceiling | Measure early (Phase 6). Large bulk transfers. The DDR buffer helps. |
-| Custom PCB effort | Schedule | Simple 2-layer board. Prototype with a dev module first. |
-| Pathological content (pure noise) | Dropped frames | Inherent to any link slower than raw 3 Gb/s. Flagged, never silent. |
+| H.264 patents | Licensing | Personal, non-commercial project. Some H.264 patents are still in force: check before any distribution. |
 | HDCP sources | No video | Documented limitation. |
 
 ---
 
-## 11. Open questions
+## 13. Open questions
 
-1. **Link choice:** design the FT601 adapter for the PYNQ-Z1 (Option A,
-   recommended), or buy an FMC-equipped Artix-7 board plus an FT601 module
-   (Option D: no PCB, no processor at all)?
-2. Recording PC OS? (The open FT60x driver is Linux. Other OSes would use
-   libusb.)
-3. Is the custom UDP/USB record protocol plus our own receiver tool
-   acceptable? (There's no standard transport for JPEG-LS.)
+1. Default mode A settings: bitrate (e.g. 100 Mb/s capped VBR?), GOP
+   length (1 s?), and full vs limited range?
+2. Is MPEG-TS over UDP fine as the mode A transport, or do you also want
+   RTP (RFC 6184 + L24 with SDP)?
+3. Fixed IP/port configuration, or DHCP on the board?
