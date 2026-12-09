@@ -11,6 +11,13 @@
 // Usage: tb WIDTH HEIGHT NFRAMES QP FEEDDELAY in.yuv out.264 rec.yuv
 //   WIDTH, HEIGHT: multiples of 16. in.yuv: raw yuv420p, NFRAMES frames.
 //   out.264: Annex B slice NALs, no SPS/PPS. rec.yuv: encoder reconstruction.
+//
+// Stress options (environment; all off by default, so normal runs are
+// unchanged, cycle for cycle):
+//   TB_SEED=n        seed for the options below
+//   TB_GAP_MAX=n     random extra idle CLK2s (0..n) before half of the input
+//                    bursts, and a long stall (up to 50 n) before ~1 % of them
+//   TB_QP_RANDOM=1   a random QP 0..51 for every frame (printed per frame)
 
 #include "Vh264_intra_core.h"
 #include "verilated.h"
@@ -19,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <random>
 #include <vector>
 
 namespace {
@@ -43,6 +51,18 @@ public:
 		m->INTRA8X8CC_STROBEI = 0; m->INTRA8X8CC_DATAI = 0;
 		m->eval();
 		qp_ = qp;
+		if (const char *e = getenv("TB_SEED")) rng.seed(strtoul(e, nullptr, 0));
+		if (const char *e = getenv("TB_GAP_MAX")) gap_max = atoi(e);
+		if (const char *e = getenv("TB_QP_RANDOM")) qp_random = atoi(e) != 0;
+	}
+
+	// extra idle CLK2s before an input burst (stress mode)
+	int gap() {
+		if (gap_max <= 0) return 0;
+		unsigned r = rng() % 100;
+		if (r == 0) return rng() % (50 * gap_max + 1);
+		if (r < 50) return rng() % (gap_max + 1);
+		return 0;
 	}
 
 	Outs outs() const {
@@ -105,6 +125,9 @@ private:
 
 	std::unique_ptr<Vh264_intra_core> m;
 	int W, H, feeddelay, qp_;
+	std::mt19937 rng{1};
+	int gap_max = 0;
+	bool qp_random = false;
 	FILE *out, *rec;
 	// recon process state
 	std::vector<uint8_t> yr, ur, vr;
@@ -120,6 +143,10 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 	Outs view = wait2();
 	long stall_rows = 0;
 	frame_start = cyc2 - 1;	// VHDL: frame_start <= cyc2 at the resuming edge
+	if (qp_random) {	// stress mode: new QP for this frame (the pipeline is idle here)
+		qp_ = rng() % 52;
+		m->QP = qp_;
+	}
 	m->NEWLINE = 1;
 	m->NEWSLICE = 1;
 	int x = 0, y = 0, cx = 0, cy = 0, cuv = 0;
@@ -132,7 +159,7 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 			cuv = 0;
 		}
 		if (view.i4_readyi && y < H) {
-			for (int d = 0; d < feeddelay; d++) view = wait2();
+			for (int d = 0, n = feeddelay + gap(); d < n; d++) view = wait2();
 			m->INTRA4X4_STROBEI = 1;
 			m->NEWLINE = 0;
 			crow_open = y / 16;
@@ -164,7 +191,7 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 		// NEWLINE before the row's first STROBEI; the upstream feeder ran ahead
 		// into the next row, which NEWLINE then aborted, leaving a stale DC)
 		if (view.cc_readyi && cy < H / 2 && cy / 8 <= crow_open && !m->NEWLINE) {
-			for (int d = 0; d < feeddelay; d++) view = wait2();
+			for (int d = 0, n = feeddelay + gap(); d < n; d++) view = wait2();
 			m->INTRA8X8CC_STROBEI = 1;
 			for (int j = 0; j < 4; j++) {
 				for (int i = 0; i < 2; i++) {

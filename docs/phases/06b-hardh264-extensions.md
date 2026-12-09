@@ -127,7 +127,9 @@ hardh264, rather than run several slice-parallel intra-only cores.
 - [ ] Regression runner over the corpus (`build/corpus/`) and the synthetic
   set, all QPs 0–51, with conformance (decoder == reconstruction, every
   frame, P frames included) as a hard failure.
-- [ ] Stress mode in the Verilator bench:
+- [ ] Stress mode in the Verilator bench (`sim/hardh264/stress.py`,
+  `tb.cpp` `TB_GAP_MAX`/`TB_QP_RANDOM`; for the current core output
+  back-pressure does not apply, since it has no output handshake):
   - random content (noise, edges, flat areas);
   - random output back-pressure;
   - random input gaps;
@@ -170,7 +172,10 @@ fixes in with tests before the rework.
   registers, with the same timing; an overrun assertion in simulation.
   cocotb benches `dctransform0`/`dctransform1` pass, and fail on the
   upstream module. Encoder output and cycles unchanged (CIF QP 0–51 A/B).
-- [x] HH-4/5 stay worked around (not used in the new design).
+- [x] **HH-4/HH-5** fixed on the fork as well: `h264topskeleton` has an
+  `ALIGN_VALID` input, and `h264topsim` analyses and runs. Both were also
+  brought up to date with HH-2/3/6. Each matches the model's output
+  (`repro.sh HH-4`, `skeleton_tb.vhd`).
 - [x] Toolchain bugs GH-1/2/3: reports ready to file in
   `docs/bug-reports/` (GHDL for GH-1, ghdl-yosys-plugin for GH-2/3).
 - [ ] Stress run: zero hangs and zero mismatches over the full QP range.

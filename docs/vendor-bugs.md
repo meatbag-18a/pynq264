@@ -11,7 +11,7 @@ sim/hardh264/build.sh            # models of hardh264 (vendor/hardh264 submodule
 sim/hardh264/bugs/repro.sh       # all cases (~10 s); or e.g. repro.sh HH-1 GH-1
 ```
 Versions: hardh264 GitHub mirror `ce5e6c47` (= SourceForge CVS head) when found;
-HH-1/2/3/6/7/8 are fixed (Phase 6b), so `repro.sh` now reports `ok` for them.
+All HH bugs are fixed (Phase 6b), so `repro.sh` now reports `ok` for them.
 Toolchain:
 GHDL 6.1.0, ghdl-yosys-plugin `c21051d6`, yosys 0.71 (see `pynq/README.md`).
 
@@ -21,8 +21,8 @@ GHDL 6.1.0, ghdl-yosys-plugin `c21051d6`, yosys 0.71 (see `pynq/README.md`).
 | HH-2 | input feeder runs ahead of `NEWLINE`; stale chroma DC then collides | **Deadlock** | **Fixed** (feeders; `dctransform` reset at `NEWLINE`) |
 | HH-3 | hardh264: no chroma QP mapping | Wrong output at QP ≥ 30 | **Fixed** (fork: `CHROMA` ports; glue tags) |
 | HH-7 | hardh264 (de)quantise: no scale step for QP 48–51 | Wrong output at QP ≥ 48 | **Fixed** (fork) |
-| HH-4 | hardh264 `h264topskeleton`: `align_VALID` never driven | Skeleton never finishes a slice | Worked around (`rtl/h264/h264_intra_core.v`) |
-| HH-5 | hardh264 `tests/h264topsim`: ambiguous textio calls | Does not compile in GHDL | Worked around (`sim/hardh264/h264enc_tb.vhd`) |
+| HH-4 | hardh264 `h264topskeleton`: `align_VALID` never driven | Skeleton never finishes a slice | **Fixed** (fork: `ALIGN_VALID` input) |
+| HH-5 | hardh264 `tests/h264topsim`: ambiguous textio calls | Does not compile in GHDL | **Fixed** (fork: `string'` qualifiers) |
 | HH-6 | hardh264 `h264intra8x8cc`: `CMODEO` (and `XXC`) never assigned | Undriven outputs | **Fixed** (fork) |
 | HH-8 | hardh264 `h264dctransform`: input and output share one counter and one register set; `READYI` 2 cycles late | Stray burst / overwritten 2x2 if input overlaps output (HH-2 mechanism) | **Fixed** (fork: separate counters and registers, overrun assertion) |
 | GH-1 | GHDL synthesis: `std_logic_signed` `=` with an integer | **Synthesis ≠ simulation** | Worked around (fork commit `e5cfddd`); [report](bug-reports/GH-1-ghdl-synth-signed-eq.md) |
@@ -220,8 +220,22 @@ asserts. The simulation top `h264topsim` does drive it.
 **Expected.** The signal is driven, for example from a port, after
 `xbuffer_DONE` at the end of a frame.
 
-**Observed.** There is no assignment. Workaround: `rtl/h264/h264_intra_core.v`
-has an `ALIGN_VALID` input.
+**Observed.** There is no assignment. (Our glue,
+`rtl/h264/h264_intra_core.v`, has always had an `ALIGN_VALID` input.)
+
+**Fix (fork).** `ALIGN_VALID` is now an input port of the skeleton, to be
+pulsed after `xbuffer_DONE` at the end of a slice. `repro.sh HH-4` drives
+the skeleton with `sim/hardh264/bugs/skeleton_tb.vhd` (64×64 noise, QP 24)
+and checks that it finishes the slice with a NAL identical to the model.
+A CIF frame at QP 28, 36 and 51 also matches.
+
+The skeleton and `h264topsim` were also brought up to date with the other
+fixes (fork commits, one per bug):
+- header `CMODE` from `CMODEO` (HH-6);
+- chroma tagging for QPc (HH-3);
+- `dctransform` reset at `NEWLINE`, plus the feeding rule. `h264topsim`'s
+  own feeder had the HH-2 bug: CIF noise at QP 4 lost sync before and is
+  conformant after.
 
 ### HH-5: `tests/h264topsim.vhd` does not compile in GHDL
 
@@ -234,8 +248,12 @@ in VHDL. The literal could be a `string` or a `bit_vector`, and
 
 **Expected.** The file analyses.
 
-**Observed.** `can't resolve overload for procedure call`. Workaround:
-`sim/hardh264/h264enc_tb.vhd` uses `string'("...")`.
+**Observed.** `can't resolve overload for procedure call`.
+
+**Fix (fork).** All 80 literals are written as `string'("...")`.
+`h264topsim` now analyses and runs. On a CIF frame at QP 28, and at QP 36
+from a copy with that constant changed, its slice and reconstruction
+equal the model's, and ffmpeg decodes its `test.264`.
 
 ### HH-6: `h264intra8x8cc` never assigns `CMODEO`
 

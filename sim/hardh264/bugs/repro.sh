@@ -95,9 +95,19 @@ if run HH-8; then
 fi
 
 if run HH-4; then
-	n=$(tr -d '\r' < $V/h264topskeleton.vhd | grep -cE '^\s*align_VALID\s*<=')
-	if [[ $n == 0 ]]; then echo "HH-4 BUG PRESENT: h264topskeleton never assigns align_VALID (no slice trailer, tobytes DONE never set)"
-	else echo "HH-4 ok: align_VALID is driven"; fi
+	# drive the fork's h264topskeleton (ALIGN_VALID pulsed at the end of the slice)
+	# and compare its NAL with the Verilator model of our glue
+	ffmpeg -v error -y -f lavfi -i "testsrc2=size=64x64:rate=1,noise=alls=30:allf=t" -frames:v 1 \
+		-pix_fmt yuv420p -f rawvideo "$W/hh4.yuv"
+	mkdir -p "$W/hh4"
+	ghdl -a "${G[@]/--workdir=*/--workdir=$W/hh4}" $V/misc.vhd $V/h264components.vhd \
+		$(ls $V/h264*.vhd | grep -v components) sim/hardh264/bugs/skeleton_tb.vhd >"$W/hh4.log" 2>&1
+	timeout 300 ghdl --elab-run "${G[@]/--workdir=*/--workdir=$W/hh4}" skeleton_tb -gIMGWIDTH=64 -gIMGHEIGHT=64 \
+		-gINITQP=24 "-gINFILE=$W/hh4.yuv" "-gOUTFILE=$W/hh4_skel.264" --ieee-asserts=disable >>"$W/hh4.log" 2>&1
+	timeout 120 "$VL" 64 64 1 24 0 "$W/hh4.yuv" "$W/hh4_vl.264" "$W/hh4_vl.rec.yuv" >/dev/null 2>&1
+	if grep -q "^FRAME n=0" "$W/hh4.log" && cmp -s "$W/hh4_skel.264" "$W/hh4_vl.264"; then
+		echo "HH-4 ok: h264topskeleton finishes the slice; NAL identical to the model"
+	else echo "HH-4 BUG PRESENT: h264topskeleton did not finish the slice or its NAL differs (see $W/hh4.log)"; fi
 fi
 
 if run HH-5; then
@@ -134,7 +144,9 @@ if run GH-2; then
 fi
 
 if run GH-3; then
-	RD="ghdl -read --std=08 -frelaxed -fsynopsys $V/misc.vhd $V/h264dctransform.vhd $V/h264quantise.vhd"
+	# unmodified upstream entities (the fork changed h264dctransform, which hides case a)
+	U=docs/bug-reports/gh3/hardh264
+	RD="ghdl -read --std=08 -frelaxed -fsynopsys $U/h264dctransform.vhd $U/h264quantise.vhd"
 	for top in ghdl_read_wrap ghdl_read_default; do
 		out=$(yosys -m ghdl -q -p "$RD; read_verilog sim/hardh264/bugs/$top.v; hierarchy -top $top" 2>&1)
 		if e=$(grep -m1 -oE 'raised [A-Z_.]+ ?:.*' <<<"$out"); then echo "GH-3 BUG PRESENT: ghdl -read + $top.v: $e"

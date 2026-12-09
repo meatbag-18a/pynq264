@@ -16,6 +16,12 @@ fork commit. The fork starts from upstream
 - `e895c74` intra8x8cc: drive CMODEO and XXC (HH-6).
 - `ae093fd` dctransform: separate input and output counters and registers
   (HH-8).
+- `d1fd179` h264topsim: qualify string literals in write() calls (HH-5).
+- `c1aaedf` topskeleton: ALIGN_VALID input (HH-4).
+- `20a6e7c` topskeleton, h264topsim: header CMODE from intra8x8cc (HH-6).
+- `306bdc5` topskeleton, h264topsim: tag chroma samples for QPc (HH-3).
+- `40209c3` h264topsim, topskeleton: no chroma feed before NEWLINE; reset
+  dctransform at NEWLINE (HH-2).
 
 In the submodule checkout: remote `origin` = the fork, `upstream` =
 bcattle/hardh264. Commits made there are attributed to meatbag-18a
