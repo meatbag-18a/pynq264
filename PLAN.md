@@ -370,7 +370,7 @@ This design does not implement or circumvent HDCP. Use sources without HDCP.
 | Simulation | Verilator + cocotb; GHDL for hardh264 (or a mixed-language flow via GHDL → Verilog netlist) |
 | Reference models | ffmpeg/libavcodec (H.264 decode, PSNR/SSIM/VMAF), x264 (quality baseline), CharLS (JPEG-LS bit-exact check) |
 | JTAG / debug | openFPGALoader, OpenOCD |
-| Toolchain pinning | `pynq/`: Debian `package=version` list, submodules at fixed commits (yosys v0.71, openXC7 nextpnr/prjxray/prjxray-db as pinned by openXC7's toolchain-installer, ghdl-yosys-plugin, U-Boot v2026.10), `install.sh`. No containers. |
+| Toolchain pinning | `pynq/`: Debian `package=version` list, submodules at fixed commits (yosys v0.71, openXC7 nextpnr/prjxray/prjxray-db as pinned by openXC7's toolchain-installer, GHDL v6.1.0 built from source, ghdl-yosys-plugin, U-Boot v2026.10), `install.sh`. No containers. |
 | Boot | U-Boot SPL + vendored ps7_init |
 | PS software | `arm-none-eabi-gcc`, bare metal |
 | PC tools | `mirrorctl` (Rust): control + receive + record, using CharLS and ffmpeg (libx265, FFV1, FLAC); VLC/mpv for live view |

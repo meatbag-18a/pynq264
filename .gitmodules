@@ -33,3 +33,8 @@
 	url = https://github.com/u-boot/u-boot.git
 	shallow = true
 	ignore = dirty
+[submodule "pynq/src/ghdl"]
+	path = pynq/src/ghdl
+	url = https://github.com/ghdl/ghdl.git
+	shallow = true
+	ignore = dirty

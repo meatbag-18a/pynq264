@@ -20,7 +20,8 @@ re-open a decision there without the user asking.
 ## Code conventions
 - **RTL:**
   - Verilog-2005 / the SystemVerilog subset Yosys accepts.
-  - VHDL is allowed only for vendored hardh264 (via ghdl-yosys-plugin).
+  - VHDL is allowed only for vendored hardh264 (via ghdl-yosys-plugin and
+    GHDL v6.1.0, both from `pynq/`).
   - Instantiate Xilinx primitives (`ISERDESE2`, `MMCME2_ADV`, `PS7`, …)
     directly, only where needed, and keep them in thin wrapper modules.
 - Every RTL block gets a cocotb testbench before going on hardware. Use

@@ -21,10 +21,14 @@ after an AppVM reboot. No containers.
 | `nextpnr` | `12b4fb47` | openXC7/nextpnr (himbaechel xilinx); same as toolchain-installer's `NEXTPNR_HASH` |
 | `prjxray` | `5b7b4ce0` | openXC7/prjxray; `PRJXRAY_HASH` |
 | `prjxray-db` | `6ce4c9ce` | openXC7/prjxray-db; `PRJXRAY_DB_HASH` (must match the nextpnr pin) |
-| `ghdl-yosys-plugin` | `c21051d6` (master, 2026-11-28) | VHDL front end for hardh264, built against the yosys above and Debian's ghdl 5.0.1 |
+| `ghdl` | `4422d603` = `v6.1.0` | GHDL built from source (mcode backend) with Debian's GNAT. Debian's ghdl 5.0.1 lacks the libghdl API the plugin needs, so don't install the Debian `ghdl` package as well |
+| `ghdl-yosys-plugin` | `c21051d6` (master, 2026-11-28) | VHDL front end for hardh264, built against the yosys and GHDL above (`yosys -m ghdl`) |
 | `u-boot` | `55084065` = `v2026.10` | SPL and boot chain. Only checked out here; the project Makefile will build it |
 
-`install.sh build` refuses to run if the yosys, nextpnr, prjxray or
+`install.sh build` runs in steps (yosys, prjxray, nextpnr, ghdl, plugin,
+pypkgs). Each step records the pins it was built from in `opt/.steps/`, so a
+failed build resumes where it stopped, and a changed pin rebuilds only the
+steps that depend on it. It refuses to run if the yosys, nextpnr, prjxray or
 prjxray-db pins disagree with the hashes in the pinned toolchain-installer.
 fpga-assembler (`fpga-as`) is not used, which avoids Bazel; `fasm2frames`
 and `xc7frames2bit` from prjxray do the same job, more slowly.
@@ -53,7 +57,9 @@ pynq/install.sh reclaim              # delete source checkouts after building, t
 - **Time:** the first build on 2 vCPUs (yosys, nextpnr, the prjxray Python
   stack with numpy and scipy) takes hours. nextpnr builds the xc7z020 chip
   database the first time a design uses it.
-- **Untested:** nothing in `install.sh build` has been run yet. The first
-  run is part of Phase 0. The pinned Debian versions were all confirmed
-  available on 2026-12-09.
+- **Tested:** a full build succeeded (the GHDL steps after a
+  fix). `yosys -m ghdl` synthesised a VHDL test design for xc7, and
+  `nextpnr-xilinx`, `fasm2frames`, `xc7frames2bit` and cocotb 2.1.0 all
+  run.
+- `/tmp` in this AppVM is a 1 GB RAM disk. Don't point large builds at it.
 - `mirrorctl` is built on the recording PC, not here, so Rust isn't pinned.

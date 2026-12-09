@@ -10,7 +10,7 @@
 #   pynq/install.sh                # debs, then sources + build only if the pins changed
 #   pynq/install.sh debs [--update-pins]
 #   pynq/install.sh sources        # fetch the pinned submodules (shallow)
-#   pynq/install.sh build [--force]
+#   pynq/install.sh build [--force]   # resumes at the first step whose pins changed or that failed
 #   pynq/install.sh freeze         # record pip versions into python-constraints.lock
 #   pynq/install.sh reclaim        # drop source checkouts once built (frees disk)
 #
@@ -22,7 +22,7 @@ REPO_DIR="$(cd "$PYNQ_DIR/.." && pwd)"
 SRC="$PYNQ_DIR/src"
 export INSTALL_PREFIX="$PYNQ_DIR/opt"
 STAMP="$INSTALL_PREFIX/.pins"
-SUBMODULES=(toolchain-installer yosys nextpnr prjxray prjxray-db ghdl-yosys-plugin u-boot)
+SUBMODULES=(toolchain-installer yosys nextpnr prjxray prjxray-db ghdl ghdl-yosys-plugin u-boot)
 # Commit for the yosys tag the openXC7 builder pins (YOSYS_HASH=v0.71).
 YOSYS_V071_COMMIT=b4c586fd37d0ec61bb38fc1a85fd6a2fde48fcd1
 
@@ -99,20 +99,30 @@ load_builder() {
 	source "$b"
 }
 
+# Commit a submodule is pinned to, as recorded in git (works without a checkout).
+pin() { git -C "$REPO_DIR" ls-files -s -- "pynq/src/$1" | awk '{print $2}'; }
+
+fetch_src() {
+	local m=$1
+	git -C "$REPO_DIR" submodule update --init --depth 1 "pynq/src/$m"
+	if [[ "${2:-}" == nested ]]; then
+		git -C "$SRC/$m" submodule update --init --recursive --depth 1 --recommend-shallow
+	fi
+}
+
 check_pins() {
 	local name want got
 	for pair in "yosys:$YOSYS_V071_COMMIT" "nextpnr:$NEXTPNR_HASH" \
 	            "prjxray:$PRJXRAY_HASH" "prjxray-db:$PRJXRAY_DB_HASH"; do
 		name="${pair%%:*}"; want="${pair#*:}"
-		got="$(git -C "$SRC/$name" rev-parse HEAD)"
-		[[ "$got" == "$want" ]] || die "$name is at $got but toolchain-installer pins $want.
+		got="$(pin "$name")"
+		[[ "$got" == "$want" ]] || die "$name is pinned to $got but toolchain-installer pins $want.
 Update the submodule pin so both agree (the prjxray-db pin must match nextpnr)."
 	done
 }
 
-# What the built tools depend on: the submodule pins as recorded in git (not
-# whether they're checked out, so 'reclaim' doesn't force a rebuild) and the
-# top-level pip pins. Debian security updates (debs.txt) don't trigger a
+# What the built tools depend on: the submodule pins as recorded in git and
+# the top-level pip pins. Debian security updates (debs.txt) don't trigger a
 # rebuild; use 'build --force' if a library's ABI ever changes.
 pins_fingerprint() {
 	{
@@ -121,18 +131,62 @@ pins_fingerprint() {
 	} | sha256sum | cut -d' ' -f1
 }
 
+# Each build step records the pins it was built from in opt/.steps/<step>,
+# so a failed or interrupted build resumes at the step that failed, and a
+# changed pin rebuilds only the steps that depend on it.
+FORCE=false
+step() {
+	local name=$1 key=$2; shift 2
+	local stamp="$INSTALL_PREFIX/.steps/$name"
+	if [[ "$FORCE" != true && -f "$stamp" && "$(cat "$stamp")" == "$key" ]]; then
+		log "build: $name: up to date, skipping"
+		return
+	fi
+	log "build: $name"
+	"$@"
+	mkdir -p "$INSTALL_PREFIX/.steps"
+	echo "$key" > "$stamp"
+}
+
+build_step_yosys()   { fetch_src yosys nested; clean_repo "$SRC/yosys"; build_yosys "$SRC/yosys"; }
+build_step_prjxray() {
+	fetch_src prjxray nested; fetch_src prjxray-db
+	clean_repo "$SRC/prjxray"; build_prjxray "$SRC/prjxray"
+	build_prjxray_db "$SRC/prjxray-db"
+}
+build_step_nextpnr() {
+	fetch_src nextpnr nested; fetch_src prjxray-db
+	clean_repo "$SRC/nextpnr"; build_nextpnr "$SRC/nextpnr" "$SRC/prjxray-db"
+}
+# GHDL from source: Debian trixie's 5.0.1 lacks the libghdl API that current
+# ghdl-yosys-plugin needs, and plugin versions old enough for 5.0.1 don't
+# compile against yosys 0.71. mcode backend (x86_64), built with Debian's GNAT.
+build_step_ghdl() {
+	fetch_src ghdl
+	rm -rf "$SRC/ghdl/build"
+	mkdir -p "$SRC/ghdl/build"
+	( cd "$SRC/ghdl/build" && ../configure --prefix="$INSTALL_PREFIX" && make -j"$(get_nproc)" && make install )
+}
+build_step_plugin() {
+	fetch_src ghdl-yosys-plugin
+	make -C "$SRC/ghdl-yosys-plugin" clean >/dev/null 2>&1 || true
+	make -C "$SRC/ghdl-yosys-plugin" GHDL="$INSTALL_PREFIX/bin/ghdl" YOSYS_CONFIG="$INSTALL_PREFIX/bin/yosys-config"
+	install -D -m644 "$SRC/ghdl-yosys-plugin/ghdl.so" "$INSTALL_PREFIX/share/yosys/plugins/ghdl.so"
+	"$INSTALL_PREFIX/bin/yosys" -q -m ghdl -p 'help ghdl' >/dev/null
+}
+build_step_pypkgs() { "$INSTALL_PREFIX/venv/bin/python3" -m pip install cocotb pytest; }
+
 # --------------------------------------------------------------- build
 do_build() {
-	local force=false
-	[[ "${1:-}" == --force ]] && force=true
-	if [[ "$force" != true && -f "$STAMP" && "$(cat "$STAMP")" == "$(pins_fingerprint)" ]]; then
+	[[ "${1:-}" == --force ]] && FORCE=true
+	if [[ "$FORCE" != true && -f "$STAMP" && "$(cat "$STAMP")" == "$(pins_fingerprint)" ]]; then
 		log "build: pynq/opt is up to date with the pins"
 		return
 	fi
-	do_sources
+	fetch_src toolchain-installer
 	local avail_kb
 	avail_kb="$(df -Pk "$PYNQ_DIR" | awk 'NR==2{print $4}')"
-	(( avail_kb > 6 * 1024 * 1024 )) || echo "warning: only $((avail_kb / 1024)) MiB free; the build may need ~6 GiB."
+	(( avail_kb > 3 * 1024 * 1024 )) || echo "warning: only $((avail_kb / 1024)) MiB free."
 
 	load_builder
 	check_pins
@@ -141,28 +195,19 @@ do_build() {
 	export CMAKE_BUILD_PARALLEL_LEVEL
 	CMAKE_BUILD_PARALLEL_LEVEL="$(get_nproc)"
 	mkdir -p "$INSTALL_PREFIX/lib/python"
-	local CMAKE_OPTS=("-DCMAKE_INSTALL_PREFIX=$INSTALL_PREFIX")
+	CMAKE_OPTS=("-DCMAKE_INSTALL_PREFIX=$INSTALL_PREFIX")
 
+	local pyc
+	pyc="$(sha256sum < "$PYNQ_DIR/python-constraints.txt" | cut -c1-16)"
 	log "build: python venv"
 	prepare_python
 
-	log "build: yosys"
-	clean_repo "$SRC/yosys"; build_yosys "$SRC/yosys"
-
-	log "build: prjxray + database"
-	clean_repo "$SRC/prjxray"; build_prjxray "$SRC/prjxray"
-	build_prjxray_db "$SRC/prjxray-db"
-
-	log "build: nextpnr (himbaechel xilinx)"
-	clean_repo "$SRC/nextpnr"; build_nextpnr "$SRC/nextpnr" "$SRC/prjxray-db"
-
-	log "build: ghdl-yosys-plugin"
-	make -C "$SRC/ghdl-yosys-plugin" clean >/dev/null 2>&1 || true
-	make -C "$SRC/ghdl-yosys-plugin" GHDL=ghdl YOSYS_CONFIG="$INSTALL_PREFIX/bin/yosys-config"
-	install -D -m644 "$SRC/ghdl-yosys-plugin/ghdl.so" "$INSTALL_PREFIX/share/yosys/plugins/ghdl.so"
-
-	log "build: simulation python packages"
-	"$INSTALL_PREFIX/venv/bin/python3" -m pip install cocotb pytest
+	step yosys   "$(pin yosys)"                                  build_step_yosys
+	step prjxray "$(pin prjxray) $(pin prjxray-db) $pyc"          build_step_prjxray
+	step nextpnr "$(pin nextpnr) $(pin prjxray-db)"               build_step_nextpnr
+	step ghdl    "$(pin ghdl)"                                   build_step_ghdl
+	step plugin  "$(pin ghdl-yosys-plugin) $(pin yosys) $(pin ghdl)" build_step_plugin
+	step pypkgs  "$pyc"                                          build_step_pypkgs
 
 	write_environment
 	pins_fingerprint > "$STAMP"
@@ -173,7 +218,7 @@ do_freeze() {
 	[[ -x "$INSTALL_PREFIX/venv/bin/python3" ]] || die "no venv yet; run the build first"
 	{
 		echo "# Generated by 'pynq/install.sh freeze' on $(date -u +%F)."
-		"$INSTALL_PREFIX/venv/bin/python3" -m pip freeze --exclude-editable | grep -vE '^(fasm|prjxray|sdf.timing|python-sdf-timing)[=@ ]'
+		"$INSTALL_PREFIX/venv/bin/python3" -m pip freeze --all --exclude-editable | grep -vE '^(fasm|prjxray|sdf.timing|python-sdf-timing)[=@ ]'
 	} > "$PYNQ_DIR/python-constraints.lock"
 	echo "wrote pynq/python-constraints.lock; commit it."
 }
@@ -182,7 +227,7 @@ do_reclaim() {
 	[[ -f "$STAMP" ]] || die "nothing built yet"
 	log "reclaim: removing source checkouts (pins stay recorded in git)"
 	local m
-	for m in yosys nextpnr prjxray prjxray-db ghdl-yosys-plugin; do
+	for m in yosys nextpnr prjxray prjxray-db ghdl ghdl-yosys-plugin; do
 		git -C "$REPO_DIR" submodule deinit -f "pynq/src/$m"
 	done
 }

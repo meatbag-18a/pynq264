@@ -33,9 +33,10 @@ tcl-dev=8.6.16
 libffi-dev=3.4.8-2
 pypy3=7.3.19+dfsg-2
 
-# --- VHDL (hardh264) via ghdl-yosys-plugin ---
-ghdl=5.0.1+dfsg-1+b1
-libghdl-dev=5.0.1+dfsg-1+b1
+# --- VHDL (hardh264): GHDL is built from source (pynq/src/ghdl, v6.1.0) with GNAT ---
+# (Debian's ghdl 5.0.1 is too old for ghdl-yosys-plugin; don't install it alongside.)
+gnat=14.1
+gnat-14=14.2.0-19
 
 # --- Simulation ---
 verilator=5.032-1+b2

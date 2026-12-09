@@ -16,8 +16,8 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
 
 - [ ] Make room on `/home`: about 6 GB needed, 4.6 GB free as of
   2026-12-09.
-- [ ] First `pynq/install.sh` run. Fix whatever the untested build trips
-  over, then `pynq/install.sh freeze` and commit the pip lock file.
+- [x] First `pynq/install.sh` run. The GHDL plugin needed GHDL built from
+  source; the pip lock file is committed.
 - [ ] Sanity checks:
   - `yosys -V` (0.71);
   - `yosys -m ghdl -p 'help ghdl'`;
