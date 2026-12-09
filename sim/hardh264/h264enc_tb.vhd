@@ -27,7 +27,7 @@ entity h264enc_tb is
 		IMGWIDTH  : integer := 352;		-- multiple of 16
 		IMGHEIGHT : integer := 288;		-- multiple of 16
 		NFRAMES   : integer := 1;
-		INITQP    : integer := 28;		-- 0..51 (chroma QP mapping not done: keep < 30)
+		INITQP    : integer := 28;		-- 0..51
 		FEEDDELAY : integer := 1;		-- idle CLK2s before each input burst (upstream: 1)
 		INFILE    : string := "in.yuv";
 		OUTFILE   : string := "out.264";
@@ -98,12 +98,20 @@ architecture sim of h264enc_tb is
 	signal dctransform_VALID : std_logic := '0';
 	signal dctransform_yyout : std_logic_vector(15 downto 0);
 	signal dctransform_readyo : std_logic := '0';
+	signal dctransform_reset : std_logic;
 	--
 	signal quantise_ENABLE : std_logic := '0';
 	signal quantise_YNIN : std_logic_vector(15 downto 0);
 	signal quantise_valid : std_logic := '0';
 	signal quantise_zout : std_logic_vector(11 downto 0);
 	signal quantise_dcco : std_logic := '0';
+	signal quantise_chroma : std_logic := '0';
+	signal quantise_chromao : std_logic := '0';
+	-- HH-3 chroma tags of coretransform blocks (as rtl/h264/h264_intra_core.v)
+	signal ct_in_cnt : std_logic_vector(1 downto 0) := "00";
+	signal ct_out_cnt : std_logic_vector(3 downto 0) := x"0";
+	signal ct_tag : std_logic_vector(3 downto 0) := x"0";
+	signal ct_wp, ct_rp : std_logic_vector(2 downto 0) := "000";
 	--
 	signal dequantise_enable : std_logic := '0';
 	signal dequantise_zin : std_logic_vector(15 downto 0);
@@ -268,7 +276,7 @@ begin
 	generic map ( TOGETHER => 1 )
 	port map (
 		CLK2 => clk2,
-		RESET => top_newslice,
+		RESET => dctransform_reset,
 		ENABLE => intra8x8cc_dcstrobeo,
 		XXIN => intra8x8cc_dcdatao,
 		VALID => dctransform_valid,
@@ -276,6 +284,7 @@ begin
 		READYO => dctransform_readyo
 	);
 	dctransform_readyo <= intra4x4_CHREADY and not coretransform_valid;
+	dctransform_reset <= top_newslice or top_newline;	-- HH-2 hardening, as the Verilog glue
 
 	quantise : h264quantise
 	port map (
@@ -283,11 +292,34 @@ begin
 		ENABLE => quantise_ENABLE,
 		QP => qp,
 		DCCI => dctransform_VALID,
+		CHROMA => quantise_chroma,
 		YNIN => quantise_YNIN,
 		ZOUT => quantise_zout,
 		DCCO => quantise_dcco,
+		CHROMAO => quantise_chromao,
 		VALID => quantise_valid
 	);
+	-- HH-3: tag each coretransform block luma/chroma at its first input row,
+	-- use the tag for its 16 output coefficients
+	process(clk2)
+	begin
+		if rising_edge(clk2) then
+			if coretransform_enable='1' then
+				ct_in_cnt <= ct_in_cnt + 1;
+				if ct_in_cnt = "00" then
+					ct_tag(conv_integer(ct_wp(1 downto 0))) <= intra8x8cc_strobeo;
+					ct_wp <= ct_wp + 1;
+				end if;
+			end if;
+			if coretransform_valid='1' then
+				ct_out_cnt <= ct_out_cnt + 1;
+				if ct_out_cnt = x"F" then
+					ct_rp <= ct_rp + 1;
+				end if;
+			end if;
+		end if;
+	end process;
+	quantise_chroma <= coretransform_valid and ct_tag(conv_integer(ct_rp(1 downto 0)));
 	quantise_YNIN <= sxt(coretransform_ynout,16) when coretransform_valid='1' else dctransform_yyout;
 	quantise_ENABLE <= coretransform_valid or dctransform_VALID;
 
@@ -313,6 +345,7 @@ begin
 		QP => qp,
 		ZIN => dequantise_zin,
 		DCCI => invdctransform_valid,
+		CHROMA => quantise_chromao,
 		LAST => dequantise_last,
 		WOUT => dequantise_wout,
 		VALID => dequantise_valid
@@ -472,9 +505,9 @@ end process;
 process(CLK2)	-- protocol checks (from upstream)
 begin
 	if rising_edge(CLK2) then
-		assert not (header_valid='1' and cavlc_valid='1') report "two strobes clash" severity failure;
-		assert not (coretransform_valid='1' and dctransform_VALID='1') report "two strobes clash" severity failure;
-		assert not (intra4x4_strobeo='1' and intra8x8cc_strobeo='1') report "two strobes clash" severity failure;
+		assert not (header_valid='1' and cavlc_valid='1') report "two strobes clash: header_valid and cavlc_valid" severity failure;
+		assert not (coretransform_valid='1' and dctransform_VALID='1') report "two strobes clash: coretransform_valid and dctransform_VALID" severity failure;
+		assert not (intra4x4_strobeo='1' and intra8x8cc_strobeo='1') report "two strobes clash: intra4x4_strobeo and intra8x8cc_strobeo" severity failure;
 		assert not is_x(cavlc_VIN) report "X on cavlc_VIN" severity failure;
 	end if;
 end process;
@@ -485,6 +518,7 @@ process		-- input: read frames, push macroblocks
 	variable sout : line;
 	variable framenum : integer := 0;
 	variable x, y, cx, cy, cuv : integer;
+	variable crow_open : integer := -1;	-- HH-2: MB row whose chroma may be fed
 	variable stall_rows : integer;	-- CLK2s spent waiting for the pipeline to drain at row ends
 	variable t0 : integer;
 begin
@@ -511,7 +545,7 @@ begin
 		--
 		top_NEWLINE <= '1';
 		top_NEWSLICE <= '1';
-		x := 0; y := 0; cx := 0; cy := 0; cuv := 0;
+		x := 0; y := 0; cx := 0; cy := 0; cuv := 0; crow_open := -1;
 		wait until rising_edge(CLK2);
 		while y < IMGHEIGHT or cy < IMGHEIGHT/2 loop
 			if top_NEWLINE='1' then
@@ -525,6 +559,7 @@ begin
 				end loop;
 				intra4x4_STROBEI <= '1';
 				top_NEWLINE <= '0';
+				crow_open := y/16;	-- HH-2: chroma of this MB row may now be fed
 				top_NEWSLICE <= '0';
 				for j in 0 to 1 loop
 					for i in 0 to 3 loop
@@ -553,7 +588,10 @@ begin
 					end if;
 				end if;
 			end if;
-			if intra8x8cc_READYI='1' and cy<IMGHEIGHT/2 then
+			-- HH-2: never feed chroma of a row before its NEWLINE (intra8x8cc
+			-- requires NEWLINE before the row's first STROBEI; upstream h264topsim
+			-- ran ahead into the next row, which NEWLINE then aborted)
+			if intra8x8cc_READYI='1' and cy<IMGHEIGHT/2 and cy/8 <= crow_open and top_NEWLINE='0' then
 				for d in 1 to FEEDDELAY loop
 					wait until rising_edge(CLK2);
 				end loop;

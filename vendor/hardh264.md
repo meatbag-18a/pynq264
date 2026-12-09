@@ -8,6 +8,11 @@ fork commit. The fork starts from upstream
 `ce5e6c4791bb82546fd8cd5d09af6fbc1523a5ed` (2018-03-07). Fork commits so far:
 - `e5cfddd` quantise, dequantise: compare zig with bit-string literals
   (GHDL synthesis/simulation mismatch, GH-1 in docs/vendor-bugs.md).
+- `5386769` cavlc: third buffer bank so run_before data cannot be
+  overwritten (HH-1).
+- `884f505` quantise, dequantise: chroma QP (QPc, Table 8-15) for chroma
+  samples; new `CHROMA`/`CHROMAO` ports (HH-3).
+- `48cddcd` quantise, dequantise: scale step for QP 48..51 (HH-7).
 
 In the submodule checkout: remote `origin` = the fork, `upstream` =
 bcattle/hardh264. Commits made there are attributed to meatbag-18a

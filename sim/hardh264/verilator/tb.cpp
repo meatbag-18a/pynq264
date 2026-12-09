@@ -123,6 +123,7 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 	m->NEWLINE = 1;
 	m->NEWSLICE = 1;
 	int x = 0, y = 0, cx = 0, cy = 0, cuv = 0;
+	int crow_open = -1;	// HH-2: MB row whose chroma may be fed
 	view = wait2();
 	while (y < H || cy < H / 2) {
 		if (m->NEWLINE) {	// the process reads its own driven value
@@ -134,6 +135,7 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 			for (int d = 0; d < feeddelay; d++) view = wait2();
 			m->INTRA4X4_STROBEI = 1;
 			m->NEWLINE = 0;
+			crow_open = y / 16;
 			m->NEWSLICE = 0;
 			for (int j = 0; j < 2; j++) {
 				for (int i = 0; i < 4; i++) {
@@ -158,7 +160,10 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 				}
 			}
 		}
-		if (view.cc_readyi && cy < H / 2) {
+		// HH-2: never feed chroma of a row before its NEWLINE (intra8x8cc needs
+		// NEWLINE before the row's first STROBEI; the upstream feeder ran ahead
+		// into the next row, which NEWLINE then aborted, leaving a stale DC)
+		if (view.cc_readyi && cy < H / 2 && cy / 8 <= crow_open && !m->NEWLINE) {
 			for (int d = 0; d < feeddelay; d++) view = wait2();
 			m->INTRA8X8CC_STROBEI = 1;
 			for (int j = 0; j < 4; j++) {

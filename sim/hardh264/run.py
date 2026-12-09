@@ -225,7 +225,7 @@ def main():
     ap.add_argument("--start", type=int, default=0, help="first source frame")
     ap.add_argument("--step", type=int, default=1, help="take every Nth source frame (2: 60 -> 30 fps)")
     ap.add_argument("--fps", type=float, default=30.0, help="for bitrate figures")
-    ap.add_argument("--qp", default="16,20,24,28", help="comma-separated QPs (< 30: chroma QP map not done)")
+    ap.add_argument("--qp", default="16,20,24,28", help="comma-separated QPs (0..51)")
     ap.add_argument("--sim", choices=["vl", "ghdl"], default="vl")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--full-range", action="store_true", help="signal full range in the VUI")

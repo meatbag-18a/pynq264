@@ -12,6 +12,10 @@
 //     (default 7: 128 MBs = 2048 pixels wide), not IMGWIDTH entries.
 //   * h264header CMODE is tied to 2'b00 (DC), as upstream: intra8x8cc
 //     always predicts DC and never drives its CMODEO port.
+//   * Chroma blocks are tagged for the quantiser/dequantiser CHROMA ports
+//     (chroma QP mapping, HH-3 in docs/vendor-bugs.md; fork ports).
+//   * dctransform is also reset by NEWLINE (HH-2 hardening; the cause of
+//     HH-2 was the input feeder, see docs/vendor-bugs.md).
 //
 // Generic overrides: the VHDL entities are elaborated once per generic set by
 // the yosys script (rtl/h264/hardh264.ys) and renamed:
@@ -169,18 +173,48 @@ module h264_intra_core #(
 	);
 
 	h264dctransform_together dctransform (
-		.CLK2(CLK2), .RESET(NEWSLICE),
+		// HH-2 hardening: also reset at NEWLINE (pipeline drained), so a 2x2
+		// left by a chroma MB aborted by NEWLINE cannot start a stray burst
+		.CLK2(CLK2), .RESET(NEWSLICE | NEWLINE),
 		.ENABLE(intra8x8cc_DCSTROBEO), .XXIN(intra8x8cc_DCDATAO),
 		.VALID(dctransform_VALID), .YYOUT(dctransform_YYOUT),
 		.READYO(intra4x4_CHREADY & ~coretransform_VALID)
 	);
 
+	// HH-3: chroma blocks are quantised with QPc (Table 8-15). Each
+	// coretransform block is tagged luma/chroma at its first input row
+	// (4 rows in) and the tag is used for its 16 output coefficients
+	// (reverse zigzag); the quantiser carries it on to the dequantiser
+	// (CHROMAO). The chroma DC path (DCCI) is chroma by definition.
+	// Up to 4 blocks in flight (coretransform latency is 8..23 cycles).
+	reg  [1:0] ct_in_cnt = 2'd0;	// rows of the block being input
+	reg  [3:0] ct_out_cnt = 4'd0;	// coefficients of the block being output
+	reg  [3:0] ct_tag = 4'd0;	// tag FIFO
+	reg  [2:0] ct_wp = 3'd0, ct_rp = 3'd0;	// 3 bits: count, not only index
+	always @(posedge CLK2) begin
+		if (coretransform_ENABLE) begin
+			ct_in_cnt <= ct_in_cnt + 2'd1;
+			if (ct_in_cnt == 2'd0) begin
+				ct_tag[ct_wp[1:0]] <= intra8x8cc_STROBEO;
+				ct_wp <= ct_wp + 3'd1;
+			end
+		end
+		if (coretransform_VALID) begin
+			ct_out_cnt <= ct_out_cnt + 4'd1;
+			if (ct_out_cnt == 4'd15)
+				ct_rp <= ct_rp + 3'd1;
+		end
+	end
+	wire        quantise_CHROMA = coretransform_VALID & ct_tag[ct_rp[1:0]];
+	wire        quantise_CHROMAO;
+
 	wire        quantise_ENABLE = coretransform_VALID | dctransform_VALID;
 	wire [15:0] quantise_YNIN = coretransform_VALID ? {{2{coretransform_YNOUT[13]}}, coretransform_YNOUT}
 	                                                : dctransform_YYOUT;
 	h264quantise quantise (
-		.CLK(CLK2), .ENABLE(quantise_ENABLE), .QP(QP), .DCCI(dctransform_VALID),
-		.YNIN(quantise_YNIN), .ZOUT(quantise_ZOUT), .DCCO(quantise_DCCO), .VALID(quantise_VALID)
+		.CLK(CLK2), .ENABLE(quantise_ENABLE), .QP(QP), .DCCI(dctransform_VALID), .CHROMA(quantise_CHROMA),
+		.YNIN(quantise_YNIN), .ZOUT(quantise_ZOUT), .DCCO(quantise_DCCO), .CHROMAO(quantise_CHROMAO),
+		.VALID(quantise_VALID)
 	);
 
 	wire [15:0] quantise_ZOUT16 = {{4{quantise_ZOUT[11]}}, quantise_ZOUT};
@@ -194,7 +228,7 @@ module h264_intra_core #(
 	h264dequantise_la2 dequantise (
 		.CLK(CLK2), .ENABLE(quantise_VALID & ~quantise_DCCO), .QP(QP),
 		.ZIN(invdctransform_VALID ? invdctransform_YYOUT : quantise_ZOUT16),
-		.DCCI(invdctransform_VALID), .LAST(dequantise_LAST),
+		.DCCI(invdctransform_VALID), .CHROMA(quantise_CHROMAO), .LAST(dequantise_LAST),
 		.WOUT(dequantise_WOUT), .VALID(dequantise_VALID)
 	);
 

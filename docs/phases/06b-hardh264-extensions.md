@@ -14,8 +14,9 @@ Still simulation first: everything is verified in Verilator/GHDL against
 ffmpeg before Phase 7 puts it on the board.
 
 **Depends on:** Phase 6 (toolchain flow, test harness, findings).
-**Status:** not started. Decided 2026-12-09 (user): extend hardh264,
-rather than run several slice-parallel intra-only cores.
+**Status:** in progress (step 2: HH-1/2/3 fixed, plus HH-7 found and
+fixed; 1080p corpus 40/40 conformant, no hangs). Decided 2026-12-09 (user): extend
+hardh264, rather than run several slice-parallel intra-only cores.
 
 ## Background: what H.264 Baseline allows
 
@@ -135,26 +136,41 @@ rather than run several slice-parallel intra-only cores.
 - [ ] Protocol checker modules (bound in simulation): valid/ready rules,
   no shared-port collisions.
 - [ ] cocotb environment for block-level tests (CLAUDE.md: every RTL block
-  gets a cocotb testbench).
+  gets a cocotb testbench). Started: `sim/hardh264/cocotb/run.py` (GHDL,
+  cocotb 2.1.0 from `pynq/`), first bench `cavlc`.
 - [ ] Pin an SMT solver (e.g. Debian `yices2` or `z3`) and SymbiYosys in
   `pynq/`; prove a toy property end to end.
 
 ### 2. Upstream bug fixes on the current core (≈ 1–2 weeks)
 These give a correct intra-only baseline to compare against and lock the
 fixes in with tests before the rework.
-- [ ] **HH-1** CAVLC run_before overwrite: the input stalls until the
-  target parity buffer is released (commit on the fork, `h264cavlc`).
-  `sim/hardh264/bugs/repro.sh HH-1` reports ok; randomised CAVLC unit
-  stress test (blocks and gaps).
-- [ ] **HH-2** chroma-DC/coretransform collision (also hangs real footage:
-  `crowd_run` at QP 12): a reservation-based
-  arbiter on the quantiser input; the DC burst starts only with 4 free
-  cycles. `repro.sh HH-2` ok; the CIF `alls=60` cases at QP 0–16 finish
-  and are conformant.
-- [ ] **HH-3** chroma QP mapping (Table 8-15) in quantise/dequantise/DC
-  paths. `repro.sh HH-3` ok at QP 30–51.
-- [ ] HH-4/5/6 stay worked around (not used in the new design).
+- [x] **HH-1** CAVLC run_before overwrite. Fixed with a third buffer bank
+  rather than a stall, so handshake timing and cycle counts stay identical
+  to upstream (fork, `h264cavlc`). `repro.sh HH-1` ok. Randomised CAVLC
+  unit stress against an independent model (`sim/hardh264/cocotb/`): it
+  catches HH-1 on the old RTL; the fixed RTL passes 3 × 150k blocks.
+- [x] **HH-2** deadlock. The root cause is not the arbitration: the
+  simulation feeders (inherited from upstream `h264topsim`) fed the next
+  row's chroma before `NEWLINE`. `NEWLINE` then aborted that MB and left a
+  stale 2x2 DC in `dctransform`, whose shared counter later fired a burst
+  without `READYO`. The fix is in both feeders, plus `dctransform` reset
+  at `NEWLINE`. **Phase 7's feeder must not feed a row's chroma before
+  its `NEWLINE`.** `repro.sh HH-2` ok; CIF noise `alls=20` and `alls=60`,
+  QP 0–51: all finish and are conformant. See `docs/vendor-bugs.md`.
+- [x] **HH-3** chroma QP mapping (Table 8-15) in quantise/dequantise/DC
+  paths (fork: `CHROMA`/`CHROMAO` ports; glue tags `coretransform`
+  blocks). `repro.sh HH-3` ok; QP 30–51 conformant.
+- [x] **HH-7** (new) the (de)quantiser's scale step had no QP 48–51 case,
+  so luma was wrong at QP ≥ 48. Fixed on the fork; `repro.sh HH-7` ok.
+- [x] HH-4/5/6 stay worked around (not used in the new design).
 - [ ] Stress run: zero hangs and zero mismatches over the full QP range.
+  So far:
+  - 1080p corpus re-run (8 clips × QP 12–28, 10 frames, the Phase 6
+    set): **40/40 finish and are conformant**. That includes the former
+    hangs (crowd_run QP 12, Minecraft QP 12/16, noise QP 12) and the six
+    HH-1 points. Results: `build/h264/runs/*_6b/`.
+  - CIF noise at QP 0–51: all conformant.
+  - Open: the randomised Verilator stress mode (step 1).
 
 ### 3. Architecture specification (≈ 1 week)
 - [ ] Measure where the current core's ~825 cycles/MB go (per stage, from

@@ -74,6 +74,18 @@ if run HH-3; then
 	done
 fi
 
+if run HH-7; then
+	[[ -f $W/hh3.yuv ]] || ffmpeg -v error -y -f lavfi -i testsrc2=size=352x288:rate=30 -frames:v 1 -pix_fmt yuv420p -f rawvideo "$W/hh3.yuv"
+	for qp in 47 48 51; do
+		conform hh7_$qp 352 288 $qp "$W/hh3.yuv"
+		case $? in
+			0) echo "HH-7 ok: QP $qp conformant";;
+			1) echo "HH-7 BUG PRESENT: QP $qp: decoder output != encoder reconstruction (luma)";;
+			*) echo "HH-7 ?: QP $qp encode/decode failed";;
+		esac
+	done
+fi
+
 if run HH-4; then
 	n=$(tr -d '\r' < $V/h264topskeleton.vhd | grep -cE '^\s*align_VALID\s*<=')
 	if [[ $n == 0 ]]; then echo "HH-4 BUG PRESENT: h264topskeleton never assigns align_VALID (no slice trailer, tobytes DONE never set)"

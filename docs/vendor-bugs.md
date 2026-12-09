@@ -10,14 +10,17 @@ source pynq/env.sh
 sim/hardh264/build.sh            # models of hardh264 (vendor/hardh264 submodule)
 sim/hardh264/bugs/repro.sh       # all cases (~10 s); or e.g. repro.sh HH-1 GH-1
 ```
-Versions: hardh264 GitHub mirror `ce5e6c47` (= SourceForge CVS head),
+Versions: hardh264 GitHub mirror `ce5e6c47` (= SourceForge CVS head) when found;
+HH-1/2/3/7 are fixed on the fork (Phase 6b), so `repro.sh` now reports `ok` for them.
+Toolchain:
 GHDL 6.1.0, ghdl-yosys-plugin `c21051d6`, yosys 0.71 (see `pynq/README.md`).
 
 | ID | Where | Severity | Status |
 |---|---|---|---|
-| HH-1 | hardh264 `h264cavlc`: run_before buffer overwritten | **Wrong output** (non-conformant blocks) | Open: fix in Phase 6b |
-| HH-2 | hardh264 glue: chroma-DC / transform output collision | **Deadlock** | Open: fix in Phase 6b |
-| HH-3 | hardh264: no chroma QP mapping | Wrong output at QP ≥ 30 | Open: fix in Phase 6b |
+| HH-1 | hardh264 `h264cavlc`: run_before buffer overwritten | **Wrong output** (non-conformant blocks) | **Fixed** (fork: third buffer bank) |
+| HH-2 | input feeder runs ahead of `NEWLINE`; stale chroma DC then collides | **Deadlock** | **Fixed** (feeders; `dctransform` reset at `NEWLINE`) |
+| HH-3 | hardh264: no chroma QP mapping | Wrong output at QP ≥ 30 | **Fixed** (fork: `CHROMA` ports; glue tags) |
+| HH-7 | hardh264 (de)quantise: no scale step for QP 48–51 | Wrong output at QP ≥ 48 | **Fixed** (fork) |
 | HH-4 | hardh264 `h264topskeleton`: `align_VALID` never driven | Skeleton never finishes a slice | Worked around (`rtl/h264/h264_intra_core.v`) |
 | HH-5 | hardh264 `tests/h264topsim`: ambiguous textio calls | Does not compile in GHDL | Worked around (`sim/hardh264/h264enc_tb.vhd`) |
 | HH-6 | hardh264 `h264intra8x8cc`: `CMODEO` never assigned | Cosmetic (undriven output) | Worked around (header CMODE tied to DC) |
@@ -71,50 +74,86 @@ gap of ≥ 5 CLK2 before block 3, gives `0000000010`. In the crop, 77 luma
 pixels differ between decoder and encoder (maximum difference 4). ffmpeg
 reports no error.
 
-**Fix direction.** Hold `READY` low until the buffer of the parity about
-to be written has been released by the output side (after its run_before
-completes), or add a third buffer. Then stress-test with randomised
-blocks and gaps.
+**Fix (Phase 6b, fork `src/h264cavlc.vhd`).** Up to three blocks are in
+flight (output stage, holding stage, block being read in), so the arrays
+now have three banks, used in rotation 0, 1, 2. The block being read in
+can never share a bank with the block being output. Handshake timing is
+unchanged: streams are byte-identical except for the corrected run
+codes, and cycle counts are identical (checked against the pre-fix model
+on 1080p content and on the crop; the crop changes in exactly one byte).
 
-### HH-2: Deadlock: chroma DC transform and core transform collide
+**Tests.** `repro.sh HH-1` reports ok. `sim/hardh264/cocotb/run.py cavlc` checks
+`h264cavlc` bit-exactly against an independent Python CAVLC model
+(`cavlc_model.py`, from the standard's tables). Its tests:
+- the HH-1 block sequence;
+- 3,000 widely spaced blocks (these validate the model against the RTL);
+- randomised blocks (16/15/4 coefficients, long runs, escapes, trailing
+  ones, random nC) back to back and with random gaps.
 
-**Explanation.** The quantiser has one input, shared by `coretransform`
-(4×4 AC/luma coefficients) and the chroma DC 2×2 transform
-(`h264dctransform` with `TOGETHER=1`). The glue only lets the DC transform
-start when `coretransform` is not valid in the *current* cycle
-(`READYO <= intra4x4_CHREADY and not coretransform_valid`). Once started,
-a `TOGETHER=1` transform emits its four values on four consecutive
-cycles, ignoring `READYO`. If `coretransform` becomes valid during those
-cycles, both drive the quantiser in the same cycle. The mux gives
-`coretransform` priority and DC values are lost. The downstream counters
-(dequantise, inverse DC, `h264buffer`) then expect data that never arrives,
-`h264buffer` never signals `DONE`, and the encoder stops.
+The random test finds HH-1 on the unfixed RTL. The fixed RTL passes 3
+seeds × 150,000 blocks.
 
-The collision only happens when the schedule is shifted by CAVLC
-back-pressure, i.e. on busy blocks at low QP. That is high bitrates, the
-operating point we want. **It also hits real footage:** Xiph
-`crowd_run_1080p50` (every 2nd frame, 10 frames) hangs at QP 12
-(~300 Mb/s); QP 16 (236 Mb/s) and above completes. The collision is observed directly; that it
-causes the hang is the evident consequence, not yet traced signal by
-signal.
+### HH-2: Deadlock: the input feeder runs ahead of `NEWLINE`; a stale chroma DC then collides
+
+**Explanation (revised in Phase 6b).** Phase 6 saw the chroma DC burst
+(`h264dctransform` with `TOGETHER=1`) and `coretransform` drive the shared
+quantiser input in the same cycle, and blamed the glue's check
+(`READYO <= CHREADY and not coretransform_valid`). Tracing the GHDL model
+showed that this is a symptom. The cause:
+
+1. Both simulation feeders (ours were adapted from upstream
+   `tests/h264topsim.vhd`) feed the next MB row's chroma as soon as
+   `intra8x8cc.READYI` allows. Luma waits for `XBUFFER_DONE` and
+   `NEWLINE` at the end of a row; chroma does not. `h264intra8x8cc`
+   requires `NEWLINE` before the first `STROBEI` of a row. Also,
+   `STROBEI` has priority over `NEWLINE` in both intra modules, so
+   strobes during `NEWLINE` are wiped by the next idle cycle.
+2. Depending on timing (CAVLC back-pressure, hence content and QP),
+   `intra8x8cc` starts that MB's Cb and sends its four DC sums to
+   `dctransform`. That DC then waits for `CHREADY`, which never comes,
+   because luma has finished the row.
+3. `NEWLINE` resets `intra8x8cc` but not `dctransform`, whose `RESET` is
+   `NEWSLICE` only. The stale 2x2 stays. When the re-fed MB sends its DC
+   sums, `dctransform`'s single counter `ixx` (shared by input and
+   output) moves off 0. With `TOGETHER=1` that starts an output burst with
+   no `READYO`, so it collides with `coretransform`. Values are lost, the
+   counters downstream lose sync, and `h264buffer` never signals `DONE`.
 
 **Test case.** Generate a 64×32 noisy frame:
 `ffmpeg -f lavfi -i "testsrc2=size=64x32:rate=1,noise=alls=60:allf=t" -frames:v 1 -pix_fmt yuv420p -f rawvideo hh2.yuv`.
-Encode it at QP 18. At CIF, the same noise fails at every QP ≤ 16.
+Encode it at QP 18. At CIF, the same noise failed at every QP ≤ 16. On real
+footage, Phase 6 saw hangs on Xiph `crowd_run` at QP 12 and on Minecraft
+at QP 12 and 16.
 
 **Expected.** The frame finishes and the stream is conformant.
 
-**Observed.**
-- GHDL behavioural model: assertion failure "two strobes clash"
-  (`coretransform_valid` and `dctransform_VALID` both high) at 70 255 ns.
+**Observed (before the fix).**
+- GHDL behavioural model: assertion failure "two strobes clash:
+  coretransform_valid and dctransform_VALID" at 70 255 ns. The trace:
+  - DC loaded at 56 115 ns for the next row's first MB;
+  - no `CHREADY` after that;
+  - `NEWLINE` at 69 785 ns;
+  - a stray burst at 70 245 ns with `READYO = 0`.
 - Verilator model: no output byte or reconstruction for 200 000 CLK2
   cycles, and the watchdog stops the run.
-- The same frame at QP 16 or 20 completes.
 
-**Fix direction.** Never let a 4-cycle DC burst start unless the
-quantiser input is reserved for 4 cycles: an explicit arbiter or
-reservation for the shared quantiser port. Add an always-on
-protocol checker and a bounded-liveness check (Phase 6b).
+**Fix (Phase 6b).**
+- Both feeders (`sim/hardh264/h264enc_tb.vhd`,
+  `sim/hardh264/verilator/tb.cpp`) feed chroma of MB row r only after
+  luma has opened row r: its first strobe after `NEWLINE`, never while
+  `NEWLINE` is high. Phase 7's real feeder must follow the same rule.
+- Hardening: `dctransform` is also reset by `NEWLINE`
+  (`rtl/h264/h264_intra_core.v`, and the GHDL testbench). The pipeline is
+  drained at `NEWLINE`, so this only discards a stale 2x2.
+- An earlier attempt (a reservation of the quantiser input) did not
+  help, because the stray burst bypasses `READYO`. It was dropped.
+
+**Tests.** `repro.sh HH-2` reports ok, and the GHDL model runs it without
+assertions; its stream and reconstruction equal the Verilator model's.
+CIF `testsrc2` with `noise=alls=20` and `alls=60`, 2 frames, QP 0–51: all
+finish and are conformant. 1080p corpus (the Phase 6 set: 8 clips,
+QP 12–28): 40/40 finish and are conformant, including the former hangs
+(crowd_run QP 12, Minecraft QP 12 and 16, noise QP 12).
 
 ### HH-3: Chroma uses the luma QP (wrong at QP ≥ 30)
 
@@ -133,8 +172,39 @@ equals the encoder reconstruction).
 **Observed.** QP 29 is conformant. At QP 30 the chroma planes differ. QP
 32, 36 and 40 fail as well.
 
-**Fix direction.** Map QPy to QPc (Table 8-15) for chroma blocks in
-quantise, dequantise and the chroma DC paths.
+**Fix (Phase 6b).**
+- On the fork, `h264quantise` and `h264dequantise` have a new input
+  `CHROMA` (default `'0'`, so the upstream skeleton is unchanged).
+  `DCCI` implies chroma.
+- They use QPc = Table 8-15(QPy), with `chroma_qp_index_offset = 0`, for
+  chroma samples. The QP travels down the pipeline with each sample (the
+  scale step reads it two stages after the table lookup).
+- `h264quantise` passes the flag on as `CHROMAO`, for the dequantiser.
+- The glue tags each `coretransform` block luma or chroma at its first
+  input row, using a small tag FIFO, and applies the tag to its 16 output
+  coefficients.
+- QP < 30 is unaffected.
+
+**Tests.** `repro.sh HH-3` reports ok. QP 0–51 on CIF `testsrc2` and
+noisy `testsrc2` are conformant.
+
+### HH-7: (De)quantiser has no scale step for QP 48–51
+
+**Explanation.** The final scale step in `h264quantise` and
+`h264dequantise` selects the shift by QP/6 through an `if … elsif` chain
+whose last branch is "QP ≥ 42". QP 48–51 (QP/6 = 8) therefore get the
+QP/6 = 7 shift. On the dequantiser side, luma reconstruction is then
+half the decoder's. (Chroma never reaches it: QPc ≤ 39.)
+
+**Test case.** Encode frame 0 of `testsrc2` at 352×288 at QP 47, 48 and 51.
+
+**Expected.** All conformant.
+
+**Observed.** QP 47 is conformant. At QP 48–51 almost every luma pixel
+differs; chroma is fine.
+
+**Fix (fork).** Add the "< 48" branch and a QP 48–51 branch, shifting one
+more bit, in both modules. `repro.sh HH-7` reports ok.
 
 ### HH-4: `h264topskeleton` never finishes a slice
 

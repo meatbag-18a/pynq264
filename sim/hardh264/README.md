@@ -8,6 +8,7 @@
 | `h264hdr.py` | SPS/PPS matching hardh264's slice-header assumptions (Baseline, Level 5.1, VUI range/BT.709, cropping) |
 | `table.py` | Markdown table from `run.py` results (x264 interpolated at hardh264's bitrates) |
 | `bugs/` | Reproducers for `docs/vendor-bugs.md` (`bugs/repro.sh`) |
+| `cocotb/` | Block-level cocotb tests of fork entities under GHDL (`cocotb/run.py [bench]`). `cavlc`: `h264cavlc` vs the independent reference model `cavlc_model.py`: the HH-1 sequence, isolated blocks, randomised back-to-back/gapped stress (`CAVLC_BLOCKS`, `CAVLC_SEED`) |
 | `run.py` | Clip → padded YUV → encode at several QPs → SPS/PPS + slices → ffmpeg conformance (decode with no warnings; unfiltered decode == encoder reconstruction) → PSNR/SSIM, bitrate, CLK2/MB; optional x264 Baseline curves |
 
 ```bash
@@ -15,6 +16,7 @@ source pynq/env.sh
 sim/hardh264/build.sh
 sim/hardh264/run.py lavfi:testsrc2=size=1920x1080:rate=30 --frames 4 --qp 16,20,24,28 --x264
 sim/hardh264/run.py clip.y4m --frames 10 --qp 12,16,20 --x264      # any ffmpeg-readable input
+sim/hardh264/cocotb/run.py                   # block-level tests (cocotb + GHDL)
 ```
 
 Outputs go to `build/h264/runs/<name>/` (`results.json`, `hh_qpNN/stream.264`).
