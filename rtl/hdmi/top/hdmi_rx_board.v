@@ -15,8 +15,12 @@
 //   LD5 red: HDMI OUT HPD pin level (raw)
 //   BTN0 re-scan eyes   BTN1 clear error counters
 //   BTN2 drop source HPD for 200 ms (source re-reads the EDID)
+// AUDIO = 1 (Phase 4, with PASSTHROUGH): hdmi_audio on the capture tap
+//   (data-island decoder, 90 kHz PTS, audio FIFO, capture RAM) with its
+//   own status/readout register on BSCANE2 USER2; design code 4.
 module hdmi_rx_board #(
 	parameter integer PASSTHROUGH = 0,
+	parameter integer AUDIO       = 0,
 	parameter integer INIT_CLASS  = 0      // RX MMCM class in the bitstream (rx_clock_ctrl)
 ) (
 	input  wire       sysclk,
@@ -127,6 +131,16 @@ module hdmi_rx_board #(
 	frame_crc fc (.clk(rx1), .de(tap_de), .rgb(tap_rgb), .vsync(tap_vs), .v_pol(v_pol), .isl_start(tap_isl_start),
 		.crc(crc), .islands(islands));
 
+	// ---------------- Phase 4 audio (capture-tap consumer, own JTAG chain)
+	generate if (AUDIO) begin : aud
+		wire tck, jsel, jcap, jsh, jupd, jtdi, jtdo;
+		xil_bscan_port #(.CHAIN(2)) jp (.tck(tck), .tdi(jtdi), .sel(jsel), .capture(jcap), .shift(jsh),
+			.update(jupd), .tdo(jtdo));
+		hdmi_audio a (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .tap_isl(tap_isl), .tap_isl_start(tap_isl_start),
+			.tap_isl_nib(tap_nib), .clk_sys(sysclk), .rx_khz(rx_khz), .tck(tck), .jsel(jsel), .jcapture(jcap),
+			.jshift(jsh), .jupdate(jupd), .jtdi(jtdi), .jtdo(jtdo), .aud_seen());
+	end endgenerate
+
 	// ---------------- transmit
 	wire [9:0] t0, t1, t2;
 	generate if (PASSTHROUGH) begin : rep
@@ -187,7 +201,7 @@ module hdmi_rx_board #(
 	assign status = {32'd0, 16'd0, mmcm_relocks, reprograms,
 	                 snap[511:96], rx_khz, edid_reads,
 	                 drp_error, rx_cls, h_pol, v_pol, lane_locked, flags,
-	                 PASSTHROUGH ? 8'd3 : 8'd2, 32'h48444D49};
+	                 AUDIO ? 8'd4 : PASSTHROUGH ? 8'd3 : 8'd2, 32'h48444D49};
 
 	// ---------------- LEDs
 	reg [27:0] hb = 0;

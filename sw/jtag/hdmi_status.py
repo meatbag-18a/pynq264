@@ -14,6 +14,20 @@ bitstream loaded (openFPGALoader -c digilent <file>.bit).
     sw/jtag/hdmi_status.py --hpd         # drop source HPD for 200 ms
     sw/jtag/hdmi_status.py --json        # machine-readable
 
+Phase 4 bitstream (design 4, hdmi_passthrough_top with hdmi_audio): a
+second register on BSCANE2 USER2 (IR 0x03) carries the audio status and
+reads the capture RAM (rtl/hdmi/aud_jtag.v; field map in audcap.py):
+
+    sw/jtag/hdmi_status.py --audio                  # audio status only
+    sw/jtag/hdmi_status.py --capture cap1           # capture -> cap1.wav, cap1.bin, cap1.txt
+    sw/jtag/hdmi_status.py --capture cap1 --ref test48k.wav   # + bit-exact comparison
+    sw/jtag/hdmi_status.py --aclear                 # clear decoder/FIFO counters
+    sw/jtag/hdmi_status.py --hold / --release       # stop/restart draining the FIFO (overflow test)
+    sw/jtag/hdmi_status.py --flush                  # empty the FIFO
+
+The audio status is a snapshot taken on request (a SNAP scan, then a read
+scan in the same OpenOCD run), so its fields are never torn.
+
 Multi-bit fields from the recovered-clock domain are snapshots refreshed
 about every 7 ms and captured asynchronously, so a reading is taken twice
 and repeated until two agree.
@@ -23,8 +37,12 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audcap  # noqa: E402
 
 CFG = Path(__file__).resolve().parent / "pynq_z1.cfg"
 W = 576
@@ -48,7 +66,8 @@ FIELDS = {
     "mmcm_reprograms": (512, 8), "mmcm_relocks": (520, 8),
 }
 CLASSES = ["120-240 MHz (x5)", "60-120 MHz (x10)", "30-60 MHz (x20)", "15-30 MHz (x40)"]
-DESIGNS = {2: "Phase 2 (receive + DVI re-encode)", 3: "Phase 3 (passthrough repeater)"}
+DESIGNS = {2: "Phase 2 (receive + DVI re-encode)", 3: "Phase 3 (passthrough repeater)",
+           4: "Phase 4 (passthrough repeater + audio capture)"}
 
 
 def scan(ctrl=0):
@@ -68,6 +87,132 @@ def scan(ctrl=0):
     if vals is None:
         sys.exit("openocd did not return a DR scan:\n" + p.stdout + p.stderr)
     return sum(v << (32 * i) for i, v in enumerate(vals))
+
+
+def openocd(tcl, timeout=120):
+    """Run OpenOCD with a Tcl script; return the payloads of lines 'SCAN <hex...>'."""
+    with tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False) as f:
+        f.write("init\n" + tcl + "irscan zynq_pl.bs 0x3f\nshutdown\n")
+        name = f.name
+    try:
+        p = subprocess.run(["openocd", "-f", str(CFG), "-f", name], capture_output=True, text=True,
+                           timeout=timeout)
+    finally:
+        Path(name).unlink()
+    out = [ln.split()[1:] for ln in (p.stdout + p.stderr).splitlines() if ln.startswith("SCAN ")]
+    if not out:
+        sys.exit("openocd did not return a DR scan:\n" + p.stdout + p.stderr)
+    return out
+
+
+def drscan_tcl(nbits, ctrl):
+    """A USER2 drscan of nbits (multiple of 32): zeros, ctrl in the last 32 bits."""
+    n = nbits // 32
+    return "puts \"SCAN [drscan zynq_pl.bs" + " 32 0" * (n - 1) + f" 32 0x{ctrl:08x}]\"\n"
+
+
+def join_fields(toks):
+    return sum(int(t, 16) << (32 * i) for i, t in enumerate(toks))
+
+
+def audio_status(ctrl=0):
+    """Optional command, then snapshot + read of the USER2 register."""
+    W = audcap.W_AUDIO
+    tcl = "irscan zynq_pl.bs 0x03\n"
+    if ctrl:
+        tcl += drscan_tcl(W, ctrl)
+    tcl += drscan_tcl(W, audcap.C_SNAP) + drscan_tcl(W, 0)
+    return audcap.decode_status(join_fields(openocd(tcl)[-1]))
+
+
+def audio_readout(nwords, chunk=1024):
+    """Read capture RAM words 0..nwords-1 (status scan sets the first address,
+    each bulk scan carries the next chunk's address in its last 32 bits)."""
+    W = audcap.W_AUDIO
+    chunk = min(chunk, nwords)
+    tcl = "irscan zynq_pl.bs 0x03\n" + drscan_tcl(W, audcap.ctrl_addr(0))
+    for k in range(0, nwords, chunk):
+        tcl += drscan_tcl(W + 64 * chunk, audcap.ctrl_addr(k + chunk))
+    words = []
+    for toks in openocd(tcl, timeout=600)[1:]:
+        v = join_fields(toks) >> W
+        words += [(v >> (64 * i)) & ((1 << 64) - 1) for i in range(chunk)]
+    return words[:nwords]
+
+
+def show_audio(a):
+    if a["magic"] != audcap.MAGIC:
+        print(f"audio:       no audio register on USER2 (magic {a['magic']:08x})")
+        return
+    fs = audcap.FS_CODES.get(a["fs_code"])
+    print(f"audio:       fs {a['fs_hz']} Hz (code {a['fs_code']} = {fs or 'none'})   ACR N {a['acr_n']} CTS {a['acr_cts']}"
+          f"{'' if a['acr_valid'] else ' (no ACR yet)'}   TMDS {a['tmds_khz_px']} kHz (decoder)")
+    print(f"             samples {a['cnt_smp']}   last L {a['last_l']:06x} R {a['last_r']:06x} flags {a['last_flags']:03x}"
+          f"   channel status L {a['cs_l']:016x} R {a['cs_r']:016x}{'' if a['cs_valid'] else ' (none)'}")
+    print(f"packets:     {a['cnt_pkt']}  null {a['cnt_null']}  ACR {a['cnt_acr']}  AVI {a['cnt_avi']}  AIF {a['cnt_aif']}"
+          f"  other {a['cnt_other']} (last type {a['other_type']:02x})")
+    print(f"errors:      framing {a['cnt_frm']}  hdr corrected {a['cnt_hdr_corr']} bad {a['cnt_hdr_bad']}"
+          f"  sub corrected {a['cnt_sub_corr']} bad {a['cnt_sub_bad']}  parity {a['cnt_perr']}  B {a['cnt_blk_err']}"
+          f"  layout1 {a['cnt_aud_l1']}  ACR {a['cnt_acr_bad']}  AVI {a['cnt_avi_bad']}  AIF {a['cnt_aif_bad']}")
+    avi = a["avi_pb"].to_bytes(28, "little")
+    aif = a["aif_pb"].to_bytes(28, "little")
+    print(f"AVI:         {'valid' if a['avi_valid'] else 'none'}  HB {a['avi_hdr']:06x}  PB0.. {avi[:16].hex(' ')}")
+    print(f"AIF:         {'valid' if a['aif_valid'] else 'none'}  HB {a['aif_hdr']:06x}  PB0.. {aif[:12].hex(' ')}")
+    print(f"FIFO:        level {a['fifo_wlevel']} (max {a['fifo_wmax']})  blocks {a['fifo_blocks']}"
+          f"  dropped {a['fifo_ovf']}  drained {a['fifo_drained']}{'  HOLD' if a['fifo_hold'] else ''}")
+    print(f"PTS:         {a['pts']} ({a['pts'] / 90000:.3f} s)   pixel domain {a['pts_px']}")
+    print(f"capture:     {audcap.CAP_STATES[a['cap_state']]}, {a['cap_count']} of {1 << a['cap_aw']} words")
+    print(f"snapshot:    seq sys {a['sys_seq']} pixel {a['px_seq']}"
+          f"{'' if a['sys_seq'] == a['px_seq'] else '  (pixel domain did not respond: no RX clock?)'}")
+
+
+def capture(base, imm, ref, timeout):
+    a = audio_status(audcap.C_ARM | (audcap.C_IMM if imm else 0))
+    t0 = time.time()
+    while a["cap_state"] != 3:
+        if time.time() - t0 > timeout:
+            sys.exit(f"capture not done after {timeout} s: {audcap.CAP_STATES[a['cap_state']]}, "
+                     f"{a['cap_count']} words (audio playing? sample count {a['cnt_smp']})")
+        time.sleep(0.2)
+        a = audio_status()
+    n = 1 << a["cap_aw"]
+    words = audio_readout(n)
+    base = Path(base)
+    base.with_suffix(".bin").write_bytes(b"".join(w.to_bytes(8, "little") for w in words))
+    blocks = audcap.parse_words(words)
+    frames = [(l, r) for b in blocks for l, r, _ in b["samples"]]
+    codes = sorted({b["fs_code"] for b in blocks})
+    rate = audcap.FS_CODES.get(blocks[-1]["fs_code"]) or a["fs_hz"] or 48000
+    audcap.write_wav(base.with_suffix(".wav"), frames, rate)
+    lines = [f"{len(words)} words, {len(blocks)} blocks, {len(frames)} frames, fs codes {codes}, wav at {rate} Hz"]
+    errs = {"ecc": 0, "parity": 0, "validity": 0}
+    for b in blocks:
+        for _, _, fl in b["samples"]:
+            errs["ecc"] += fl >> 10 & 1
+            errs["parity"] += (fl >> 4 & 1) | (fl >> 8 & 1)
+            errs["validity"] += (fl >> 1 & 1) | (fl >> 5 & 1)
+    lines.append(f"sample flags: ECC-uncorrectable {errs['ecc']}, parity {errs['parity']}, V set {errs['validity']}")
+    for i, b in enumerate(blocks):
+        bpos = [k for k, s in enumerate(b["samples"]) if s[2] & 1]
+        d = ""
+        if i and b["pts"] is not None and blocks[i - 1]["pts"] is not None:
+            d = f" dPTS {(b['pts'] - blocks[i - 1]['pts']) % (1 << 33)}"
+        lines.append(f"  block seq {b['seq']} fs {b['fs_code']} n {len(b['samples'])} PTS {b['pts']}{d}"
+                     f" disc {b['disc']} dropped {b['dropped']} B at {bpos}")
+    if ref:
+        reference, ref_rate = audcap.read_wav_24(ref)
+        if ref_rate != rate:
+            lines.append(f"NOTE: reference is {ref_rate} Hz, capture {rate} Hz")
+        for k, r in enumerate(audcap.compare(audcap.runs_from_blocks(blocks), reference)):
+            if r.get("error"):
+                lines.append(f"run {k}: {r['frames']} frames: {r['error']}")
+            else:
+                verdict = "BIT-EXACT" if r["mismatches"] == 0 else (f"{r['mismatches']} MISMATCHES (first at {r['first_mismatch']},"
+                                                                   f" differing bits {r['diff_bits']:06x})")
+                lines.append(f"run {k}: {r['frames']} frames at reference frame {r['offset']}: {verdict}")
+    base.with_suffix(".txt").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines[:3] + [ln for ln in lines if ln.startswith(("run", "NOTE"))]))
+    print(f"wrote {base.with_suffix('.wav')}, {base.with_suffix('.bin')}, {base.with_suffix('.txt')}")
 
 
 def read_stable():
@@ -118,7 +263,28 @@ def main():
     ap.add_argument("--rescan", action="store_true")
     ap.add_argument("--hpd", action="store_true")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--audio", action="store_true", help="audio status only (Phase 4 bitstream)")
+    ap.add_argument("--capture", metavar="BASE", help="capture PCM -> BASE.wav/.bin/.txt")
+    ap.add_argument("--immediate", action="store_true", help="capture from the next word, not a block header")
+    ap.add_argument("--ref", metavar="WAV", help="with --capture: compare with this reference file")
+    ap.add_argument("--timeout", type=float, default=30)
+    ap.add_argument("--aclear", action="store_true", help="clear the audio decoder/FIFO counters")
+    ap.add_argument("--hold", action="store_true", help="stop draining the audio FIFO")
+    ap.add_argument("--release", action="store_true", help="drain the audio FIFO again")
+    ap.add_argument("--flush", action="store_true", help="empty the audio FIFO")
     a = ap.parse_args()
+    actl = ((audcap.C_CLEAR if a.aclear else 0) | (audcap.C_HOLD if a.hold else 0)
+            | (audcap.C_RELEASE if a.release else 0) | (audcap.C_FLUSH if a.flush else 0))
+    if a.capture:
+        capture(a.capture, a.immediate, a.ref, a.timeout)
+        return
+    if actl or a.audio:
+        f = audio_status(actl)
+        if a.json:
+            print(json.dumps({"time": time.time(), **f}))
+        else:
+            show_audio(f)
+        return
     ctrl = (1 if a.rescan else 0) | (2 if a.clear else 0) | (4 if a.hpd else 0)
     if ctrl:
         scan(ctrl)
@@ -126,11 +292,16 @@ def main():
         time.sleep(0.5)
     while True:
         f = decode(read_stable())
+        if f["design"] >= 4 and f["magic"] == 0x48444D49:
+            au = audio_status()
+            f.update({"audio_" + k: v for k, v in au.items()})
         if a.json:
             print(json.dumps({"time": time.time(), **f}))
         else:
             print(time.strftime("%H:%M:%S"))
             show(f)
+            if f["design"] >= 4:
+                show_audio(au)
         if not a.watch:
             break
         time.sleep(a.watch)

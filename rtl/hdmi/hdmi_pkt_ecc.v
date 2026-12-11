@@ -136,8 +136,21 @@ module hdmi_pkt_ecc (
 		// header: bits 0..31 are padding and cannot be in error
 		assign match[g] = (qs[0] == SP) && !(cstep == 1 && g < 32);
 	end endgenerate
+	// correctable syndromes as 256-entry tables (an 8-input function: one
+	// LUT6/MUXF7/MUXF8 level, instead of OR-ing the 64 comparators above)
+	function [255:0] fix_set;
+		input integer first;
+		integer p;
+		begin
+			fix_set = 256'd0;
+			for (p = first; p < 64; p = p + 1)
+				fix_set[syn_of(p)] = 1'b1;
+		end
+	endfunction
+	localparam [255:0] FIX_SUB = fix_set(0);
+	localparam [255:0] FIX_HDR = fix_set(32);
 	wire syn_zero = (qs[0] == 8'd0);
-	wire fixable  = |match;
+	wire fixable  = (cstep == 1) ? FIX_HDR[qs[0]] : FIX_SUB[qs[0]];
 	wire w_ok     = syn_zero || fixable;
 
 	always @(posedge clk) begin

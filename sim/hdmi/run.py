@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cocotb benches for the HDMI RTL (Phases 1-3), under Icarus Verilog.
+"""cocotb benches for the HDMI RTL (Phases 1-4), under Icarus Verilog.
 
     source pynq/env.sh
     sim/hdmi/run.py                # all benches
@@ -54,6 +54,16 @@ BENCHES = {
                                     "hdmi_repeater.v", "hdmi_island_dec.v", "hdmi_pkt_ecc.v", "hdmi_pkt_parse.v",
                                     "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
                    + [HERE / "tb/island_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_island_e2e", {}),
+    "pts": ("pts_tb", rtl("pts90k.v", "pts_sync.v") + [HERE / "tb/pts_tb.v"], "test_pts", {}),
+    "aud_fifo": ("aud_fifo", rtl("aud_fifo.v"), "test_aud_fifo", {}),
+    "audio_e2e": ("audio_tb", rtl("hdmi_tx_core.v", "video_timing.v", "test_pattern.v", "hdmi_packet.v",
+                                  "audio_tone.v", "tmds_encode.v", "tmds_classify.v", "rx_lane_align.v",
+                                  "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v", "hdmi_rx_core.v",
+                                  "hdmi_repeater.v", "hdmi_island_dec.v", "hdmi_pkt_ecc.v", "hdmi_pkt_parse.v",
+                                  "hdmi_audio.v", "aud_fifo.v", "aud_capture.v", "aud_jtag.v", "pts90k.v",
+                                  "pts_sync.v", "cdc_hold.v", "sync_bits.v", "xil/xil_ff_rep.v",
+                                  "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
+                  + [HERE / "tb/audio_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_audio_e2e", {}),
     "ps7_regs": ("ps7_regs", [ROOT / "rtl/ps7/ps7_regs.v"], "test_ps7_regs", {}),
 }
 

@@ -5,10 +5,12 @@ audio as bit-exact 24-bit LPCM with hardware timestamps, and parse the
 InfoFrames the capture path needs.
 
 **Depends on:** Phase 3 (tap interface).
-**Status:** in progress. Decoder RTL and benches done (D1: `rtl/hdmi/hdmi_island_dec.v`,
-`hdmi_pkt_ecc.v`, `hdmi_pkt_parse.v`; benches `island_dec`, `island_e2e`;
-results in [04-results.md](04-results.md)). Not yet in `hdmi_passthrough_top`;
-PTS counter, audio FIFO and register interface are next (D2).
+**Status:** in progress. RTL and benches done. The bitstream misses timing by
+30 ps on an unchanged `hdmi_rx_core` path (see 04-results.md), and the
+hardware check (D3) has not been run. D1: decoder (`rtl/hdmi/hdmi_island_dec.v`, `hdmi_pkt_ecc.v`,
+`hdmi_pkt_parse.v`). D2: `hdmi_audio.v` in `hdmi_passthrough_top` (PTS
+counter, audio FIFO, JTAG register and PCM capture). Results and the D3
+procedure: [04-results.md](04-results.md).
 
 ## Steps
 - [x] TERC4 decode, data-island framing, BCH ECC check and correction
@@ -23,10 +25,19 @@ PTS counter, audio FIFO and register interface are next (D2).
   - AVI InfoFrame: colour space (RGB/YCbCr), quantization range, VIC
     (stored as raw bytes with a checksum check; field decode in the PS);
   - Audio InfoFrame.
-- [ ] Shared 90 kHz PTS counter (also used for video in later phases).
-- [ ] Audio FIFO with a PTS per sample block, exposed to the PS/DDR.
-- [ ] Register interface: current sample rate, InfoFrame contents, error
-  counters. (The decoder exposes them as ports; wiring to JTAG/GP0 is D2.)
+- [x] Shared 90 kHz PTS counter (also used for video in later phases):
+  `pts90k` (sysclk, exact 9/12500 accumulator) + `pts_sync` (Gray) into
+  the pixel domain.
+- [x] Audio FIFO with a PTS per sample block (`aud_fifo`: a header with the
+  PTS of the first sample before each 192-sample block; never back-pressures,
+  drops counted). Its read stream is the interface for the PS/DDR writer;
+  the AXI side itself is Phase 5.
+- [x] Register interface: current sample rate, InfoFrame contents, error
+  counters, PTS, FIFO state, on JTAG (BSCANE2 USER2, `hdmi_status.py
+  --audio`), plus a 16k-word PCM capture read over JTAG for the exit check.
+  GP0 registers come with Phase 5.
+- [x] Integrated in `hdmi_passthrough_top` on the capture tap only.
+- [ ] Hardware exit check (D3): procedure in 04-results.md.
 
 ## Exit criteria
 - PCM captured from a known source signal (e.g. a generated test file

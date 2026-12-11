@@ -15,3 +15,7 @@ endmodule
 module BUFG (input I, output O);
 	assign O = I;
 endmodule
+module FDRE #(parameter [0:0] INIT = 1'b0) (input C, input CE, input R, input D, output reg Q);
+	initial Q = INIT;
+	always @(posedge C) if (R) Q <= 1'b0; else if (CE) Q <= D;
+endmodule
