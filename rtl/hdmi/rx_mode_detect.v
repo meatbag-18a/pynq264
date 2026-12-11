@@ -16,6 +16,15 @@ module rx_mode_detect (
 	output reg         interlaced,
 	output reg  [15:0] frames       // frame counter (wraps)
 );
+	// inputs registered first (timing: the decoder's tap signals cross a large part of the
+	// die to get here); every measurement is delayed by the same clock, so the values are
+	// unchanged
+	reg de_i = 1'b0, hs_i = 1'b0, vs_i = 1'b0;
+	always @(posedge clk) begin
+		de_i <= de;
+		hs_i <= hsync;
+		vs_i <= vsync;
+	end
 	reg hs_d, vs_d, de_d;
 	reg [12:0] hcnt, hact, hact_line;
 	reg [11:0] vcnt, vact;
@@ -23,22 +32,22 @@ module rx_mode_detect (
 	reg        line_had_de;
 	// polarity: the level of the sync signal during active video is its
 	// inactive level
-	wire hs_act = hsync ^ ~h_pol;
-	wire vs_act = vsync ^ ~v_pol;
+	wire hs_act = hs_i ^ ~h_pol;
+	wire vs_act = vs_i ^ ~v_pol;
 	reg  hsa_d, vsa_d;
 	initial begin
 		h_pol = 1; v_pol = 1; frames = 0;
 	end
 	always @(posedge clk) begin
-		de_d <= de;
-		if (de) begin
-			h_pol <= ~hsync;
-			v_pol <= ~vsync;
+		de_d <= de_i;
+		if (de_i) begin
+			h_pol <= ~hs_i;
+			v_pol <= ~vs_i;
 		end
 		hsa_d <= hs_act;
 		vsa_d <= vs_act;
 		hcnt  <= hcnt + 13'd1;
-		if (de)
+		if (de_i)
 			hact <= hact + 13'd1;
 		if (hs_act && !hsa_d) begin        // leading edge of hsync = new line
 			h_total <= hcnt + 13'd1;

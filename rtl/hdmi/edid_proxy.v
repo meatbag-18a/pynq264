@@ -156,7 +156,7 @@ module edid_proxy #(
 	localparam [4:0] M_IDLE = 0, M_GAP = 1, M_BLK = 2, M_CHK = 3, M_FAIL = 4, M_UNP = 5,
 		M_P0 = 6, M_P0E = 7, M_CH = 8, M_CPRE = 9, M_CPL = 10, M_CEND = 11, M_CAUD = 12, M_CVC = 13,
 		M_CDTD = 14, M_CFILL = 15, M_CFIN = 16, M_B = 17, M_CM0 = 18, M_CM = 19, M_DEC = 20, M_PEND = 21,
-		M_CM1 = 22;
+		M_CM1 = 22, M_CMH = 23;
 	localparam [2:0] K_AUD = 0, K_SVD = 1, K_SPK = 2, K_VS = 3, K_VC = 4;
 	localparam [2:0] SM_COPY = 0, SM_MOVE = 1, SM_BUILTIN = 2, SM_DUMMY = 3, SM_RANGE = 4;
 
@@ -201,6 +201,10 @@ module edid_proxy #(
 	reg [8:0]  ci = 0;
 	reg [7:0]  csum = 0;
 	reg [15:0] h1 = 0, h2 = 0;
+	// Fletcher-16 pair over the committed bytes, pipelined (timing): cm_q = byte k one clock
+	// after the commit wrote it, h1 += cm_q the clock after, h2 += h1 the clock after that
+	reg [7:0]  cm_q = 0;
+	reg        hv = 1'b0, hv2 = 1'b0;
 	reg [31:0] newhash = 0, cur_hash = 0;
 	reg        pend_ext = 1'b0;
 	reg [9:0]  bz = 0;                 // edid_i2c busy without progress
@@ -324,10 +328,13 @@ module edid_proxy #(
 		endcase
 	end
 	wire [7:0] cm_v = (ci[6:0] == 7'd127) ? (8'd0 - csum) : (ci[7] && !has_cea) ? 8'd0 : od;
-	wire [15:0] h1n = h1 + {8'd0, cm_v};
 
 	always @(posedge clk) begin
 		m_go <= 1'b0; rwe <= 1'b0; owe <= 1'b0; swe <= 1'b0; replug <= 1'b0; changed <= 1'b0;
+		hv  <= 1'b0;
+		hv2 <= hv;
+		if (hv)  h1 <= h1 + {8'd0, cm_q};
+		if (hv2) h2 <= h2 + h1;
 		if (rp_t != 0 && tk) rp_t <= rp_t - 10'd1;
 		i2c_addr_d <= i2c_addr;
 		if (!i2c_busy || i2c_addr != i2c_addr_d) bz <= 0;       // idle, or a read making progress
@@ -565,9 +572,13 @@ module edid_proxy #(
 			M_CM: begin
 				swe <= 1'b1; swa <= {~bank, ci[7:0]}; swd <= cm_v;
 				csum <= (ci[6:0] == 7'd127) ? 8'd0 : csum + cm_v;
-				h1 <= h1n; h2 <= h2 + h1n;
+				cm_q <= cm_v; hv <= 1'b1;
 				oa <= ci[7:0] + 8'd2; ci <= ci + 9'd1;               // registered read: one ahead
-				if (ci == 9'd255) begin newhash <= {h2 + h1n, h1n}; res_ok <= 1'b1; mst <= M_DEC; end
+				if (ci == 9'd255) mst <= M_CMH;
+			end
+			// the hash pipeline drains (2 clocks), then the pair is final
+			M_CMH: if (!hv && !hv2) begin
+				newhash <= {h2, h1}; res_ok <= 1'b1; mst <= M_DEC;
 			end
 			M_DEC: begin
 				moved_f <= res_ok && moved;

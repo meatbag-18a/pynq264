@@ -1,5 +1,191 @@
 # Phase 5 results
 
+## F1: PL side: S_AXI_HP0, capture engine, capture top (2026-12-11)
+
+Interface contract: [docs/capture-interface.md](../capture-interface.md), C header
+`sw/pump/capture_regs.h`. RTL in `rtl/ps7/`, benches in `sim/capture/`.
+
+### F1a: S_AXI_HP0 probe
+
+First use of an HP port in the open flow (PLAN.md §5/§6).
+
+- `ps7_axi.v`: thin PS7 wrapper, as `ps7_gp0.v` (Gate A, unchanged) plus S_AXI_HP0 write
+  channels and IRQF2P[0]. SAXIHP0ACLK = FCLK0 through the same BUFG as GP0, so the register
+  block, the HP0 master and (in the capture top) the audio FIFO's read side share one 100 MHz
+  domain. AWSIZE 2'b11 (the PS7 primitive's field is 2 bits), AWBURST INCR, AWLOCK/AWQOS 0,
+  read channels tied off (ARVALID 0, RREADY 1), RD/WR ISSUECAP1EN 0.
+- `gp0_split.v`: GP0 address splitter (one transaction per direction at a time; cascadable):
+  Gate A's `ps7_regs` keeps 0x40000000 (and the rest of the window), 0x43C0xxxx goes to the
+  Phase 5 blocks.
+- `ps7_hp0_probe_top` = Gate A + `hp0_probe` (pattern burst writer, 0x43C01000) + the capture
+  engine `cap_audio` (0x43C00000) fed by `cap_testsrc` (synthetic audio in aud_fifo's
+  format) + a static HP0 owner mux. Runs without HDMI, so pump's capture code can be tried on
+  it (`HP0P_*` in capture_regs.h).
+
+**Open-flow findings (nextpnr-xilinx / prjxray):**
+- No problem with the HP port pins. nextpnr-xilinx ties every PS7 input the design leaves
+  unconnected to GND ("Tieing unused PS7 inputs to constants", `xilinx_place.cc`; MIO/DDR/
+  TEST/DEBUG pins skipped), so only the used HP0 write channels need wiring; constant inputs
+  (AWSIZE, AWBURST, IDs) route from the constant network.
+- SAXIHP0ACLK from FCLK0's BUFG is accepted and timed with the `aclk` domain (FCLK0 is not
+  in the XDC: timed at the build's default 100 MHz).
+- Yosys' PS7 cell (`cells_xtra.v`): 2-bit AWSIZE, 6-bit HP IDs; SAXIHP0WCOUNT/WACOUNT (AFI
+  FIFO levels) usable (probe AFI register).
+- PS side: the vendored ps7_init writes **no AFI register** (its AFI sections are empty) and
+  needs no change for HP0: AFI0 stays 64-bit (WRCHAN_CTRL 32BitEn = 0), DDRC write-port
+  priorities equal (0x3FF), post_config enables the level shifters and releases the FPGA
+  resets.
+
+Build (seed 1): `aclk` (FCLK0) 114.53 MHz (PASS at 100), sysclk PASS; 4466 LUT, 2223 FF,
+354 CARRY4, 2 BUFGCTRL, PS7. Bitstream sha256 e81da3c5…0e33.
+
+**Board run** (`jtag/bringup.sh hp0`, run by the orchestrator over JTAG; log
+[data/p5-hp0-probe.txt](data/p5-hp0-probe.txt)):
+
+| Check | Result |
+|---|---|
+| Gate A ID / version, probe and capture magic | ok; FCLK0 99.69 MHz |
+| PS state | LVL_SHFTR_EN 0xF, FPGA_RST_CTRL 0, DDRC mode 1; AFI0 WRCHAN_CTRL 0x00000F00 (64-bit), WRCHAN_ISSUINGCAP 7; TZ_DDR_RAM 0 |
+| T1 1 beat / T2 64 × 16 beats / T3 37 × 4 / T4 100 × 1 | PASS; 741 / 595 / 376 MB/s, no AW/W stalls |
+| T5 AWCACHE 0 | PASS, 709 MB/s |
+| T6 AWPROT non-secure | every B DECERR, nothing written, guard intact (below) |
+| T7 8192 × 16 beats (1 MiB) | PASS, **753 MB/s** (94 % of 64 bit × 100 MHz) |
+| capture engine, synthetic 48 kHz, 1 s, 1 MiB ring | PASS: 250 entries, every word exact, 0 drops/errors/stalls |
+| capture engine at 1 word/clock, 64 KiB ring not released | PASS: 42 entries exact, 26053 blocks dropped and counted |
+| refill after release | PASS: first entry disc = 1, dropped = 255 (saturated), 42 entries exact |
+
+**Non-secure writes are rejected:** ps7_init leaves `TZ_DDR_RAM` (0xF8000430) = 0, all DDR
+secure, so the DDRC answers HP0 writes with AWPROT[1] = 1 by DECERR and writes nothing.
+`cap_audio` forces AWPROT[1] = 0; T6 now expects exactly this rejection (PASS when clean).
+
+After this run, reloading a PL-only bitstream without pre_config wedged CPU debug until a
+power cycle (docs/board/pynq-z1.md); `bringup.sh hp0`/`capture` pre_config before loading
+and print a reminder.
+
+### F1b: capture engine (`cap_audio`)
+
+Contract: the interface document. Implementation notes:
+- Block accounting at the header: a block is accepted whole only if the ring has room for a
+  maximum block (193 words + 2 margin for the registered space test) beyond the unreleased
+  data and the index has room; otherwise it is skipped whole and counted. Free-running byte
+  counts, so full and empty are never ambiguous.
+- Data path: registered push into a 64 × 64 data FIFO (`cap_fifo`, FWFT, registered RAM
+  read); `s_ready` from a registered level, 4 words early. Bursts up to 16 beats, never
+  crossing a 128-byte line of the ring offset (so never 4 KiB: RING_BASE 4 KiB aligned, size
+  a power of two), issued when the line's data is in the FIFO or to flush a closed block; up
+  to 8 outstanding; W may lead AW.
+- Commit: a 32-entry pending queue (distributed RAM) holds closed blocks until the B responses
+  cover their last word, then the entry goes to the 512-entry index FIFO (block RAM). Write
+  errors flag every block overlapping a failed burst.
+- Soft reset waits until no burst is outstanding (never cuts an AXI transaction).
+- Explicit pop (IDX_POP) rather than pop-on-read: debugger reads are harmless.
+- PTS_LO/PTS_HI: the 90 kHz PTS (hdmi_audio's `pts90k`, Gray code → `pts_sync` into FCLK0)
+  for pump's PCR (F2 request); reading LO latches bit 32.
+
+### F1c: capture top (`hdmi_capture_top`)
+
+`hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(1))`:
+- `hdmi_audio #(.CAPTURE_OUT(1))`: the audio FIFO's read side runs on FCLK0 and is exported
+  (m_valid/m_data/m_ready) instead of feeding the D3 capture RAM (left out: −32 RAMB36);
+  its Gray PTS is exported too. Default 0: `hdmi_passthrough_top` is unchanged.
+- `ps7_capture.v`: `ps7_axi` + `gp0_split` (Gate A regs at 0x40000000, capture engine at
+  0x43C00000) + `cap_audio` + `pts_sync`.
+- The only connection from the capture tap to the PS is the audio FIFO (Gray-pointer CDC
+  sysclk → FCLK0); the repeater/TMDS path is untouched.
+
+Timing fixes (RTL only, seed 1; the first capture-top build failed three clocks:
+FCLK0 95.6, sysclk 119.4, pixel 147.5 MHz):
+- `cap_audio`: pending-queue head (LUTRAM) → 29-bit "B responses cover the block" compare
+  → index BRAM write enable (9.9 ns). The commit decision and the entry are registered; the
+  push follows a clock later (at most one entry per two clocks).
+- `edid_proxy` (sysclk): commit loop `outm` LUTRAM read → checksum/Fletcher adders (8.4 ns).
+  `outm` read registered, the commit runs its address one byte ahead (one extra state
+  `M_CM1`); served EDIDs unchanged (`edid_proxy` bench 10/10).
+- `aud_cdc` (pixel): write pointer → fill compare → LUTRAM write enable (6.8 ns). `full` is
+  registered from the next-state fill level (same capacity); `aud_cdc` bench 2/2.
+
+| Clock | `hdmi_capture_top` | Required |
+|---|---|---|
+| Recovered pixel clock (`aud.a.clk_px`) | 160.13 MHz, PASS | 148.5 MHz |
+| sysclk (`aud.a.clk_sys`) | 131.10 MHz, PASS | 125 MHz |
+| FCLK0 (`aud.a.clk_rd`: GP0, HP0, audio FIFO read side) | 120.69 MHz, PASS | 100 MHz |
+| raw TMDS clock counter (`rxp.tclk_g`) | 300.03 MHz, PASS | 148.5 MHz |
+| TCK USER1 / USER2 | 558.66 / 443.26 MHz, PASS | 100 MHz |
+
+Utilisation: 17426 LUT (32 %), 12903 FF, 1003 CARRY4, RAMB36 4 + RAMB18 1 (the D3 capture
+RAM's 32 RAMB36 are gone), 8 BUFGCTRL, 2 MMCM, 2 BSCAN, PS7. Bitstream (2aeca90, the one run
+on the board) sha256 a195e849…0767.
+
+**hdmi_passthrough_top with these changes** (its netlist changed: `edid_proxy`, `aud_cdc`)
+then missed timing (sysclk 114.0, pixel 145.4 MHz): `edid_proxy`'s commit loop still had the
+two chained Fletcher adders after the registered read, and `rx_mode_detect` took the
+decoder's tap hsync from across the die (1.5 + 0.9 + 2.0 ns routing). Fixed in RTL:
+- `edid_proxy`: the Fletcher pair is pipelined (byte → `cm_q`, h1 += a clock later, h2 += h1
+  the clock after; state `M_CMH` waits for the pipeline before taking the hash). Same hash
+  values; `edid_proxy` bench 10/10.
+- `rx_mode_detect`: inputs (de, hsync, vsync) registered first; every measurement is delayed
+  by the same clock, so the values are unchanged (`rx_chain`, `repeater` benches).
+
+| Clock | Phase 4 (b41bd8e) | `hdmi_passthrough_top` now | `hdmi_capture_top` now | Required |
+|---|---|---|---|---|
+| pixel | 152.18 | **150.40, PASS** | **158.83, PASS** | 148.5 |
+| sysclk | 126.04 | **129.68, PASS** | **129.00, PASS** | 125 |
+| FCLK0 | - | - | **112.38, PASS** | 100 |
+
+`hdmi_passthrough_top`: 15322 LUT, 12316 FF, 822 CARRY4, 34 RAMB36 + 1 RAMB18, sha256
+ba3a4533…6bf1. `hdmi_capture_top` (rebuilt with these two fixes; not yet on the board, the
+board run above used a195e849): 17553 LUT, 12907 FF, 4 RAMB36 + 1 RAMB18, sha256
+f6cb926a…21b0. The passthrough path itself (repeater, TMDS) has no RTL change.
+
+### Simulation (`sim/capture/run.py`)
+| Bench | Tests | Result |
+|---|---|---|
+| `cap_audio` (index 512) | `registers_and_defaults` (incl. PTS latch), `stream_exact` (60 random blocks, gaps, 30 % AW/W stalls, B latency 0-30), `back_to_back` (1 word/clock, 50 % stalls), `ring_wrap` (4 KiB ring, 24 wraps), `full_ring_drops` (ring full: 20 then 306 blocks dropped whole, count saturating at 255, offsets), `index_overflow` (depth + 40 blocks never popped), `write_errors` (SLVERR/DECERR bursts: flags exactly on the overlapping blocks), `reset_and_disable` (soft reset with bursts outstanding, disable mid-block, skipped words, oversize block) | 8/8 pass |
+| `cap_audio_idx16` | the same with a 16-entry index | 8/8 pass |
+| `hp0_probe` | GP0 map through both splitters, pattern bursts (1/4/16 beats, error responses), throughput (64 × 16 beats in 1089 clocks unstalled), capture engine with `cap_testsrc` at full rate | 3/3 pass |
+| `capture_e2e` | `hdmi_tx_core` (tone) → lanes → `hdmi_rx_core` + repeater → `hdmi_audio #(.CAPTURE_OUT(1))` (FIFO read side on a 99.7 MHz aclk) → `cap_audio` → HP model (30 % stalls) in a 4 KiB ring, driven over GP0 like pump: 6 entries (47, 193 × 4, 13 words), 826 tone samples exact and in order, IEC flags by frame, seq consecutive, PTS spacing exact, ring wrapped | 1/1 pass |
+
+The AXI3 slave model checks AWLEN ≤ 15, 8-byte alignment, no 4 KiB crossing, WLAST on the
+last beat only and full strobes; W may arrive before AW; random AW/W stalls, B latency,
+error injection.
+
+HDMI benches after the `hdmi_audio`/`aud_cdc`/`edid_proxy`/`rx_mode_detect` changes:
+`edid_proxy` 10/10, `edid_i2c` 1/1, `aud_cdc` 2/2, `aud_fifo` 3/3, `rx_chain` 2/2,
+`repeater` 1/1, `rx_clock_ctrl` 1/1, `audio_e2e` 2/2 (on the final RTL), plus
+`capture_e2e` 1/1 and `cap_audio`/`cap_audio_idx16`/`hp0_probe` as above.
+
+### Board run: capture top (2026-12-11, run by the orchestrator; [data/p5-exit/](data/p5-exit/))
+
+Bitstream a195e849… (2aeca90), source: the AMD NUC playing music at 1080p60, 44.1 kHz.
+- `jtag/bringup.sh capture 2`: Gate A and capture magic ok; PTS-now 89971 Hz over 1005 ms;
+  audio 1.0 s after the load; 2 s captured: 460 blocks, 88255 frames, fs code 2 (44.1 kHz),
+  audio FIFO drops 0, ECC 0, parity 0, drop_ring 0, drop_idx 0, axi_err 0, skip 112 (the
+  rest of the block open when capture was enabled: expected). WAV: real music (RMS −40 dB).
+- The checker first said FAIL on PTS steps 390/393 vs 391.8 expected (±1 allowed): real
+  sources send audio packets in blanking bursts, ±2 ticks (±22 µs) of arrival jitter. Now
+  checked as each step ±4 ticks plus the rate over the whole capture ±0.1 %: on that log
+  rate 1.000011 × nominal, largest step deviation 1.8 ticks → CAPTURE PASS.
+- pump (`source=pl`) on this design + `mirrorctl record`, 20 s of the NUC's audio in rtx mode
+  with 1 % injected loss: 7601 of 7601 datagrams delivered, FLAC/MKV 44.1 kHz 24-bit 20.002 s.
+  **Phase 5 exit met** (details in data/p5-exit/README.txt).
+
+### Board procedure: capture top
+```
+source pynq/env.sh
+rtl/hdmi/build.sh hdmi_capture_top          # if build/hdmi/hdmi_capture_top/*.bit is missing
+jtag/bringup.sh capture 2 build/jtag/cap    # source playing audio into HDMI IN
+ffprobe build/jtag/cap.wav
+```
+ps7_init with DDR (after pre_config) → load → post_config → `jtag/capture.tcl cap_run`:
+PTS-now rate check, wait for decoded audio (IN_WORDS rising; up to 30 s: the design drops the
+source HPD for 1 s after configuration), soft reset, capture 2 s (index depth 512 = 2.0 s at
+48 kHz), read every entry and the ring over the AHB-AP into `build/jtag/cap.log`, then
+`jtag/capture_wav.py`: entries contiguous, ring header = index header, seq consecutive,
+fs code constant, PTS steps = samples × 90000 / fs (±4 ticks) and the rate over the
+capture (±0.1 %), no PL drops/errors, `disc` only on
+the first block; writes `cap.wav` (24-bit stereo) and prints `CAPTURE PASS/FAIL`.
+Afterwards: pre_config or power-cycle before any PL-only bitstream.
+
 ## F2/F3: PS-side MPEG-TS mux, control protocol, retransmission (2026-12-11)
 
 Host-tested; **not yet run on the board** (procedure below, `tools/p5_board_test.sh`).
