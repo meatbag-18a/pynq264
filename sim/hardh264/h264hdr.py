@@ -11,6 +11,12 @@ must agree with them:
     streams that is harmless (intra prediction uses unfiltered samples) and
     the decoder's unfiltered output equals the encoder reconstruction.
 
+Options for the new core (Phase 6b, which codes P slices with the loop
+filter off): `--num-ref-frames N` (default 1) and `--deblocking-off`
+(deblocking_filter_control_present_flag = 1; every slice then carries
+disable_deblocking_filter_idc = 1). Without options the output is the old
+core's, byte for byte.
+
 The PS writes the same bytes in the real system (PLAN.md section 3).
 """
 
@@ -118,7 +124,7 @@ def sps(width, height, level_idc=51, full_range=True, bt709=True, num_ref_frames
     return nal(7, w.bytes())
 
 
-def pps():
+def pps(deblocking_off=False):
     w = BitWriter()
     w.ue(0)             # pic_parameter_set_id
     w.ue(0)             # seq_parameter_set_id
@@ -132,7 +138,7 @@ def pps():
     w.se(0)             # pic_init_qp_minus26
     w.se(0)             # pic_init_qs_minus26
     w.se(0)             # chroma_qp_index_offset
-    w.u(1, 0)           # deblocking_filter_control_present_flag
+    w.u(1, 1 if deblocking_off else 0)  # deblocking_filter_control_present_flag
     w.u(1, 0)           # constrained_intra_pred_flag
     w.u(1, 0)           # redundant_pic_cnt_present_flag
     w.trailing()
@@ -140,6 +146,14 @@ def pps():
 
 
 if __name__ == "__main__":
+    import argparse
     import sys
-    wd, ht = int(sys.argv[1]), int(sys.argv[2])
-    sys.stdout.buffer.write(sps(wd, ht) + pps())
+    ap = argparse.ArgumentParser(description="print SPS+PPS (Annex B) for a W x H stream")
+    ap.add_argument("width", type=int)
+    ap.add_argument("height", type=int)
+    ap.add_argument("--num-ref-frames", type=int, default=1)
+    ap.add_argument("--deblocking-off", action="store_true",
+                    help="PPS deblocking_filter_control_present_flag = 1 (slices disable the filter)")
+    a = ap.parse_args()
+    sys.stdout.buffer.write(sps(a.width, a.height, num_ref_frames=a.num_ref_frames)
+                            + pps(deblocking_off=a.deblocking_off))
