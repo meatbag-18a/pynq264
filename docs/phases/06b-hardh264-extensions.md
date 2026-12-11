@@ -275,12 +275,15 @@ fixes in with tests before the rework.
     `h264_slicehdr.v`, `h264_mbwriter.v`, `h264_coef_feed.v` (ddbe9db).
     S3 bench: every slice byte-exact to the model under back-pressure;
     broken variants fail. yosys ~4.7k LUT.
-  - Open: S3 cycles/MB at ≥ 1,100 bits/MB not yet measured; the word
-    scheme (separate coeff_token / total_zeros+runs words, one header
-    element per word) costs more words than the cycle model assumed
-    (rough estimate ~280 cycles/MB at 1,100 bits/MB: fits 1080p30, not
-    1080p60's 204). A word combiner is the fix if needed. The full 100k-
-    block CAVLC run (`CAVLC_BLOCKS=100000`) and the 8 KB NAL FIFO remain.
+  - R1b (b844ec0, bdd4835): CAVLC token merge (coeff_token/T1 on the first
+    level word, total_zeros/runs appended to the last) and an 8-row
+    feeder FIFO. S3 measured on model-coded pictures: **123 cycles/MB at
+    1,085 bits/MB, 160 at 1,752, 178 at 1,996** (was 152/201/220); +323
+    LUT. Cycle model updated to the as-built word scheme: 1080p30 wide
+    margin; 1080p60 fits with 8 ME refinement points and one input buffer.
+    `run.py s3` 3/3 (incl. `highrate`), broken variants caught.
+  - Still open: the full 100k-block CAVLC run (`CAVLC_BLOCKS=100000`), the
+    8 KB NAL FIFO, `sim_n_err` on `h264_mbwriter`/`h264_packer`.
 
 ### 5. Enlarged transform loop (≈ 3–4 weeks)
 - [x] 4-wide forward 4×4 integer transform, quantiser and dequantiser with
