@@ -11,8 +11,12 @@ share:
 It is proven end to end with audio only, before any video encoder exists.
 
 **Depends on:** Phase 0 (bare-metal GEM/UDP) and Phase 4 (audio + PTS).
-**Status:** in progress (F1 PL capture engine, F2/F3 PS mux, control and
-retransmission: host-tested; [05-results.md](05-results.md)).
+**Status:** **exit met on the board** (2026-12-11): `mirrorctl record`
+captured the NUC's real HDMI audio (44.1 kHz) through the capture top,
+pump and GbE to MKV/FLAC, 100 % delivered with injected loss
+([data/p5-exit/](data/p5-exit/README.txt), [05-results.md](05-results.md)).
+Follow-ups: checker tolerances for real sources, a clean stop on a PES
+boundary.
 
 ## Steps
 - [x] PL: AXI writer → `S_AXI_HP0` → DDR ring buffers, plus an index FIFO

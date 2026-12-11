@@ -1,0 +1,27 @@
+Open On-Chip Debugger 0.12.0
+Licensed under GNU GPL v2
+For bug reports, read
+	http://openocd.org/doc/doxygen/bugs.html
+ps7_init
+gate_check
+cap_run
+Info : ftdi: if you experience problems at higher adapter clocks, try the command "ftdi tdo_sample_edge falling"
+Info : clock speed 10000 kHz
+Info : JTAG tap: zynq_pl.bs tap/device found: 0x23727093 (mfg: 0x049 (Xilinx), part: 0x3727, ver: 0x2)
+Info : JTAG tap: zynq.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00, ver: 0x4)
+Info : zynq.cpu0: hardware has 6 breakpoints, 4 watchpoints
+Info : zynq.cpu0: MPIDR level2 0, cluster 0, core 0, multi core, no SMT
+Info : zynq.cpu1: hardware has 6 breakpoints, 4 watchpoints
+Info : zynq.cpu1: MPIDR level2 0, cluster 0, core 1, multi core, no SMT
+Info : starting gdb server for zynq.cpu0 on 3333
+Info : Listening on port 3333 for gdb connections
+Info : gdb port disabled
+Gate A ID 0x564D4952 VERSION 0x00000003, capture MAGIC 0x56434150 VERSION 0x00090001
+PTS now 51470 -> 141891: 90421 ticks in 1005 ms (89971 Hz; expect ~90000)
+PTSNOW 90421 1005
+audio present after 1.0 s
+after 2003 ms: STATUS 0x01CC0000 WR_PTR 0x000AD458 RD_PTR 0x00000000 FILL 709720 blocks 460 drop_ring 0 drop_idx 0 skip 112 axi_err 0 in_words 91272
+CFG 0A000000 01000000 2003
+read 460 index entries and 0xad458 ring bytes
+final: STATUS 0x00000000 WR_PTR 0x000AD458 RD_PTR 0x00000000 FILL 709720 blocks 460 drop_ring 0 drop_idx 0 skip 112 axi_err 0 in_words 652665
+shutdown command invoked
