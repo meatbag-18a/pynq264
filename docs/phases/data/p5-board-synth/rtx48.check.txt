@@ -1,0 +1,13 @@
+53200 packets, PIDs {'0x0': 200, '0x101': 39999, '0x1000': 200, '0x1fff': 12801}
+the file ends inside a PES: that last block ignored (ffmpeg reports it as an invalid frame)
+PCRs 970, max interval 22.19 ms
+PCR vs constant 4000000 b/s: worst 0.68 ticks
+PTS - PCR: min 92.8 ms
+4999 PES, 959808 samples (19.996 s at 48000 Hz), PMT versions [(0, 48000)]
+synthetic PCM: 959808 samples compared from index 0, 0 wrong -> BIT-EXACT
+ffprobe: codec s302m, 48000 Hz, 2 ch, 24 bits
+ffmpeg decode: 959808 samples, 0 differ from this decode -> BIT-EXACT
+ffmpeg said: [s302m @ 0x5dfc85fa3c00] frame has invalid header
+[aist#0:0/s302m @ 0x5dfc85947900] [dec:s302m @ 0x5dfc85fa33c0] Error submitting packet to decoder: Invalid data found when processing input
+
+RESULT PASS

@@ -115,3 +115,20 @@ source.
   exists (`set source=pl`); the PTS clock tracking is untested on hardware.
 - Phase 7: zero-copy video payload (descriptor count per datagram or PL packetizer) and the
   rtx index for it; PCR possibly moved to the video PID.
+
+## F2/F3 on the board: synthetic audio over GbE (2026-12-11, run by the orchestrator)
+
+Fresh power-up, `tools/p5_board_test.sh` from the dev VM (pump e0dadb0 + local
+build `dd87e5b-dirty`, synthetic source, direct cable to `ens7`). All six steps
+PASS; logs in [data/p5-board-synth/](data/p5-board-synth/).
+
+| Run | Format | Rate | TS rate | Loss injected by the receiver | Delivered | Decode vs synthetic PCM |
+|---|---|---|---|---|---|---|
+| ts48 | ts | 48 kHz | 4 Mb/s | none | 7600 dgrams, CC errors 0 | 959808 samples BIT-EXACT (ffmpeg s302m) |
+| rtx48 | rtx | 48 kHz | 4 Mb/s | none | 7601/7601 | BIT-EXACT |
+| rtx48_drop1 | rtx | 48 kHz | 4 Mb/s | 1 % (83 dgrams) | **7601/7601**, 82 NACKs, 83 re-sent, max recovery 45 ms, unrecovered 0 | 960000 samples BIT-EXACT |
+| rtx44_drop2 | rtx | 44.1 kHz | 40 Mb/s | 2 % | 37997 sent, 817 NACKs, 838 re-sent, unrecovered 0 | 440832 samples BIT-EXACT |
+| keepalive | ts | 48 kHz | 4 Mb/s | keepalives stopped | stream stopped by itself after 7 s ("keepalive timeout") | n/a |
+
+Board counters: `aud_late 0`, `aud_skipped 0`, `aud_seq_gaps 0`, `tx_fail 0`,
+`expired 0`, PCRs every ~20 ms. Retransmission on the real GEM works.

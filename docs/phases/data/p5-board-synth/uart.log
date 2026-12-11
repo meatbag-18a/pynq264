@@ -1,0 +1,66 @@
+
+hello
+pump dd87e5ba6149-dirty (built 2026-12-11T12:46Z)
+  CPU 650 MHz (ARM PLL 1300, DDR PLL 1050, IO PLL 1000 MHz), CPU_3x2x 325 MHz
+  UART0 ref 100 MHz, 115207 baud (CD 124, BDIV 6)
+  IDCODE 0x23727093, silicon rev field 3
+  image 0x4000000-0x4029800, SCTLR 0x08c5187d, L2 on, OCM_CFG 0x1f, SCU filter 0x00000000
+  cache maintenance self-test: PASS (0 words wrong)
+  1000 ms by the global timer = 1000 private-timer ticks (1000 Hz): PASS
+  UART0 receiver, internal loopback: PASS; CR 0x114 MR 0x020 MIO14 0x16e1 MIO15 0x16e0 UART_RST 0x0
+network:
+  QSPI flash JEDEC ID 01 20 18, OTP read (S25FL-S)
+  MAC 00:18:3e:02:3c:5b: QSPI flash OTP 0x20 (factory)
+  GEM0 module id 0x00020118, GEM0_CLK_CTRL 0x00100801, GEM0_RCLK_CTRL 0x00000001, MDC 2256 kHz
+  IP 192.168.1.254/24, control UDP 5000, stream to the requester's port (default 5004)
+  PHY hardware reset (MIO 9 low 20 ms)
+  MDIO scan 0-31: 0:0x001cc915(RTL8211E) 1:0x001cc915(RTL8211E) -> using 1
+  RGMII delay: requested both, ext page 0xA4 reg 28 = 0x3d75 (both); autonegotiating
+ready: ping 192.168.1.254; UART commands: type help; heartbeat every 10 s
+link up: 1000 Mb/s full duplex; GEM TX clock 125000000 Hz (GEM0_CLK_CTRL 0x00100801), RGMII delay both
+ts stream: to 192.168.1.10:5004, format ts, 4000000 b/s TS, PCR delay 100 ms, source synth 48000 Hz, stream id 0x5cde12e2
+uptime 11 s, ticks 11228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 12 frames (arp 1, ping 3, udp 8, dropped 0), tx 1766 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0, streaming
+uptime 21 s, ticks 21228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 22 frames (arp 1, ping 3, udp 18, dropped 0), tx 5575 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0, streaming
+ts stream stopped (stop command) after 20 s
+ts: streaming=0 dst=192.168.1.10:5004 format=ts seq=7600 bytes=10001600 mbps=4 dgrams=7600 ts_pkts=53200 null_pkts=12801 aud_blocks=5000 aud_samples=960000 aud_hz=48000 aud_late=0 aud_lead_ms=93 aud_skipped=0 aud_disc=0 aud_seq_gaps=0 pcrs=970 behind_ms=0 tx_fail=0 rtx_window=7600 nacks=0 nack_dgrams=0 resent=0 expired=0 rtx_qfull=0
+    cap_src=synth cap_fs=48000 cap_blocks=5000 cap_dropped_blocks=0
+uptime 31 s, ticks 31228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 29 frames (arp 1, ping 3, udp 25, dropped 0), tx 7630 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0
+uptime 41 s, ticks 41228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 29 frames (arp 1, ping 3, udp 25, dropped 0), tx 7630 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0
+ts stream: to 192.168.1.10:5004, format rtx, 4000000 b/s TS, PCR delay 100 ms, source synth 48000 Hz, stream id 0x53bbd817
+uptime 51 s, ticks 51228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 37 frames (arp 2, ping 3, udp 32, dropped 0), tx 9763 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0, streaming
+uptime 61 s, ticks 61228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 47 frames (arp 2, ping 3, udp 42, dropped 0), tx 13573 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0, streaming
+ts stream stopped (stop command) after 20 s
+ts: streaming=0 dst=192.168.1.10:5004 format=rtx seq=7601 bytes=10124532 mbps=4 dgrams=7601 ts_pkts=53207 null_pkts=12806 aud_blocks=5000 aud_samples=960000 aud_hz=48000 aud_late=0 aud_lead_ms=93 aud_skipped=0 aud_disc=0 aud_seq_gaps=0 pcrs=970 behind_ms=0 tx_fail=0 rtx_window=7601 nacks=0 nack_dgrams=0 resent=0 expired=0 rtx_qfull=0
+    cap_src=synth cap_fs=48000 cap_blocks=5000 cap_dropped_blocks=0
+uptime 71 s, ticks 71228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 53 frames (arp 2, ping 3, udp 48, dropped 0), tx 15255 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0
+ts stream: to 192.168.1.10:5004, format rtx, 4000000 b/s TS, PCR delay 100 ms, source synth 48000 Hz, stream id 0xf0d15322
+uptime 81 s, ticks 81228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 58 frames (arp 2, ping 3, udp 53, dropped 0), tx 15566 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0, streaming
+uptime 91 s, ticks 91228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 117 frames (arp 3, ping 3, udp 111, dropped 0), tx 19472 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0, streaming
+ts stream stopped (stop command) after 20 s
+ts: streaming=0 dst=192.168.1.10:5004 format=rtx seq=7601 bytes=10235088 mbps=4 dgrams=7601 ts_pkts=53207 null_pkts=12806 aud_blocks=5000 aud_samples=960000 aud_hz=48000 aud_late=0 aud_lead_ms=93 aud_skipped=0 aud_disc=0 aud_seq_gaps=0 pcrs=970 behind_ms=0 tx_fail=0 rtx_window=7601 nacks=82 nack_dgrams=83 resent=83 expired=0 rtx_qfull=0
+    cap_src=synth cap_fs=48000 cap_blocks=5000 cap_dropped_blocks=0
+uptime 101 s, ticks 101228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 159 frames (arp 3, ping 3, udp 153, dropped 0), tx 23045 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0
+uptime 111 s, ticks 111228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 159 frames (arp 3, ping 3, udp 153, dropped 0), tx 23045 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0
+ts stream: to 192.168.1.10:5004, format rtx, 40000000 b/s TS, PCR delay 100 ms, source synth 44100 Hz, stream id 0x5e3d7b07
+uptime 121 s, ticks 121228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 900 frames (arp 4, ping 3, udp 893, dropped 0), tx 59022 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0, streaming
+ts stream stopped (stop command) after 10 s
+ts: streaming=0 dst=192.168.1.10:5004 format=rtx seq=37997 bytes=51728220 mbps=41 dgrams=37997 ts_pkts=265979 null_pkts=247403 aud_blocks=2297 aud_samples=441024 aud_hz=44100 aud_late=0 aud_lead_ms=95 aud_skipped=0 aud_disc=0 aud_seq_gaps=0 pcrs=460 behind_ms=0 tx_fail=0 rtx_window=37997 nacks=817 nack_dgrams=838 resent=838 expired=0 rtx_qfull=0
+    cap_src=synth cap_fs=44100 cap_blocks=2297 cap_dropped_blocks=0
+ts stream: to 192.168.1.10:5004, format ts, 4000000 b/s TS, PCR delay 100 ms, source synth 48000 Hz, stream id 0xb752abae
+uptime 131 s, ticks 131228, spurious IRQs 0, rx 0 bytes (SR 0x00a ISR 0x0c18)
+net: link up 1000FD, rx 999 frames (arp 4, ping 3, udp 985, dropped 7), tx 63213 frames (fail 0), GEM rx fcs 0 resource 0 overrun 0, streaming
+ts stream stopped (keepalive timeout) after 7 s
+ts: streaming=0 dst=192.168.1.10:5004 format=ts seq=2720 bytes=3579520 mbps=3 dgrams=2720 ts_pkts=19040 null_pkts=4585 aud_blocks=1789 aud_samples=343488 aud_hz=48000 aud_late=0 aud_lead_ms=93 aud_skipped=0 aud_disc=0 aud_seq_gaps=0 pcrs=348 behind_ms=0 tx_fail=0 rtx_window=2720 nacks=0 nack_dgrams=0 resent=0 expired=0 rtx_qfull=0
+    cap_src=synth cap_fs=48000 cap_blocks=1789 cap_dropped_blocks=0

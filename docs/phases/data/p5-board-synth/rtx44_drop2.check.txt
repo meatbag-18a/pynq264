@@ -1,0 +1,9 @@
+265965 packets, PIDs {'0x0': 100, '0x101': 18369, '0x1000': 100, '0x1fff': 247396}
+PCRs 460, max interval 21.86 ms
+PCR vs constant 40000000 b/s: worst 0.77 ticks
+PTS - PCR: min 95.4 ms
+2296 PES, 440832 samples (9.996 s at 44100 Hz), PMT versions [(0, 44100)]
+synthetic PCM: 440832 samples compared from index 0, 0 wrong -> BIT-EXACT
+ffprobe: codec s302m, 48000 Hz, 2 ch, 24 bits
+ffmpeg decode: 440832 samples, 0 differ from this decode -> BIT-EXACT
+RESULT PASS
