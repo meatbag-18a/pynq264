@@ -40,13 +40,13 @@ Revision history:
 |---|---|
 | Board | **PYNQ-Z1** (XC7Z020-1CLG400C). The Atlys and Spartan-3 boards are unused: no open toolchain, too slow, and no usable link (§10). |
 | Passthrough | **1080p60**, bit-exact, audio included. Phase 2 is a go/no-go for 1080p60 *input* on the `-1` I/O. |
-| Main capture mode | **H.264 Baseline (hardh264)** at **1080p30**, **CBR (default)** or capped VBR, **1–240 Mb/s (default 240)**, IDR every 10 frames, full range, sent as MPEG-TS over UDP from **192.168.1.254**. `mirrorctl` records it as-is (`--video copy`: the only lossy step is on the board) or re-encodes with x265 at any bitrate or quality. |
+| Main capture mode | **H.264 Baseline (new Phase 6b core)** at **1080p30**, **CBR (default)** or capped VBR, **1–240 Mb/s (default 240)**, IDR every 10 frames, full range, sent as MPEG-TS over UDP from **192.168.1.254**. `mirrorctl` records it as-is (`--video copy`: the only lossy step is on the board) or re-encodes with x265 at any bitrate or quality. |
 | Second capture mode | **JPEG-LS**, RGB 4:4:4. Lossless when the frame fits the link, otherwise near-lossless with a hard bound (every sample within ±1 or ±2), flagged per frame. |
 | Future | H.264 at **1080p60** using two slice-parallel encoder engines (Phase 11). |
 | Audio | Always lossless (24-bit LPCM) in both modes. |
 | Not feasible on this hardware | 4K30 (no transceivers); H.265 (CABAC entropy coding and size); full-strength H.264 at 1080p60 in the first pass. |
 | PS (ARM) role | Boot (U-Boot SPL + vendored ps7_init), then a bare-metal program: stream muxing, rate control, GEM/UDP, and a control port. No Linux. The ARM never touches pixel data. |
-| Toolchain | openXC7 (Yosys + nextpnr-xilinx + Project X-Ray). hardh264 is VHDL, which goes through **ghdl-yosys-plugin**. No Vivado is needed to build. |
+| Toolchain | openXC7 (Yosys + nextpnr-xilinx + Project X-Ray; nextpnr from the project fork, `vendor/nextpnr.md`). The mode A core is Verilog; the hardh264 reference (VHDL) goes through **ghdl-yosys-plugin**. No Vivado is needed to build. |
 
 ---
 
@@ -416,7 +416,7 @@ HDMI IN ──►  │ EDID ROM + HPD; MMCM clock recovery; ISERDES/IDELAY; alig
              │ frame-rate select (60→30)            K-tile splitter  │              │
              │ RGB→YCbCr 4:2:0                      4× JPEG-LS       │              │
              │ raster→MB, tiled in DDR              (NEAR 0/1/2)     │              │
-             │ hardh264 (Baseline, CAVLC) ◄─ QP ─┐         │         │              │
+             │ H.264 core (Baseline, CAVLC) ◄─ QP┐         │         │              │
              │   ▲ ref/recon frames ◄─► DDR      │         │         │              │
              │   ▼                               │         ▼         ▼              │
              │ NAL writer ────────────► DDR rings + index FIFO (90 kHz PTS) ◄───────┘
@@ -440,9 +440,9 @@ This design does not implement or circumvent HDCP. Use sources without HDCP.
 
 | Function | Tool |
 |---|---|
-| Synthesis | Yosys (`synth_xilinx -arch xc7`). VHDL (hardh264) through **ghdl-yosys-plugin**. |
-| Place & route / bitstream | nextpnr-xilinx (openXC7), Project X-Ray |
-| Simulation | Verilator + cocotb; GHDL for hardh264 (or a mixed-language flow via GHDL → Verilog netlist) |
+| Synthesis | Yosys (`synth_xilinx -arch xc7`). The mode A core is Verilog; VHDL (the hardh264 reference) through **ghdl-yosys-plugin**. |
+| Place & route / bitstream | nextpnr-xilinx (openXC7; project fork `meatbag-18a/nextpnr`, branch `carry-di-bypass`), Project X-Ray |
+| Simulation | Verilator + cocotb (Icarus for block benches); GHDL for the hardh264 reference |
 | Reference models | ffmpeg/libavcodec (H.264 decode, PSNR/SSIM/VMAF), x264 (quality baseline), CharLS (JPEG-LS bit-exact check) |
 | JTAG / debug | openFPGALoader, OpenOCD |
 | Toolchain pinning | `pynq/`: Debian `package=version` list, submodules at fixed commits (yosys v0.71, openXC7 nextpnr/prjxray/prjxray-db as pinned by openXC7's toolchain-installer, GHDL v6.1.0 built from source, ghdl-yosys-plugin, U-Boot v2026.10), `install.sh`. No containers. |
