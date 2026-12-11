@@ -331,6 +331,12 @@ fixes in with tests before the rework.
     five broken variants caught (`ipred_broken.py`).
   - yosys: s2_ipred ~3.7k LUT, s1_intra + SAD ~11.3k LUT (~3× the spec's
     estimates; no P&R yet).
+  - **R3b** (55e8d60, 040077f, 1125732; tools in `sim/h264/tools/r3b/`):
+    S1 one shared prediction generator, **11.3k → 4.9k LUT**, depth 24 → 20,
+    decisions bit-identical to before (225 MBs); s2_ipred lets two MBs
+    issue at once and `s2_inv` reconstructs the right column first:
+    **I4x4 159 → 112.7, I16 164 → 125.6 cycles/MB**, L = 18, S1 ~90.
+    Re-verified: `s2_xform`, `s2_ipred` 5/5, `IP_BROKEN_OVL` caught.
 - [ ] Stretch: the 6 diagonal Intra 4×4 modes.
 
 ### 7. P frames (≈ 6–10 weeks)
