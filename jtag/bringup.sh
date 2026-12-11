@@ -14,6 +14,10 @@
 #                                   0x04000000 on CPU0; it prints on /dev/ttyUSB1
 #   jtag/bringup.sh pump spl        the same through U-Boot SPL (SPL runs ps7_init, parks at
 #                                   0x04000000; pump.bin replaces U-Boot proper there)
+#   jtag/bringup.sh hp0 [BIT]       ps7_init with DDR, load build/hdmi/ps7_hp0_probe_top (Phase 5
+#                                   S_AXI_HP0 probe), post_config, then jtag/hp0.tcl: pattern
+#                                   writes to DDR read back over the AHB-AP, and the capture
+#                                   engine with a synthetic audio source; prints HP0 PROBE PASS/FAIL
 #
 # openFPGALoader and OpenOCD share FTDI channel A, so they run one after the other. CPU0 is
 # left halted between steps (the PS keeps its clocks and the PL its configuration).
@@ -71,6 +75,17 @@ pump)
 			grep -a --line-buffered -E 'DDRC|pump|Error'
 	fi
 	;;
+hp0)
+	bit=${2:-build/hdmi/ps7_hp0_probe_top/ps7_hp0_probe_top.bit}
+	[[ -f $bit ]] || { echo "missing $bit: rtl/hdmi/build.sh ps7_hp0_probe_top" >&2; exit 1; }
+	# as `gate`, but ps7_init WITH DDR (the probe writes to DDR at 0x0A000000-0x0A2FFFFF);
+	# CPU1 parked first (it may run stale code from DDR), CPU0 stays halted throughout
+	"${OCD[@]}" -f jtag/spl.tcl -c "init; cpu1_park; targets zynq.cpu0; halt; ps7_pre_config; ps7_init 0; \
+		echo [format {DDRC operating_mode %d (1 = normal)} [expr {[ps7_rd 0xF8006054] & 7}]]; shutdown"
+	"${OFL[@]}" "$bit"
+	"${OCD[@]}" -f jtag/hp0.tcl -c "init; targets zynq.cpu0; halt; ps7_post_config; hp0_run; shutdown" 2>&1 |
+		grep -a --line-buffered -vE '^(Info|Licensed|For bug|\s+http|Open On)'
+	;;
 *)
-	sed -n '2,19p' "$0"; exit 1 ;;
+	sed -n '2,23p' "$0"; exit 1 ;;
 esac

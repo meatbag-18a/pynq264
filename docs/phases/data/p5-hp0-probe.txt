@@ -1,0 +1,91 @@
+Open On-Chip Debugger 0.12.0
+Licensed under GNU GPL v2
+For bug reports, read
+	http://openocd.org/doc/doxygen/bugs.html
+ps7_init
+gate_check
+spl_linux
+Info : ftdi: if you experience problems at higher adapter clocks, try the command "ftdi tdo_sample_edge falling"
+Info : clock speed 10000 kHz
+Info : JTAG tap: zynq_pl.bs tap/device found: 0x23727093 (mfg: 0x049 (Xilinx), part: 0x3727, ver: 0x2)
+Info : JTAG tap: zynq.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00, ver: 0x4)
+Info : zynq.cpu0: hardware has 6 breakpoints, 4 watchpoints
+Info : zynq.cpu1: hardware has 6 breakpoints, 4 watchpoints
+Info : starting gdb server for zynq.cpu0 on 3333
+Info : Listening on port 3333 for gdb connections
+Info : gdb port disabled
+Info : zynq.cpu1: MPIDR level2 0, cluster 0, core 1, multi core, no SMT
+Info : zynq.cpu0: MPIDR level2 0, cluster 0, core 0, multi core, no SMT
+target halted in ARM state due to debug-request, current mode: System
+cpsr: 0x200001df pc: 0xffffff28
+MMU: disabled, D-Cache: disabled, I-Cache: disabled
+target halted in ARM state due to debug-request, current mode: Supervisor
+cpsr: 0x000001d3 pc: 0xffffff34
+MMU: disabled, D-Cache: disabled, I-Cache: disabled
+target halted in ARM state due to debug-request, current mode: Supervisor
+cpsr: 0x00000193 pc: 0xfffff004
+MMU: disabled, D-Cache: disabled, I-Cache: disabled
+target halted in ARM state due to debug-request, current mode: System
+cpsr: 0x2000019f pc: 0xffffff28
+MMU: disabled, D-Cache: disabled, I-Cache: disabled
+PS_VERSION field = 3 (2 = silicon 3.0, 3 = 3.1; this board: 3)
+ps7_init done
+DDRC operating_mode 1 (1 = normal)
+shutdown command invoked
+empty
+Jtag frequency : requested 6.00MHz   -> real 6.00MHz  
+Open file DONE
+Parse file DONE
+load program
+
+Load SRAM: [=========                                         ] 17.00%
+Load SRAM: [==================                                ] 35.00%
+Load SRAM: [===========================                       ] 53.00%
+Load SRAM: [====================================              ] 71.00%
+Load SRAM: [=============================================     ] 89.00%
+Load SRAM: [===================================================] 100.00%
+Done
+Shift IR 35
+ir: 1 isc_done 1 isc_ena 0 init 1 done 1
+ps7_init
+gate_check
+hp0_run
+Gate A ID 0x564D4952 VERSION 0x00000002
+probe magic 0x48503050 (want 0x48503050), capture magic 0x56434150 (want 0x56434150) version 0x00090001
+FCLK0 99.69 MHz
+SLCR LVL_SHFTR_EN 0x0000000F  FPGA_RST_CTRL 0x00000000  FPGA0_CLK_CTRL 0x00200500
+DDRC operating_mode 1  arb wr port pri 0-3: 0x000803FF 0x000803FF 0x000803FF 0x000803FF
+AFI0 RDCHAN_CTRL 0x00000000 WRCHAN_CTRL 0x00000F00 WRCHAN_ISSUINGCAP 0x00000007 WRQOS 0x00000000 WRDATAFIFO_LEVEL 0x00000000
+TZ_DDR_RAM 0x00000000  SECURITY2..: DDR_URGENT 0x00000000
+  T1 single beat: 1 bursts x 1 beats @0x0A000000 cache 3 prot 0: STATUS 0x00000102, 1 OKAY, 0 err, 15 clocks (53 MB/s), AW stalls 0, W stalls 0
+  PASS T1 single beat (1 beats checked)
+  T2 16-beat bursts: 64 bursts x 16 beats @0x0A001000 cache 3 prot 0: STATUS 0x00000802, 64 OKAY, 0 err, 1105 clocks (741 MB/s), AW stalls 0, W stalls 0
+  PASS T2 16-beat bursts (1024 beats checked)
+  T3 4-beat bursts: 37 bursts x 4 beats @0x0A003020 cache 3 prot 0: STATUS 0x00000802, 37 OKAY, 0 err, 199 clocks (595 MB/s), AW stalls 0, W stalls 0
+  PASS T3 4-beat bursts (148 beats checked)
+  T4 1-beat x 100: 100 bursts x 1 beats @0x0A004008 cache 3 prot 0: STATUS 0x00000702, 100 OKAY, 0 err, 213 clocks (376 MB/s), AW stalls 0, W stalls 0
+  PASS T4 1-beat x 100 (100 beats checked)
+  T5 cache 0: 16 bursts x 16 beats @0x0A005000 cache 0 prot 0: STATUS 0x00000802, 16 OKAY, 0 err, 289 clocks (709 MB/s), AW stalls 0, W stalls 0
+  PASS T5 cache 0 (256 beats checked)
+  T6 prot non-secure: 16 bursts x 16 beats @0x0A006000 cache 3 prot 2: STATUS 0x00000836, 0 OKAY, 16 err, 289 clocks (709 MB/s), AW stalls 0, W stalls 0
+  FAIL: T6 prot non-secure: done 1 err 1 first BRESP 3
+    @0x0A006000 want 0x93999FFF_0x6C666000 got 0xDEADBEEF_0xDEADBEEF
+    @0x0A006008 want 0x93999FF7_0x6C666008 got 0xDEADBEEF_0xDEADBEEF
+    @0x0A006010 want 0x93999FEF_0x6C666010 got 0xDEADBEEF_0xDEADBEEF
+    @0x0A006018 want 0x93999FE7_0x6C666018 got 0xDEADBEEF_0xDEADBEEF
+    @0x0A006020 want 0x93999FDF_0x6C666020 got 0xDEADBEEF_0xDEADBEEF
+    @0x0A006028 want 0x93999FD7_0x6C666028 got 0xDEADBEEF_0xDEADBEEF
+    @0x0A006030 want 0x93999FCF_0x6C666030 got 0xDEADBEEF_0xDEADBEEF
+    @0x0A006038 want 0x93999FC7_0x6C666038 got 0xDEADBEEF_0xDEADBEEF
+  FAIL: T6 prot non-secure: 256 of 256 beats wrong, 0 guard words overwritten
+  T7 1 MiB throughput: 8192 bursts x 16 beats @0x0A200000 cache 3 prot 0: STATUS 0x00000802, 8192 OKAY, 0 err, 139281 clocks (753 MB/s), AW stalls 0, W stalls 0
+  PASS T7 1 MiB throughput (1024 beats checked)
+  PASS T7 last beat
+  capture 48k: STATUS 0x00FA0000 WR_PTR 0x0005DF40 RD_PTR 0x00000000 FILL 384832 blocks 250 drop_ring 0 drop_idx 0 skip 0 axi_err 0 in 48104; src words 48104 stalls 0
+  PASS capture 48k: 250 entries, all words exact
+  capture fast: STATUS 0x002A0000 WR_PTR 0x0000FD50 RD_PTR 0x00000000 FILL 64848 blocks 42 drop_ring 26053 drop_idx 0 skip 0 axi_err 0 in 5036242; src words 5084346 stalls 0
+  PASS capture fast (first fill): 42 entries, all words exact
+  capture refill: head INFO 0x81FF00C1 (disc 1, dropped 255); STATUS 0x002A0000 WR_PTR 0x0001FAA0 RD_PTR 0x0000FD50 FILL 64848 blocks 84 drop_ring 39429 drop_idx 0 skip 0 axi_err 0 in 7625916; src words 7674020 stalls 0
+  PASS capture refill: 42 entries, all words exact
+HP0 PROBE FAIL
+shutdown command invoked
