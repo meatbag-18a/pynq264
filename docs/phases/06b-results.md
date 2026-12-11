@@ -603,3 +603,162 @@ record, the three costs and each mode's SAD.
 Tools to rerun these measurements are in `sim/h264/tools/r3b/` (see its
 README): `s1_eq.sh` (old-vs-new S1 against git revision 4e22ae0),
 `s1_cyc.sh` (S1 cycles/MB) and `synth.sh` (capped yosys area and depth).
+
+## R4: intra core integrated and conformance-tested (2026-12-11)
+
+`rtl/h264/h264_core.v` (S1 → S2 → `h264_coefbuf` → S3) is built and
+simulated for the first time: a cocotb/Icarus bench of the whole core
+(`sim/h264/run.py core`), the Verilator model
+(`sim/h264/verilator/build_core.sh`, `tb_core.cpp`) under
+`regress.py --profile new`, and 1080p single frames
+(`sim/h264/core_1080.py`). All RTL is at R3b's final state (2d0ed7c)
+plus the R4 commits below.
+
+### Benches and builds
+
+- **cocotb, whole core** (`sim/h264/test_core.py`, 5 tests). Pictures of
+  1×1 to 4×3 MBs, IDR and non-IDR I frames, QPs over 0–51, random input
+  gaps and NAL/recon back-pressure. Every slice NAL must equal
+  `bitstream.py`'s encode of the model (`intra.encode_frame`: S1 decision
+  and S2 levels) byte for byte, and the recon must equal the model's.
+  The status counters must agree and every SIM checker in the core and
+  its blocks must read 0. Each sequence must decode in ffmpeg to the RTL
+  recon. Abort paths: a misplaced `pix_eol` (t4) and `wd_limit` 16 (t5)
+  both drop the frame with the right error flag, and the next IDR is
+  exact.
+- **Verilator model**: `--lint-only` is clean with the build flags.
+  `build_core.sh`: peak RSS ~370 MB, under 3 minutes on the shared VM.
+  Speed is ~18 s of simulation per 1080p frame.
+- **Smoke** (64×48, QP 28): one frame plain and with
+  `TB_GAP_MAX=4 TB_BP=0.3`, then two frames with `TB_IDR_INTERVAL=1` and
+  with `=10` (with gaps and back-pressure). ffmpeg was silent and
+  decode == `rec.yuv` in all four.
+
+### Bugs found and fixed
+
+| # | Where | Symptom / how found | Fix | Commit |
+|---|---|---|---|---|
+| 1 | `h264_coefbuf` | `co_ready` came from `co_blk` while s2_xform's coefficient FIFO was empty (stale data, X in simulation). Found by the first cocotb core run: vr_check / liveness "valid/ready is X". | `co_ready` qualified by `co_valid` | 7acdd7f |
+| 2 | `h264_core` S1 adapter | Throughput. s1_intra loads only in its LOAD phase, and the one-register adapter fed it at the input rate (one row per 4 beats), so S1 needed ~96 + 66 cycles/MB. Found by the cocotb smoke's cycles/MB (202.8 on 3×2 MBs). | Finished S1 rows go through a 32-row LUT-RAM FIFO; the next MB arrives while S1 analyses the current one (same smoke: 165.0) | 7acdd7f |
+| 3 | `s1_intra` | Verilator 5.032 internal error (V3Delayed "Multiple Write refs on LHS of NBA") on an NBA to `i4sad[{…, blk_of(k5, …)}]` in a loop. Found by `verilator --lint-only`. | Index written out as bits; no functional change (intra bench 4/4) | eb7bc97 |
+| 4 | `h264_core` status | `st_max_mb_cycles` counted from `start`, so it always reported the first MB's fill latency (~350–390). Found in the STAT lines. | Now the largest interval between consecutive MB records into S3 | 541fb40 |
+| – | `h264_core` | Context-store BRAM copies were uninitialised (X in Icarus on MB row 0, where the store is never used) | Zero init (BRAM init). Later frames start with stale contents, which the multi-frame tests cover | 7acdd7f |
+
+The S3 blocks `h264_mbwriter`, `h264_packer` and `h264_pack_arb` now
+export `sim_n_err`, counting their `$display` errors too. The core sums
+these with the totals of `h264_coef_feed`, `h264_cavlc`, S1 and S2.
+
+**MB tag on `co_*`: not added.** h264_coefbuf assigns MBs from per-index
+sequence counters, plus a queue of I16 MBs for block 24. That is exact
+given s2_xform's per-index order: a block slot is owned until its recon,
+and the quantiser is in order. A tag would need a field through s2_fwd,
+s2_quant and the DC units, whose 20-bit tag has no free bits, and an MB
+number from s2_ipred. No test has found a mis-assigned beat.
+
+### Regression (`regress.py --profile new`, Verilator)
+
+| run | options | cases | result |
+|---|---|---:|---|
+| `r4_quick_s1` | `--quick` (52 QPs, 8 sources, QCIF/CIF/208×120 × 3 frames + 2 × 1080p) | 54 | **54/54** |
+| `r4_quick_gap4_bp05` | `--gap-max 4`, `TB_BP=0.5` | 54 | **54/54** |
+| `r4_quick_s2` | `--seed 2` | 54 | **54/54** |
+| `r4_quick_s3_gap2_bp03` | `--seed 3 --gap-max 2`, `TB_BP=0.3` | 54 | **54/54** |
+| `r4_qprand_12f` | `--seed 4`, 12 frames (IDR at 0 and 10), `TB_QP_RANDOM=1`, `--gap-max 2`, `TB_BP=0.2`, small sizes | 14 | **14/14** |
+
+Pass means: ffmpeg `-xerror` prints nothing; every frame decodes equal to
+the core's recon (plain decode, deblocking off in the stream); and no
+checker or core error flag is set.
+
+### 1080p, frame 0 of each source, vs the old core
+
+`sim/h264/core_1080.py`, one IDR frame per case, 1920×1080 (padded to
+1088). The old core's numbers are frame 0 of `build/h264/runs/*_6b`
+(`hh_qp<QP>/stream.264`): bits of that slice NAL, and PSNR/SSIM of its
+normal decode (deblocking on). The new stream has deblocking off. All
+24 cases are ffmpeg-silent with decode == recon.
+
+| source | QP | bits/MB | cycles/MB | max MB interval | PSNR-Y | SSIM-Y | old bits/MB | old PSNR-Y | Δ bits | Δ PSNR-Y |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| crowd_run | 12 | 1298 | 135.6 | 257 | 49.25 | 0.9959 | 1256 | 48.18 | +3.3 % | +1.07 |
+| crowd_run | 20 | 712 | 120.4 | 257 | 41.92 | 0.9787 | 676 | 40.99 | +5.3 % | +0.93 |
+| crowd_run | 28 | 330 | 122.7 | 268 | 35.76 | 0.9329 | 317 | 35.01 | +3.9 % | +0.75 |
+| old_town | 12 | 1188 | 135.3 | 268 | 49.24 | 0.9944 | 1157 | 48.17 | +2.7 % | +1.07 |
+| old_town | 20 | 583 | 122.2 | 268 | 41.77 | 0.9687 | 540 | 40.77 | +7.8 % | +1.00 |
+| old_town | 28 | 174 | 122.2 | 268 | 36.01 | 0.8917 | 174 | 35.46 | +0.0 % | +0.55 |
+| minecraft | 12 | 732 | 131.1 | 250 | 51.18 | 0.9970 | 721 | 50.38 | +1.4 % | +0.80 |
+| minecraft | 20 | 440 | 124.7 | 257 | 44.53 | 0.9894 | 435 | 43.54 | +1.0 % | +1.00 |
+| minecraft | 28 | 221 | 127.8 | 257 | 37.65 | 0.9562 | 220 | 36.85 | +0.5 % | +0.80 |
+| csgo | 12 | 100 | 133.7 | 268 | 54.11 | 0.9969 | 120 | 54.05 | −16.9 % | +0.06 |
+| csgo | 20 | 56 | 133.0 | 268 | 50.94 | 0.9960 | 91 | 49.96 | −38.8 % | +0.98 |
+| csgo | 28 | 36 | 131.2 | 250 | 45.93 | 0.9934 | 74 | 44.18 | −51.2 % | +1.75 |
+| fractal | 12 | 205 | 133.6 | 268 | 55.62 | 0.9980 | 237 | 55.08 | −13.5 % | +0.54 |
+| fractal | 20 | 128 | 133.6 | 268 | 49.93 | 0.9955 | 160 | 50.28 | −19.8 % | −0.35 |
+| fractal | 28 | 78 | 133.1 | 268 | 44.80 | 0.9910 | 112 | 44.04 | −30.3 % | +0.77 |
+| graphics | 12 | 119 | 125.5 | 250 | 62.71 | 0.9999 | 161 | 61.67 | −26.1 % | +1.04 |
+| graphics | 20 | 87 | 126.3 | 245 | 54.55 | 0.9991 | 127 | 52.02 | −31.6 % | +2.53 |
+| graphics | 28 | 58 | 125.4 | 245 | 47.29 | 0.9959 | 94 | 46.35 | −38.2 % | +0.93 |
+| noisy | 12 | 1949 | 180.0 | 214 | 49.19 | 0.9976 | 1971 | 48.13 | −1.1 % | +1.05 |
+| noisy | 20 | 1344 | 145.2 | 245 | 41.60 | 0.9859 | 1363 | 40.58 | −1.4 % | +1.01 |
+| noisy | 28 | 736 | 127.8 | 250 | 33.83 | 0.9125 | 708 | 32.71 | +4.0 % | +1.12 |
+| vhs_old_town | 12 | 1714 | 171.4 | 187 | 49.19 | 0.9965 | 1717 | 48.14 | −0.2 % | +1.05 |
+| vhs_old_town | 20 | 1126 | 129.8 | 248 | 41.62 | 0.9795 | 1111 | 40.63 | +1.3 % | +0.99 |
+| vhs_old_town | 28 | 507 | 124.5 | 268 | 33.96 | 0.8760 | 451 | 32.95 | +12.5 % | +1.01 |
+
+Quality and bits:
+- **Camera and noisy content: about the same bits (−1 % to +8 %; vhs QP 28
+  +12.5 %) for +0.55 to +1.1 dB PSNR-Y** at the same QP. The new mode
+  decision is SAD + λ·bits over V/H/DC (I4x4) and all four I16 and chroma
+  modes (D3, D4), and the new core has no deblocking; which of these
+  accounts for how much was not separated. At equal QP, the new core
+  spends a few % more bits on
+  natural content and buys ~1 dB with them. A rate-matched (BD-rate)
+  comparison was not run.
+- **Synthetic and game content: 14–51 % fewer bits and 0 to +2.5 dB**
+  (one exception: fractal QP 20, −0.35 dB at −20 % bits). These are flat
+  areas that I16 and chroma plane/DC code cheaply.
+
+### Cycles/MB vs budget and the cycle model
+
+- **Every 1080p frame is well within budget.** The worst is 180.0
+  cycles/MB (noisy QP 12, 1,949 bits/MB), against ≤ 370 up to 1,100
+  bits/MB and 408 for 1080p30. Up to 1,344 bits/MB every frame is ≤ 146,
+  which is also under 1080p60's 204 cycles/MB.
+- **The largest MB-to-MB interval is ≤ 268 cycles** (record into S3; one
+  frame-start transient aside). There are no per-MB stalls beyond the
+  pipeline's.
+- **Low bit rates are bound by S2's loop.** Mostly I4x4 frames run at
+  120–128 cycles/MB (S2 I4x4 alone: 112.7). I16-heavy synthetic frames
+  run at 131–134 (S2 I16: 125.6). The rest is frame fill and drain:
+  ~350 cycles to the first MB record, plus the drain at the end.
+- **High bit rates are bound by S3** (CAVLC + packer): 145 at 1,344, 171
+  at 1,714 and 180 at 1,949 bits/MB.
+- The cycle model (`cycle_model.py --section corpus`) uses the old
+  core's MB statistics (4 middle MB rows of frame 0, so its bits/MB
+  differ from the table above). At the as-built L = 18 it predicts 149–151
+  cycles/MB for every S2-bound frame, against 120–134 measured: it is
+  pessimistic because R3b's two-MB overlap is faster than its S2 model.
+  For the S3-bound frames it agrees within 2–4 %: noisy QP 12 185 vs 180,
+  vhs QP 12 174 vs 171, noisy QP 20 150 vs 145. At L = 14 it predicts
+  128–141, close to the measured S2-bound numbers.
+
+| source | QP | RTL bits/MB | RTL cycles/MB | model bits/MB (old core, 4 rows) | model L = 18 | model L = 14 |
+|---|---:|---:|---:|---:|---:|---:|
+| crowd_run | 12 | 1298 | 135.6 | 1438 | 151 | 141 |
+| crowd_run | 28 | 330 | 122.7 | 397 | 150 | 129 |
+| minecraft | 12 | 732 | 131.1 | 937 | 149 | 138 |
+| csgo | 20 | 56 | 133.0 | 146 | 149 | 128 |
+| graphics | 20 | 87 | 126.3 | 71 | 149 | 128 |
+| noisy | 12 | 1949 | 180.0 | 1966 | 185 | 185 |
+| noisy | 20 | 1344 | 145.2 | 1356 | 150 | 144 |
+| vhs_old_town | 12 | 1714 | 171.4 | 1746 | 174 | 174 |
+| vhs_old_town | 20 | 1126 | 129.8 | 1136 | 150 | 129 |
+
+### Not done in R4
+- No yosys or P&R (by rule). The S1 row FIFO adds 32 × 128 bit of
+  LUT-RAM (~22 RAM32M); it replaces a 128-bit register. h264_coefbuf's
+  area is not measured yet.
+- No long sequences or stress runs (by rule). The longest is 12 frames,
+  at small sizes.
+- The 1080p frames were single IDR frames without gaps or back-pressure.
+  Back-pressure was covered at small sizes and in the two 1080p quick
+  cases.

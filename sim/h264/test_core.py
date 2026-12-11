@@ -16,6 +16,7 @@ headers(): num_ref_frames 1, deblocking off): no message, output == recon.
 
 t4_abort: a frame with a misplaced pix_eol must be dropped (done with
 st_dropped, err_framing), and the next IDR frame must come out exact.
+t5_watchdog: wd_limit 16 must drop a frame (err_watchdog); the next IDR is exact.
 
 Select tests with COCOTB_TEST_FILTER; CORE_SEED sets the seed.
 """
@@ -293,3 +294,25 @@ async def t4_abort(dut):
     await b.frame(good1)
     b.check(good1, "abort f2")
     ffmpeg_check(dut, [good1])
+
+
+@cocotb.test()
+async def t5_watchdog(dut):
+    """wd_limit = 16: the core's own watchdog fires (more than 16 unstalled
+    cycles without a pixel / MB / NAL transfer happen within the first few
+    MBs) and drops the frame (err_watchdog, st_dropped, done); the next IDR
+    with the watchdog off is exact."""
+    r = random.Random(SEED + 4)
+    b = Bench(dut, r)
+    await b.reset()
+    f0 = Frame(r, 3, 2, 26, "mixed")
+    await b.frame(f0, wd_limit=16)
+    d = dut
+    assert v(d.st_dropped) and v(d.err_watchdog) and not v(d.err_framing), \
+        f"watchdog: dropped {v(d.st_dropped)} wd {v(d.err_watchdog)} framing {v(d.err_framing)}"
+    dut._log.info("frame dropped by the watchdog after %d cycles (%d NAL bytes, %d recon blocks)", f0.cycles,
+                  len(f0.nal), f0.n_rec)
+    f1 = Frame(r, 3, 2, 26, "noisy", idr=True, idr_pic_id=1)
+    await b.frame(f1)
+    b.check(f1, "watchdog f1")
+    ffmpeg_check(dut, [f1])
