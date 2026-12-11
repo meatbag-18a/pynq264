@@ -1571,6 +1571,192 @@ timing work stays with the RTL fixes in run 2's list, plus the congestion.
 A separate analysis of the new −7 ns cluster and of the congestion uses
 this run's `place_metrics.txt` and `place_hops.txt`.
 
+### Run 3 cluster and congestion (2026-12-11)
+
+The analysis uses runs 2 and 3 and a third placement of the same `top.json`
+(bdcf736, seed 1, 10 ns XDC). Its sources:
+- the `place_metrics`/`place_hops` files;
+- run 2's `placed.json`;
+- yosys's `top.json`, to map cells to RTL registers;
+- router2 heatmaps from the third run.
+
+The third run ("T2 fit", below; `build/h264/pnr_core_t2fit/`) was stopped by
+the user during router iteration 3. Scripts and intermediate data are in
+`build/h264/cl_scratch/`. Slack against the 1080p60 clock (~11 ns) is the
+10 ns figure + 1.0 ns.
+
+**The run-3 cluster is run 2's family 3, placed worse. T2 is not on it.**
+- All 200 worst paths start at one harness flip-flop, LFSR bit `a[7]`.
+- They go through `rst = &r[7:0]`, which is combinational in bdcf736's
+  harness and registered since fa73f14. The rst decode's three LUTs zig-zag
+  across the die: hops of 47, 41 and 69 tiles.
+- They then cross one 109-tile hop (2.2 ns) on the 1,045-fanout rst net
+  into the `s2_ldc` butterfly's `h[ix]` index logic, and end at
+  `core.u_x.u_ldc.h[*][*]`.
+- Worst path: 21.4 ns = 7.7 ns cell + 13.7 ns route, 20 hops, 450 tiles of
+  wire for a 132-tile span. Run 2's family 3 was 17.8 ns, 311 tiles.
+- Slack: −9.06 ns at 10 ns, −8.06 ns at 11 ns (run 2's worst: −7.42 /
+  −6.42).
+- The histogram bucket at −8.0 to −7.0 ns holds 168–335 endpoints: one `*`
+  stands for 168.
+- **No hop of the worst paths enters a CARRY4 DI pin**, in runs 2, 3 or the
+  third run (40 / 20 / 40 paths with hop detail). The DI-bypass hypothesis
+  does not hold for the cluster.
+
+Outside that one cone, run 3's placement was not worse than run 2's:
+
+| (place-metrics, all timed connections) | run 2 | run 3 |
+|---|---:|---:|
+| failing at 10 ns | 23,462 | 22,061 |
+| failing at 11 ns (≤ −1 ns) | 17,085 | 16,640 |
+| criticality²-weighted wire (tiles) | 88,449 | 57,491 |
+| mean connection length (tiles) | 20.99 | 20.84 |
+| ≤ −5 ns (the rst cone) | 829 | 3,655 |
+
+The worst cluster is not a stable property of the RTL. In the third run
+the 200 worst paths are a different family:
+- `u_x.dq_tag` → `u_x.u_inv.hr` (family 4), −9.26 ns;
+- hops of 121, 88 and 57 tiles.
+
+Each placement scatters whichever family lands in the overfull region (see
+density below). Those families are now fixed in RTL (A1, A2, 39a3716,
+40170b9), and the harness `rst` is registered, so a HEAD netlist will not
+show this cluster.
+
+**Where the congestion is.**
+
+LUT-site occupancy per 8×8-tile bin (run 2's `placed.json` against
+prjxray's CLB grid):
+- 90–100 % in nearly every bin of x 56–176, y 0–120;
+- the PL strip below y ≈ 120 (all x) and the left-bottom corner are almost
+  empty (0–4 %).
+
+The core uses 60.6 % of the device's LUT sites but sits at ~100 % local
+density on two thirds of it.
+
+Router2 heatmap, the third run's iteration 1 (77,122 overused wires):
+
+| wire type | share of overuse |
+|---|---:|
+| LUT input pins (PINFEED / LUTINPUT) | 42 % |
+| DOUBLE | 18.5 % |
+| VQUAD | 11.6 % |
+| SINGLE | 9.5 % |
+| BENTQUAD | 7.6 % |
+| VLONG / VLONG12 | 5.7 % |
+| HQUAD / HLONG | 3.8 % |
+
+- Pin density is the largest item. Vertical wires are 3–14× more overused
+  than horizontal ones: the design is packed into a tall block.
+- The overuse is spread over the occupied region (half of it in 67 of ~230
+  occupied bins), a little hotter at x 96–111.
+- By module (RUDY demand in the hottest 10 % of bins):
+  - `u_s1` 20 %;
+  - `u_x.u_inv` 11 %;
+  - `h264_core` glue 10 %;
+  - `u_ip` 9 %.
+- `u_p.u_mc` (6.6k cells) and `u_s1.sm0` are spread over the whole occupied
+  region.
+
+**What drives it.**
+1. **Placement density (the main driver).** HeAP's spreader counts both the
+   6LUT and the 5LUT bel of every position (106,400 LUT bels). At the
+   default `--placer-heap-beta 0.9` it therefore lets about 7 LUT cells per
+   slice through, where an unpaired LUT needs a whole position (4 per
+   slice).
+   - The strict legaliser then has to spill cells far: legal wirelength is
+     1.3–2× the spread wirelength in every HeAP iteration (1.29M → 2.51M,
+     for example).
+   - Legalisation takes 1,200–2,800 s.
+   - The long hops on the critical paths come from this displacement.
+2. **High-fanout select and control nets.** These are the nets with the
+   most overuse and fanout:
+
+   | net | fanout | span (tiles) | module |
+   |---|---:|---:|---|
+   | `u_win.l4_s[1:2]`, `l5_y2[1]`, `l5_m[0]` | 770–900 | ~100 | `p_refwin.v` |
+   | `u_ip.lseq[0]` | 1,557 | 152 | `s2_ipred.v` |
+   | `ly_tag_out[1:0]` | 1,409 | ~120 | `h264_core.v` |
+   | `u_p.u_mc.ca[3]` | 1,100 | 83 | `p_mc.v` |
+   | `s1_row[3:2]` | 884 | 107 | `h264_core.v` |
+   | `u_s1.lbeat[2,4]` | ~880 | 93 | `s1_intra.v` |
+   | `u_x.u_ldc.rnd`, `r_slot[0]` | | | |
+   | harness rst | 1,045 | | fixed at HEAD |
+
+   - `$PACKER_GND_NET` also ranks first by overuse: constant LUT inputs and
+     bypassed constant carry DIs.
+   - Nets of fanout ≥ 17 carry only ~7 % of the HPWL, but they span
+     80–150 tiles and appear on many critical paths.
+3. **Long buses across the block-RAM columns.**
+   - `u_win.w2_a[8:0]` (fanout 72) and `w2_d[63:0]` (fanout 24) span 244
+     tiles. They are the reference window's write address and data, sent to
+     block RAMs in every BRAM column.
+   - That is a little wire in total, but they are the longest nets.
+4. Fanout-1–4 nets carry 80 % of the HPWL, so the bulk is volume. It
+   becomes overuse through point 1.
+
+**T2's own routing cost, and "T2 fit".** Of T2's 10,293 bypassed DIs (pack
+of this netlist):
+- 3,191 drive a net that is already an input of the S LUT at that position
+  (~2,100 more where a LUT drives DI). With the 5LUT feed-through they
+  shared that LUT pin; on the bypass each needs a second pin, AX–DX, into
+  the slice.
+- 4,532 are constants, routed to AX–DX instead of to a LUT pin.
+- The bypass pins are also the flip-flops' D bypass. In run 2, 3,717 FFs
+  (17 %) sat in carry slices with D on AX–DX; T2 takes those pins.
+
+A fork option, `-o carry-di-bypass=fit|always` (default `always`, the
+pinned behaviour), adds a `fit` mode. `fit` uses the bypass only where the
+5LUT cannot hold DI:
+beside a LUT6 on S, or when S and DI together need more than 5 inputs.
+Pack of the same netlist:
+
+| | run 2 (openXC7) | T2 (`always`) | T2 `fit` |
+|---|---:|---:|---:|
+| DIs on the bypass | 0 | 10,293 | 1,049 |
+| `SLICE_LUTX` cells | 49,968 | 38,446 | 47,690 |
+| LUT sites, upper bound | 35,720 | 34,491 | 34,491 |
+| LUT6 on S / S route-throughs | 0 / 4,691 | 878 / 3,423 | 878 / 3,423 |
+
+`fit` keeps all of T2's site gain. Placed and routed (third run):
+
+| | run 2 | run 3 (T2) | T2 fit |
+|---|---:|---:|---:|
+| HeAP time (legalisation share) | 1,281 s | 2,861 s (busier VM) | 1,378 s |
+| best legal / final SA wirelength | 1.73M / 1.47M | 1.84M / 1.62M | 1.88M / 1.64M |
+| post-placement Fmax | 57.65 MHz | 52.94 MHz | 52.18 MHz |
+| worst slack at 10 / 11 ns | −7.42 / −6.42 | −9.06 / −8.06 | −9.26 / −8.26 |
+| connections failing at 10 / 11 ns | 23,462 / 17,085 | 22,061 / 16,640 | 25,954 / 19,792 |
+| router overuse, iteration 1 / 2 | 69,465 / 24,126 | 75,935 / – | 77,122 / 34,601 |
+
+**Verdict.**
+- `fit` did not route better than T2 on this netlist.
+- With one placement per variant, the binaries differ by less than HeAP's
+  run-to-run spread: the three runs' best legal wirelengths differ by 8 %,
+  and the worst cluster changes family.
+- **The DI pin choice is not the lever; local density is.**
+- The option goes into the fork with `always` as the default, so the
+  installed behaviour is unchanged. `fit` stays available, because it keeps
+  T2's site gain while restoring most of the cells that `check_part_limits`
+  counts (T1).
+
+**Next candidates** (for the HEAD netlist; none run yet):
+1. **`--placer-heap-beta 0.5`** (flow option, no seed; taken into P&R
+   run 4 on the HEAD RTL). With the doubled
+   LUT bel count, 0.5 ≈ one LUT cell per position.
+   - The design should spread into the empty third of the PL.
+   - The legaliser should stop spilling: legal wirelength ≈ spread.
+2. **`-o replicate=on`**: the fork's post-placement flip-flop replication
+   (k-means over the sinks, up to 4 copies). It applies to the high-fanout
+   registered selects above.
+3. **RTL fanout relief** on the nets in the table above (register copies
+   per consumer group, with yosys `keep` so they aren't merged back):
+   - `p_refwin.v`;
+   - `s2_ipred.v`;
+   - `h264_core.v`;
+   - `p_mc.v`;
+   - `s1_intra.v`.
+
 ### Open
 
 - Fmax ≥ 100 MHz: **not met** (post-placement estimate 57.65 MHz; routing
