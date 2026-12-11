@@ -229,6 +229,40 @@ def decode(v):
     return {k: (v >> lsb) & ((1 << w) - 1) for k, (lsb, w) in FIELDS.items()}
 
 
+# CEA-861 timings by (h_active, v_active, h_total, v_total, interlaced) -> (name, VIC at the
+# integer rate, nominal integer refresh). Modes that share a pixel clock (1080p60/50, 720p60/50,
+# 1080p30/25/24) differ only in their blanking, so the totals identify them.
+CEA = {
+    (640, 480, 800, 525, 0): ("640x480p", 1, 60),
+    (720, 480, 858, 525, 0): ("480p", 2, 60),
+    (720, 576, 864, 625, 0): ("576p", 17, 50),
+    (1280, 720, 1650, 750, 0): ("720p", 4, 60),
+    (1280, 720, 1980, 750, 0): ("720p", 19, 50),
+    (1920, 1080, 2200, 1125, 1): ("1080i", 5, 60),
+    (1920, 1080, 2640, 1125, 1): ("1080i", 20, 50),
+    (1920, 1080, 2200, 1125, 0): ("1080p", 16, 60),
+    (1920, 1080, 2640, 1125, 0): ("1080p", 31, 50),
+    (1920, 1080, 2750, 1125, 0): ("1080p", 32, 24),
+}
+
+
+def cea_mode(f, hz):
+    """Name the CEA-861 mode on the wire, e.g. '1080p50 (CEA VIC 31)'."""
+    key = (f["h_active"], f["v_active"], f["h_total"], f["v_total"], int(bool(f["interlaced"])))
+    if key not in CEA:
+        return "(not a CEA-861 timing in the table)"
+    name, vic, base = CEA[key]
+    # 1080p24/25/30 share 1080p's totals with different clocks: pick the integer rate nearest
+    rate = min((24, 25, 30, 50, 60), key=lambda r: abs(hz - r)) if key[2] in (2200, 2640, 2750) else base
+    if key[:4] == (1920, 1080, 2200, 1125) and rate == 30:
+        vic = 34
+    elif key[:4] == (1920, 1080, 2640, 1125) and rate == 25:
+        vic = 33
+    fractional = abs(hz - rate * 1000 / 1001) < abs(hz - rate)      # 59.94, 29.97, 23.976 ...
+    shown = f"{rate * 1000 / 1001:.3f}".rstrip("0").rstrip(".") if fractional else f"{rate}"
+    return f"= {name}{shown} (CEA VIC {vic}{', 1000/1001 rate' if fractional else ''})"
+
+
 def show(f):
     if f["magic"] != 0x48444D49:
         print(f"no HDMI design found (magic {f['magic']:08x}); is the Phase 2/3 bitstream loaded?")
@@ -249,7 +283,11 @@ def show(f):
           f"{' interlaced' if f['interlaced'] else ''}  hsync {'+' if f['h_pol'] else '-'}"
           f" vsync {'+' if f['v_pol'] else '-'}")
     if f["h_total"] and f["v_total"]:
-        print(f"             refresh {f['rx_clock_khz'] * 1000 / (f['h_total'] * f['v_total']):.3f} Hz")
+        hz = f["rx_clock_khz"] * 1000 / (f["h_total"] * f["v_total"])
+        # rx_clock_khz moves in 8 kHz steps (rx_clock_ctrl), so the refresh is +-hz*8/khz
+        step = hz * 8 / max(f["rx_clock_khz"], 1)
+        print(f"             refresh {hz:.3f} Hz (+-{step:.3f} from the 8 kHz clock step)"
+              f"   {cea_mode(f, hz)}")
     print(f"stream:      {'HDMI (data islands)' if f['hdmi_mode'] else 'DVI'}   islands/frame {f['islands_per_frame']}"
           f"   frame CRC {f['frame_crc']:08x}   frames {f['frames']}")
     print(f"HPD/EDID:    source HPD out {f['source_hpd_out']}   sink HPD pin {f['sink_hpd_pin']}"

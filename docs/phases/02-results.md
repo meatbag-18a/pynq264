@@ -128,9 +128,41 @@ Equipment: PYNQ-Z1 on USB/JTAG (JP4 = JTAG), a PC or other HDMI source
 
 ## Hardware results
 
-Not yet run.
+2026-12-11, run by the user. Source: Intel Hades Canyon NUC (AMD Radeon
+GPU), HDMI to the board's HDMI IN; HDMI OUT to a TV. Bitstream: D2 build 13
+(`hdmi_passthrough_top`, Phase 3 passthrough + Phase 4 audio decode,
+commit d36c531, SHA256 1d0e2f9f…844ad; saved as
+`build/h3/hdmi_passthrough_top_d2b13.bit`). Log:
+[data/p2-1080p60.jsonl](data/p2-1080p60.jsonl) (`--watch 60`, 11 readings
+over 10 min, with mode changes).
 
-| Mode | Source | Eye width lane 0/1/2 (taps) | Run length | Invalid / disparity errors | Re-scans |
-|---|---|---|---|---|---|
-| 1080p60 | | | | | |
-| 720p60 | | | | | |
+- **Video and audio pass through** (picture and sound on the TV).
+- **0 invalid and 0 disparity errors** on all lanes in every reading;
+  deskew relocks 0; the picture came back by itself after every mode
+  change.
+- **Eye widths 6-9 taps** (78 ps/tap, UI ~8.6 taps at 1080p60) across
+  rescans, modes and refresh rates; ~7 taps on all lanes at 1080p60, 16 at
+  1080p24. The go/no-go threshold was ~3 taps.
+
+| Mode on the wire (from the totals) | Clock | Eye lane 0/1/2 (taps) | Errors | Notes |
+|---|---|---|---|---|
+| 1080p60 (2200x1125) | 148.50 MHz | 7/7/7 (6-9 over rescans) | 0 | ~5 min logged in two stretches |
+| 1080p50 (2640x1125) | 148.50 MHz | 6/6/7 | 0 | ~4 min |
+| 1080p23.976 (2750x1125) | 74.18 MHz | 16/16/16 | 0 | one reading, during a mode switch |
+| 720p60, 1080p30, 640x480p60 | | | 0 | picture returned (user-reported; not in the log) |
+
+**"Wrong refresh" report, explained.** The user saw 50.001 Hz while the
+source's settings said 60 Hz. The board was right: the source was sending
+1080p50. 1080p60 and 1080p50 share the 148.5 MHz clock and differ only in
+the line total (2200 vs 2640), and the log shows 2640-pixel lines with
+frames counted at 49.96-49.995/s in that stretch. AMD drivers can report a
+nominal rate different from the mode they program. The 59.998/60.002
+readings are the measurement step: `rx_clock_khz` moves in 8 kHz steps
+(`rx_clock_ctrl`), ±0.003 Hz at 1080p60. `hdmi_status.py` now prints the
+step and names the CEA mode (`= 1080p50 (CEA VIC 31)`).
+
+Not covered: a multi-hour soak at 1080p60 (the run was ~10 min with mode
+changes); a stated `--rescan` series per lane is summarised as 6-9 taps.
+
+**Decision:** pending (user): 1080p60 passthrough viable, or the fallback
+(PLAN.md §12).
