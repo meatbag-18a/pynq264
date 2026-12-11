@@ -58,6 +58,7 @@ BENCHES = {
                    + [HERE / "tb/island_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_island_e2e", {}),
     "pts": ("pts_tb", rtl("pts90k.v", "pts_sync.v") + [HERE / "tb/pts_tb.v"], "test_pts", {}),
     "aud_fifo": ("aud_fifo", rtl("aud_fifo.v"), "test_aud_fifo", {}),
+    "aud_cdc": ("aud_cdc", rtl("aud_cdc.v", "sync_bits.v"), "test_aud_cdc", {}),
     "audio_e2e": ("audio_tb", rtl("hdmi_tx_core.v", "video_timing.v", "test_pattern.v", "hdmi_packet.v",
                                   "audio_tone.v", "tmds_encode.v", "tmds_classify.v", "rx_lane_align.v",
                                   "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v", "hdmi_rx_core.v",

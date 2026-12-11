@@ -24,23 +24,23 @@ yosys reads with `-sv`). Xilinx primitives only in `xil/`.
 | `mmcm_drp.v` | XAPP888 DRP sequencer (read-modify-write of `mmcm_drp.vh` under MMCM reset) |
 | `hdmi_repeater.v` | Phase 3 symbol-level repeater (blanking control tokens until locked) |
 | `edid_i2c.v` | DDC slave, 256-byte EDID from `edid.hex`; `EXT = 1`: bytes from `edid_proxy` while it serves a proxied EDID (the ROM is the fallback) |
-| `edid_proxy.v` | EDID proxy (Phase 3 option; simulated, not yet in a top): reads the monitor's EDID on HDMI OUT's DDC, filters it to what the design supports, serves it through `edid_i2c`; falls back to `edid.hex` (see below) |
+| `edid_proxy.v` | EDID proxy (Phase 3 option; in `hdmi_passthrough_top` via `EDID_PROXY = 1`): reads the monitor's EDID on HDMI OUT's DDC, filters it to what the design supports, serves it through `edid_i2c`; falls back to `edid.hex` (see below) |
 | `ddc_master.v` | I2C master for `edid_proxy`: START/STOP/byte commands, 100 kHz standard mode, clock stretching, stretch timeout |
 | `frame_crc.v` | Capture-tap consumer: CRC-32 of each frame's pixels, islands per frame |
 | `hdmi_island_dec.v` | Phase 4 capture-tap consumer: data-island decoder = `hdmi_pkt_ecc` + `hdmi_pkt_parse` |
-| `hdmi_pkt_ecc.v` | Packet framing (32 characters, ch0 bit 3 start marker, framing errors) and BCH(32,24)/(64,56) correction: one bit corrected, two detected; counters |
+| `hdmi_pkt_ecc.v` | Packet framing (32 characters; ch0 bit 3 start marker required on an island's first character, optional on later packets; framing errors = genuine violations) and BCH(32,24)/(64,56) correction: one bit corrected, two detected; counters |
 | `hdmi_pkt_parse.v` | Audio Sample Packets (2-ch: L/R 24-bit + B/V/U/C/parity flags, channel status blocks), ACR (N, CTS, fs from `ref_khz`), AVI / Audio InfoFrames (bytes + checksum), null/other counters |
 | `hdmi_audio.v` | Phase 4 audio subsystem on the tap: decoder, PTS, FIFO, capture RAM, JTAG USER2 register (status snapshots, ctrl, bulk readout) |
 | `pts90k.v` | Shared 90 kHz PTS counter, 33 bits, fractional accumulator (125 MHz x 9 / 12500, no drift), Gray output |
 | `pts_sync.v` | PTS into another clock domain (2-flop Gray sync, Gray -> binary) |
 | `cdc_hold.v` | Quasi-static multi-bit value across domains (hold register + toggle), e.g. TMDS kHz -> pixel clock |
-| `aud_cdc.v` | Decoded samples pixel clock -> sysclk: 32-entry distributed-RAM async FIFO, fs_code + break marker per sample |
+| `aud_cdc.v` | Decoded samples pixel clock -> sysclk: 32-entry distributed-RAM async FIFO, fs_code + break marker per sample; pointer resync during the RX reset (entries skipped then counted apart from overflow drops) |
 | `aud_fifo.v` | Audio FIFO: 64-bit words, a header (PTS, seq, fs, B, discontinuity, dropped) before every 192-sample block; never back-pressures; async Gray-pointer BRAM FIFO, FWFT read stream for Phase 5 |
 | `aud_capture.v` | D3 check: drains the FIFO stream (or holds it), captures 2^14 words (32 RAMB36, 8 banks) on request |
 | `aud_jtag.v` | JTAG DR: status (1536 bits) then capture words from a given address, ctrl = last 32 bits shifted in |
 | `gen_tables.py` | Writes `tone_1k.hex`, `edid.hex`, `tmds_tables.vh` (valid-code ROMs) and `mmcm_drp.vh` (DRP values per class) |
 | `xil/` | Thin wrappers: OSERDESE2/ISERDESE2 pairs, IDELAYE2, IDELAYCTRL, MMCME2_ADV, BUFG, IBUFDS(_DIFF_OUT), OBUFDS, IOBUF, BSCANE2 (`xil_bscan`: status/ctrl DR; `xil_bscan_port`: raw TAP signals) |
-| `top/` | Board tops: `hdmi_tx_top` (+`_720p`), `hdmi_rx_top`, `hdmi_passthrough_top` (both on `hdmi_rx_board.v`, 15-240 MHz input; the passthrough top has `AUDIO = 1`: `hdmi_audio` on the tap, design code 4) |
+| `top/` | Board tops: `hdmi_tx_top` (+`_720p`), `hdmi_rx_top`, `hdmi_passthrough_top` (both on `hdmi_rx_board.v`, 15-240 MHz input; the passthrough top has `AUDIO = 1`: `hdmi_audio` on the tap, design code 4, and `EDID_PROXY = 1`: `edid_proxy` on HDMI OUT's DDC, status in USER1 bits 544-575, ctrl bit 3 = re-read). Source HPD: low 1 s after configuration, 200 ms drops on BTN2 / JTAG / sink HPD change / `edid_proxy.replug`, held low while `edid_proxy.hold` |
 | `spike/spike_top.v` | Phase 0 primitive spike (P&R/bitstream check of every primitive used) |
 | `spike/mmcm_probe_top.v` | MMCMs in RX classes C/D, for `sim/hdmi/check_mmcm_drp.py` |
 | `../ps7/` | PS7 + M_AXI_GP0 register block (`ps7_gp0.v`, `ps7_regs.v`) and `top/ps7_gate_top.v` (from audio-mechanic; `jtag/bringup.sh gate`) |
@@ -94,8 +94,12 @@ left unconnected rather than tied to 0, or routing fails.
 
 ## EDID proxy (`edid_proxy.v`, Phase 3 option)
 
-Not yet instantiated in a top (integration plan: `docs/phases/03-results.md`,
-"EDID proxy"). The reference for its output is
+Instantiated in `hdmi_rx_board.v` when `EDID_PROXY = 1` (`hdmi_passthrough_top`;
+`hdmi_rx_top` keeps the ROM): SCL/SDA on M17/M18 through `xil_iobuf_od`
+(XDC `PULLUP true` as a backup to the board's pull-ups), `hold` ANDed into
+the source HPD, `replug` ORed into the 200 ms drop, `rescan` = USER1 ctrl
+bit 3 (`hdmi_status.py --edid-rescan`), `status` in USER1 bits 544-575
+(decoded by `hdmi_status.py`, "EDID proxy:" line). The reference for its output is
 `sim/hdmi/edid_tools.py` `proxy_model` (bit-exact; the bench compares).
 
 - **When it reads:** after reset, on every debounced (20 ms) change of the
@@ -124,7 +128,8 @@ Not yet instantiated in a top (integration plan: `docs/phases/03-results.md`,
   missing and there is room); HDMI_Video_present cleared (no HDMI VICs/3D);
   other data blocks dropped; name and other descriptors unchanged;
   extension count 1 (CEA) or 0; checksums recomputed.
-- **Memory:** `raw` and the work buffer 256 x 8 each (distributed RAM),
+- **Memory:** `raw` and the work buffer 256 x 8 each (distributed RAM; `raw`
+  read through a register, the filter FSM stalls one clock per read address),
   `serve` 2 x 256 x 8 (one RAMB18) read by `edid_i2c`. The result goes
   into the inactive half; the served EDID switches (bank flip, or to/from
   the ROM) only while the source HPD is low and `edid_i2c` is idle (a

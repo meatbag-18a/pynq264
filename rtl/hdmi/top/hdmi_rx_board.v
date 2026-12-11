@@ -18,9 +18,14 @@
 // AUDIO = 1 (Phase 4, with PASSTHROUGH): hdmi_audio on the capture tap
 //   (data-island decoder, 90 kHz PTS, audio FIFO, capture RAM) with its
 //   own status/readout register on BSCANE2 USER2; design code 4.
+// EDID_PROXY = 1 (Phase 3 option): edid_proxy reads the monitor's EDID on
+//   HDMI OUT's DDC (M17/M18), filters it to what the design supports and
+//   serves it on HDMI IN (edid.hex is the fallback); status in USER1 bits
+//   544-575, ctrl bit 3 = re-read. Sysclk only, outside the TMDS path.
 module hdmi_rx_board #(
 	parameter integer PASSTHROUGH = 0,
 	parameter integer AUDIO       = 0,
+	parameter integer EDID_PROXY  = 0,
 	parameter integer INIT_CLASS  = 0      // RX MMCM class in the bitstream (rx_clock_ctrl)
 ) (
 	input  wire       sysclk,
@@ -30,6 +35,8 @@ module hdmi_rx_board #(
 	inout  wire       hdmi_in_scl,
 	inout  wire       hdmi_in_sda,
 	input  wire       hdmi_out_hpd,
+	inout  wire       hdmi_out_scl,
+	inout  wire       hdmi_out_sda,
 	output wire       hdmi_out_clk_p, hdmi_out_clk_n,
 	output wire [2:0] hdmi_out_data_p, hdmi_out_data_n,
 	input  wire [3:0] btn,
@@ -99,6 +106,7 @@ module hdmi_rx_board #(
 	wire rescan = (btn_rx[0] & ~btn_rx_d[0]) | (jupd_rx & jctrl[0]);
 	wire clr    = (btn_rx[1] & ~btn_rx_d[1]) | (jupd_rx & jctrl[1]);
 	wire hpd_kick = (btn_sys[2] & ~btn_sys_d[2]) | (jupd_sys & jctrl[2]);
+	wire edid_rescan = jupd_sys & jctrl[3];
 
 	// ---------------- RX core (recovered clock domain)
 	wire [9:0]  s0, s1, s2;
@@ -159,28 +167,53 @@ module hdmi_rx_board #(
 	// ---------------- EDID + HPD (system clock domain)
 	wire scl_i, sda_i, sda_low;
 	wire [7:0] edid_reads;
+	wire [7:0] edid_addr, edid_xdata;
+	wire       edid_busy, edid_xen;
 	xil_iobuf_od pscl (.pad(hdmi_in_scl), .oe_low(1'b0), .i(scl_i));
 	xil_iobuf_od psda (.pad(hdmi_in_sda), .oe_low(sda_low), .i(sda_i));
-	edid_i2c edid (.clk(sysclk), .scl_in(scl_i), .sda_in(sda_i), .sda_low(sda_low), .reads(edid_reads));
+	edid_i2c #(.EXT(EDID_PROXY)) edid (.clk(sysclk), .scl_in(scl_i), .sda_in(sda_i), .sda_low(sda_low),
+		.reads(edid_reads), .ext_en(edid_xen), .ext_data(edid_xdata), .addr(edid_addr), .busy(edid_busy));
 
-	// Source HPD: high 100 ms after configuration; dropped for 200 ms on
-	// BTN2 / JTAG, and (Phase 3) whenever the HDMI OUT HPD pin changes, so
-	// the source re-reads the EDID and re-trains after a sink replug. The
-	// pin's polarity is not assumed: any change counts.
+	// Source HPD: high 1 s after configuration (a source that gave up on
+	// the display while the PL was unconfigured did not react to 100 ms:
+	// AMD GPU, Phase 3 board run); dropped for 200 ms on BTN2 / JTAG, and
+	// (Phase 3) whenever the HDMI OUT HPD pin changes, so the source re-reads
+	// the EDID and re-trains after a sink replug. The pin's polarity is not
+	// assumed: any change counts. With EDID_PROXY, `edid_hold` keeps it low
+	// until the monitor's (filtered) EDID is in place (also after the first
+	// read following configuration), and `edid_replug` requests a 200 ms
+	// drop when a new EDID waits while the source HPD is high.
 	wire sink_hpd;
 	sync_bits sh (.clk(sysclk), .d(hdmi_out_hpd), .q(sink_hpd));
 	reg sink_hpd_d = 0;
-	reg [24:0] hpd_low = 25'd12500000;    // 100 ms
+	reg [26:0] hpd_low = 27'd125000000;   // 1 s
 	reg hpd_out = 0;
+	wire edid_hold, edid_replug;
 	always @(posedge sysclk) begin
 		sink_hpd_d <= sink_hpd;
-		if (hpd_kick || (PASSTHROUGH && sink_hpd != sink_hpd_d))
-			hpd_low <= 25'd25000000;      // 200 ms
+		if (hpd_kick || (PASSTHROUGH && sink_hpd != sink_hpd_d) || edid_replug)
+			hpd_low <= 27'd25000000;      // 200 ms
 		else if (hpd_low != 0)
-			hpd_low <= hpd_low - 25'd1;
-		hpd_out <= (hpd_low == 0);
+			hpd_low <= hpd_low - 27'd1;
+		hpd_out <= (hpd_low == 0) && !edid_hold;
 	end
 	assign hdmi_in_hpd = hpd_out;
+
+	// EDID proxy (HDMI OUT DDC master; sysclk only)
+	wire        edid_changed;
+	wire [31:0] edid_status;
+	wire        oscl_i, osda_i, oscl_low, osda_low;
+	xil_iobuf_od poscl (.pad(hdmi_out_scl), .oe_low(oscl_low), .i(oscl_i));
+	xil_iobuf_od posda (.pad(hdmi_out_sda), .oe_low(osda_low), .i(osda_i));
+	generate if (EDID_PROXY) begin : ep
+		edid_proxy px (.clk(sysclk), .rst(sys_rst_cnt != 4'hf), .sink_hpd(sink_hpd), .rescan(edid_rescan),
+			.src_hpd(hpd_out), .i2c_addr(edid_addr), .i2c_busy(edid_busy), .ext_en(edid_xen),
+			.ext_data(edid_xdata), .scl_in(oscl_i), .sda_in(osda_i), .scl_low(oscl_low), .sda_low(osda_low),
+			.hold(edid_hold), .replug(edid_replug), .changed(edid_changed), .status(edid_status));
+	end else begin : noep
+		assign {edid_xen, edid_xdata, oscl_low, osda_low, edid_hold, edid_replug, edid_changed} = 0;
+		assign edid_status = 32'd0;
+	end endgenerate
 
 	// ---------------- status register (576 bits, LSB first; field map in
 	// sw/jtag/hdmi_status.py). Multi-bit values from the recovered clock
@@ -198,7 +231,8 @@ module hdmi_rx_board #(
 	end
 	wire [7:0] flags = {interlaced, hpd_out, sink_hpd, tap_hdmi, s_valid, idc_rdy, rx_locked, rx_cls_valid};
 	// bits 53-55: {drp_error, rx clock class[1:0]}; 512-543: RX clock supervisor counters.
-	assign status = {32'd0, 16'd0, mmcm_relocks, reprograms,
+	// bits 544-575: edid_proxy status (0 without EDID_PROXY)
+	assign status = {edid_status, 16'd0, mmcm_relocks, reprograms,
 	                 snap[511:96], rx_khz, edid_reads,
 	                 drp_error, rx_cls, h_pol, v_pol, lane_locked, flags,
 	                 AUDIO ? 8'd4 : PASSTHROUGH ? 8'd3 : 8'd2, 32'h48444D49};

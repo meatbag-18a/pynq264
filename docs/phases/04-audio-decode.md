@@ -5,8 +5,12 @@ audio as bit-exact 24-bit LPCM with hardware timestamps, and parse the
 InfoFrames the capture path needs.
 
 **Depends on:** Phase 3 (tap interface).
-**Status:** in progress. RTL, benches and bitstream done (all clocks meet
-timing; 04-results.md); the hardware check (D3) has not been run. D1: decoder (`rtl/hdmi/hdmi_island_dec.v`, `hdmi_pkt_ecc.v`,
+**Status:** done, with the bit-exact comparison deferred to the Phase 5
+exit (user decision, 2026-12-11). RTL, benches and bitstream done (all
+clocks meet timing; 04-results.md); D3 on hardware: decode, rates, mode
+changes and counters as intended, captures clean; the bit-exact `aplay
+hw:` comparison was not done (no sound on the chosen device) and is
+covered by the Phase 5 exit (`mirrorctl record`). D1: decoder (`rtl/hdmi/hdmi_island_dec.v`, `hdmi_pkt_ecc.v`,
 `hdmi_pkt_parse.v`). D2: `hdmi_audio.v` in `hdmi_passthrough_top` (PTS
 counter, audio FIFO, JTAG register and PCM capture). Results and the D3
 procedure: [04-results.md](04-results.md).
@@ -36,7 +40,8 @@ procedure: [04-results.md](04-results.md).
   --audio`), plus a 16k-word PCM capture read over JTAG for the exit check.
   GP0 registers come with Phase 5.
 - [x] Integrated in `hdmi_passthrough_top` on the capture tap only.
-- [ ] Hardware exit check (D3): procedure in 04-results.md.
+- [x] Hardware exit check (D3): run 2026-12-11 (04-results.md, "D3 run");
+  bit-exact comparison deferred to the Phase 5 exit (user decision).
 
 ## Exit criteria
 - PCM captured from a known source signal (e.g. a generated test file

@@ -21,7 +21,9 @@
 //   right and the subpackets holding PB0..PB[length] have good ECC.
 // - Null packets (0x00) and any other type are counted; the last other
 //   type is kept in other_type.
-// Counters are 16-bit saturating (cnt_smp: 32-bit, wraps), cleared by clr.
+// Counters are 16-bit saturating (cnt_smp: 32-bit, wraps), cleared by clr
+// only: they keep counting across RX resets (mode changes), while rst
+// clears the valid flags (they describe the stream since the last reset).
 module hdmi_pkt_parse (
 	input  wire         clk,
 	input  wire         rst,
@@ -123,6 +125,11 @@ module hdmi_pkt_parse (
 	reg          t_aud, t_acr, t_if, t_avi, t_null;
 	reg          cs_go = 1'b0;          // channel status block complete: copy next clock
 	reg          avi_go = 1'b0, aif_go = 1'b0;   // good InfoFrame: copy at step 28 (registered enable)
+	initial begin
+		cnt_smp = 0; cnt_perr = 0; cnt_blk_err = 0; cnt_aud_l1 = 0;
+		cnt_acr = 0; cnt_acr_bad = 0; cnt_avi = 0; cnt_avi_bad = 0;
+		cnt_aif = 0; cnt_aif_bad = 0; cnt_null = 0; cnt_other = 0;
+	end
 	always @(posedge clk) begin         // wide copies, enabled by one flop each, no reset
 		if (avi_go) begin
 			avi_hdr <= h;
@@ -139,7 +146,7 @@ module hdmi_pkt_parse (
 		acr_go    <= 1'b0;
 		avi_go    <= 1'b0;
 		aif_go    <= 1'b0;
-		if (rst || clr) begin
+		if (clr) begin
 			cnt_aud_l1 <= 0;
 			cnt_acr <= 0; cnt_acr_bad <= 0; cnt_avi <= 0; cnt_avi_bad <= 0;
 			cnt_aif <= 0; cnt_aif_bad <= 0; cnt_null <= 0; cnt_other <= 0;
@@ -246,7 +253,7 @@ module hdmi_pkt_parse (
 			cs_r <= acc_r;
 			cs_valid <= 1'b1;
 		end
-		if (rst || clr) begin
+		if (clr) begin
 			cnt_smp <= 0; cnt_perr <= 0; cnt_blk_err <= 0;
 		end
 		if (rst) begin

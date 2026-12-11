@@ -101,6 +101,8 @@ module rx_decode (
 	end
 
 	reg isl_first;
+	reg hdmi_hit = 1'b0;  // preamble seen: reload hdmi_age next clock (timing: keeps the
+	                      // preamble compare off the 24-bit counter's load path)
 	reg synced = 0;     // a control period has been seen since en rose
 	always @(posedge clk) begin
 		isl <= 1'b0;
@@ -108,7 +110,10 @@ module rx_decode (
 		de <= 1'b0;
 		err_invalid <= r_inv;
 		err_disp <= 3'b000;
-		if (hdmi_age != 0)
+		hdmi_hit <= 1'b0;
+		if (hdmi_hit)
+			hdmi_age <= 24'hffffff;
+		else if (hdmi_age != 0)
 			hdmi_age <= hdmi_age - 1;
 		hdmi_mode <= (hdmi_age != 0);
 		if (!en) begin
@@ -128,9 +133,9 @@ module rx_decode (
 				pre_cnt <= 4'd1;
 			pre_ctl <= ctl;
 			if (pre_cnt >= 4'd7 && ctl == pre_ctl && ctl == 4'b0001) begin
-				pend <= 1; hdmi_age <= 24'hffffff;
+				pend <= 1; hdmi_hit <= 1'b1;
 			end else if (pre_cnt >= 4'd7 && ctl == pre_ctl && ctl == 4'b0101) begin
-				pend <= 2; hdmi_age <= 24'hffffff;
+				pend <= 2; hdmi_hit <= 1'b1;
 			end else if (ctl == 4'b0000)
 				pend <= 0;
 		end else begin

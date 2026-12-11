@@ -5,7 +5,9 @@ ACR with the sample-rate estimate, AVI / Audio InfoFrames, null and other
 packets; single-bit errors in every header and subpacket bit position
 (corrected, counted, data exact), double-bit errors (detected, counted,
 packet dropped or marked), IEC 60958 parity and InfoFrame checksum errors,
-framing errors (truncated island, missing / stray packet-start marker)."""
+framing errors (truncated island, missing / stray packet-start marker),
+and islands of up to 18 packets marked only on their first character, as
+real sources send them (no framing error)."""
 import random
 
 import cocotb
@@ -139,12 +141,13 @@ async def setup(dut):
     dut.isl.value = 0
     dut.isl_start.value = 0
     dut.isl_nib.value = 0
-    dut.clr.value = 0
+    dut.clr.value = 1                # counters survive rst (RX resets): clear them explicitly
     dut.ref_khz.value = REF_KHZ
     dut.rst.value = 1
     for _ in range(4):
         await RisingEdge(dut.clk)
     dut.rst.value = 0
+    dut.clr.value = 0
     await RisingEdge(dut.clk)
 
 
@@ -252,6 +255,17 @@ async def clean_stream(dut):
         assert (cnt(dut, "acr_n"), cnt(dut, "acr_cts")) == (n, cts)
         assert (cnt(dut, "fs_hz"), cnt(dut, "fs_code")) == (fs, code), (n, cts, ref, cnt(dut, "fs_hz"))
     dut._log.info("ACR sample-rate estimate: 32k / 44.1k / 48k / 96k / unknown ref / off-nominal all right")
+
+    # an RX reset keeps the counters (they span mode changes) and clears the valid flags
+    n_pkt, n_smp = cnt(dut, "cnt_pkt"), cnt(dut, "cnt_smp")
+    await RisingEdge(dut.clk)
+    dut.rst.value = 1
+    await RisingEdge(dut.clk)
+    dut.rst.value = 0
+    await RisingEdge(dut.clk)
+    await ReadOnly()
+    assert (cnt(dut, "cnt_pkt"), cnt(dut, "cnt_smp")) == (n_pkt, n_smp)
+    assert not (cnt(dut, "acr_valid") or cnt(dut, "avi_valid") or cnt(dut, "aif_valid") or cnt(dut, "cs_valid"))
 
     # counter clear
     await RisingEdge(dut.clk)
@@ -475,3 +489,71 @@ async def parity_checksum_framing(dut):
     assert cnt(dut, "cnt_blk_err") == 2, cnt(dut, "cnt_blk_err")
     assert cnt(dut, "cs_valid") and cnt(dut, "cs_l") == bits_int(cs) and cnt(dut, "cs_r") == bits_int(cs)
     dut._log.info("channel status: early and missing B counted, complete block latched")
+
+
+def mark_island_start_only(nibs_list):
+    """Channel 0 bit 3 = 0 only on the island's first character (what the
+    AMD source in the Phase 3 board run does): later packets of the same
+    island start without the marker."""
+    out = []
+    for j, nib in enumerate(nibs_list):
+        nib = list(nib)
+        if j:
+            nib[0] = (nib[0][0] | 8, nib[0][1], nib[0][2])
+        out.append(nib)
+    return out
+
+
+@cocotb.test()
+async def real_source_islands(dut):
+    """Islands as real sources build them: 1-18 packets (audio, ACR, null,
+    GCP, InfoFrames) per island, the packet-start marker either only on the
+    island's first character or on every packet. No framing errors, every
+    packet decoded; packets that continue an island without a marker are
+    counted in cnt_nomark (information, not an error). Genuine violations in
+    such islands (cut short, stray marker inside a packet) still count."""
+    await setup(dut)
+    rnd = random.Random(50)
+    seq, cs_l, cs_r, avi, aif = make_stream(rnd)
+    nibs = [m.packet_nibbles(p[0], p[1]) for p in seq]
+    stim = Stim(rnd)
+    i = nomark = n_isl = 0
+    sizes = []
+    while i < len(seq):
+        n = rnd.choice([1, 2, 2, 3, 4, 6, 8, 12, 18])
+        grp = nibs[i:i + n]
+        if rnd.random() < 0.75:
+            grp = mark_island_start_only(grp)
+            nomark += len(grp) - 1
+        stim.island(grp)
+        sizes.append(len(grp))
+        i += n
+        n_isl += 1
+    out = await run(dut, stim)
+    check_stream(dut, out, seq, cs_l, cs_r, avi, aif)
+    assert cnt(dut, "cnt_nomark") == nomark, (cnt(dut, "cnt_nomark"), nomark)
+    dut._log.info("%d islands of 1-%d packets (%d packets, %d continuing without a marker): "
+                  "framing errors 0, all %d samples exact", n_isl, max(sizes), len(seq), nomark, len(out))
+
+    # genuine violations inside unmarked multi-packet islands
+    stim = Stim(rnd)
+    exp = []
+    a = audio_packet([(1, 2, 0, 0, 0, 0, 0, 0, 0)], [0])
+    b = audio_packet([(3, 4, 0, 0, 0, 0, 0, 0, 0)], [1])
+    c = audio_packet([(5, 6, 0, 0, 0, 0, 0, 0, 0)], [2])
+    nb = [m.packet_nibbles(p[0], p[1]) for p in (a, b, c)]
+    # cut inside the third packet: a and b decoded, c dropped, 1 error
+    stim.island(mark_island_start_only(nb), cut=64 + 10)
+    exp += a[2] + b[2]
+    # stray marker at character 7 of the second packet: a decoded, b dropped
+    # (1 error), the restarted packet is cut by the island end (1 error)
+    g = mark_island_start_only(nb[:2])
+    g[1][7] = (g[1][7][0] & ~8, g[1][7][1], g[1][7][2])
+    stim.island(g)
+    exp += a[2]
+    frm0, nm0 = cnt(dut, "cnt_frm"), cnt(dut, "cnt_nomark")
+    out = await run(dut, stim)
+    assert out == exp, (out, exp)
+    assert cnt(dut, "cnt_frm") - frm0 == 3, cnt(dut, "cnt_frm") - frm0
+    assert cnt(dut, "cnt_nomark") - nm0 == 3, cnt(dut, "cnt_nomark") - nm0
+    dut._log.info("violations in unmarked islands still counted: 3 framing errors")

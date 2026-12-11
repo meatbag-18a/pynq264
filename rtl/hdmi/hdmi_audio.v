@@ -97,15 +97,22 @@ module hdmi_audio #(
 	wire [2:0]   fs_code;
 	wire [223:0] avi_pb, aif_pb;
 	wire [7:0]   other_type;
-	wire [15:0]  c_pkt, c_frm, c_hc, c_hb, c_sc, c_sb, c_perr, c_blk, c_l1, c_acr, c_acrb, c_avi, c_avib,
+	wire [15:0]  c_pkt, c_frm, c_nomark, c_hc, c_hb, c_sc, c_sb, c_perr, c_blk, c_l1, c_acr, c_acrb, c_avi, c_avib,
 	             c_aif, c_aifb, c_null, c_oth;
 	wire [31:0]  c_smp;
-	hdmi_island_dec dec (.clk(clk_px), .rst(rst_px), .clr(clr_dec), .isl(isl_2), .isl_start(isl_start_2),
+	// the decoder takes the RX reset one clock late from a local register
+	// (timing: the reset_sync output spans the whole recovered-clock domain;
+	// aud_cdc keeps rst_px itself, it must see the reset while the clock is
+	// stopped)
+	reg rst_dec = 1'b1;
+	always @(posedge clk_px) rst_dec <= rst_px;
+	hdmi_island_dec dec (.clk(clk_px), .rst(rst_dec), .clr(clr_dec), .isl(isl_2), .isl_start(isl_start_2),
 		.isl_nib(nib_2), .ref_khz(khz_px),
 		.aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .aud_flags(aud_flags), .cs_l(cs_l), .cs_r(cs_r),
 		.cs_valid(cs_valid), .acr_n(acr_n), .acr_cts(acr_cts), .acr_valid(acr_valid), .fs_hz(fs_hz),
 		.fs_code(fs_code), .avi_hdr(avi_hdr), .avi_pb(avi_pb), .avi_valid(avi_valid), .aif_hdr(aif_hdr),
 		.aif_pb(aif_pb), .aif_valid(aif_valid), .other_type(other_type), .cnt_pkt(c_pkt), .cnt_frm(c_frm),
+		.cnt_nomark(c_nomark),
 		.cnt_hdr_corr(c_hc), .cnt_hdr_bad(c_hb), .cnt_sub_corr(c_sc), .cnt_sub_bad(c_sb), .cnt_smp(c_smp),
 		.cnt_perr(c_perr), .cnt_blk_err(c_blk), .cnt_aud_l1(c_l1), .cnt_acr(c_acr), .cnt_acr_bad(c_acrb),
 		.cnt_avi(c_avi), .cnt_avi_bad(c_avib), .cnt_aif(c_aif), .cnt_aif_bad(c_aifb), .cnt_null(c_null),
@@ -116,6 +123,18 @@ module hdmi_audio #(
 		act <= aud_valid ? 24'hffffff : (act != 0) ? act - 24'd1 : 24'd0;
 	assign aud_seen = act != 0;
 
+	// RX resets seen (mode changes, lock loss): the decoder counters keep
+	// counting across them, this tells how many happened since the last clear
+	reg       rst_d = 1'b1;
+	reg [7:0] c_rst = 8'd0;
+	always @(posedge clk_px) begin
+		rst_d <= rst_dec;
+		if (clr_dec)
+			c_rst <= 8'd0;
+		else if (rst_dec && !rst_d && c_rst != 8'hff)
+			c_rst <= c_rst + 8'd1;
+	end
+
 	// ---------------- FIFO and capture
 	wire [31:0]        f_ovf, f_blocks;
 	wire [FIFO_AW:0]   f_wlevel, f_wmax, f_rlevel;
@@ -125,9 +144,7 @@ module hdmi_audio #(
 	// pixel domain, the block building runs at 125 MHz with the native PTS
 	wire        c_valid;
 	wire [62:0] c_data;
-	wire [11:0] c_ovf;
-	aud_cdc xs (.wclk(clk_px), .wrst(rst_px), .wclr(clr_dec), .s_valid(aud_valid), .s_l(aud_l), .s_r(aud_r),
-		.s_flags(aud_flags), .fs_code(fs_code), .ovf(c_ovf), .rclk(clk_sys), .m_valid(c_valid), .m_data(c_data));
+	wire [11:0] c_ovf, c_skip;
 	// either clear command, in sysclk (the pixel-domain pulse crosses as a toggle)
 	reg  clr_tog = 1'b0, clr_tog_d = 1'b0, clr_fifo = 1'b0;
 	wire clr_tog_s;
@@ -137,6 +154,11 @@ module hdmi_audio #(
 		clr_tog_d <= clr_tog_s;
 		clr_fifo  <= clr_sys | (clr_tog_s != clr_tog_d);
 	end
+	// (the decoder, reset with rst_px, emits no sample for > 40 clocks after
+	// the reset ends, while aud_cdc's reader still sees the reset 2-3 sysclk)
+	aud_cdc xs (.wclk(clk_px), .wrst(rst_px), .wclr(clr_dec), .s_valid(aud_valid), .s_l(aud_l), .s_r(aud_r),
+		.s_flags(aud_flags), .fs_code(fs_code), .ovf(c_ovf), .rclk(clk_sys), .rclr(clr_fifo),
+		.m_valid(c_valid), .m_data(c_data), .skip(c_skip));
 	aud_fifo #(.AW(FIFO_AW)) fifo (.wclk(clk_sys), .wrst(1'b0), .wclr(clr_fifo),
 		.s_valid(c_valid), .s_l(c_data[23:0]), .s_r(c_data[47:24]), .s_flags(c_data[58:48]),
 		.fs_code(c_data[61:59]), .s_brk(c_data[62]), .pts(pts_sys),
@@ -165,7 +187,7 @@ module hdmi_audio #(
 	wire [W-1:0]  st_p;                // live values; only the snapshots reach JTAG
 
 	assign st_s[31:0]    = 32'h41554434;     // "AUD4"
-	assign st_s[39:32]   = 8'd1;             // field map version
+	assign st_s[39:32]   = 8'd2;             // field map version
 	assign st_s[47:40]   = CAP_AW;
 	assign st_s[55:48]   = seq_s + 8'd1;
 	assign st_s[63:56]   = 8'd0;             // (seq_p, filled below)
@@ -179,7 +201,8 @@ module hdmi_audio #(
 	assign st_s[159:136] = cap_count;        // zero-extended
 	assign st_s[191:160] = drained;
 	assign st_s[207:192] = f_rlevel;
-	assign st_s[PX0-1:208] = 0;
+	assign st_s[219:208] = c_skip;           // aud_cdc entries skipped at RX resets
+	assign st_s[PX0-1:220] = 0;
 
 	assign st_p[PX0-1:0]   = 0;
 	assign st_p[243:224]   = fs_hz;
@@ -187,7 +210,7 @@ module hdmi_audio #(
 	assign st_p[250:247]   = {aif_valid, avi_valid, acr_valid, cs_valid};
 	assign st_p[255:251]   = 5'd0;
 	assign st_p[275:256]   = acr_n;
-	assign st_p[287:276]   = c_ovf;          // pixel -> sysclk sample FIFO drops
+	assign st_p[287:276]   = c_ovf;          // pixel -> sysclk sample FIFO drops (full: a fault)
 	assign st_p[319:288]   = acr_cts;
 	assign st_p[352:320]   = pts_px;
 	assign st_p[359:353]   = 7'd0;
@@ -196,10 +219,12 @@ module hdmi_audio #(
 	assign st_p[751:480]   = {c_oth, c_null, c_aifb, c_aif, c_avib, c_avi, c_acrb, c_acr, c_l1, c_blk, c_perr,
 	                          c_sb, c_sc, c_hb, c_hc, c_frm, c_pkt};
 	assign st_p[783:752]   = c_smp;
-	assign st_p[799:784]   = other_type;
+	assign st_p[791:784]   = other_type;
+	assign st_p[799:792]   = c_rst;          // RX resets since the last clear
 	assign st_p[831:800]   = aud_l;
 	assign st_p[863:832]   = aud_r;
-	assign st_p[895:864]   = aud_flags;
+	assign st_p[879:864]   = aud_flags;
+	assign st_p[895:880]   = c_nomark;       // packets continuing an island without a marker (info)
 	assign st_p[927:896]   = avi_hdr;
 	assign st_p[1151:928]  = avi_pb;
 	assign st_p[1183:1152] = aif_hdr;

@@ -106,10 +106,16 @@ powers up, the PL is unconfigured for a while; the source sees no EDID and
 gives up on the display. After configuration the design holds the source
 HPD low for only 100 ms, the HDMI minimum, which the AMD driver did not
 act on; a long physical re-plug did. A reload on a running board worked,
-so the fix is a longer HPD low after configuration (~1 s); pending a
-rebuild.
+so the fix is a longer HPD low after configuration (~1 s).
+**Done in a build, pending a hardware recheck:** `hdmi_rx_board.v` now holds
+the source HPD low for 1 s after configuration (`hpd_low` 125,000,000 at
+125 MHz, 27 bits); the 200 ms drops on BTN2 / JTAG / sink HPD changes are
+unchanged. In the Phase 4 board-findings build (04-results.md, "Board run
+findings"): check by powering the board up with source and TV connected,
+then loading the bitstream; the picture should return without a re-plug.
 
-**Audio decoder findings (Phase 4, not on the passthrough path):**
+**Audio decoder findings (Phase 4, not on the passthrough path; root
+causes and fixes in 04-results.md, "Board run findings"):**
 - `framing` error counter saturated (65535) with this source in every mode.
 - 640x480p60: 576 samples dropped at the pixel → sysclk crossing
   (`aud_cdc`), with the sysclk FIFO at most 3 deep.
@@ -124,8 +130,10 @@ signal for audio (that's D3, Phase 4).
 ## EDID proxy (optional item; simulation 2026-12-11)
 
 `rtl/hdmi/edid_proxy.v` + `ddc_master.v`, `edid_i2c.v` with `EXT = 1`
-(design notes: `rtl/hdmi/README.md`, "EDID proxy"). Not yet in a
-bitstream: the integration below is pending.
+(design notes: `rtl/hdmi/README.md`, "EDID proxy"). **Integrated** in
+`hdmi_passthrough_top` (`hdmi_rx_board #(.EDID_PROXY(1))`) as planned below,
+built together with the Phase 4 board-run fixes (04-results.md, "Board run
+findings and fixes"); pending the hardware test below.
 
 ### Bench (`sim/hdmi/run.py edid_proxy`)
 
@@ -162,13 +170,24 @@ All runs: the served EDID never switched while the source HPD was high or
 | `edid_proxy` + `ddc_master` | 1036 | 702 | 1 | 16 x RAM256X1S | 109 |
 | `edid_i2c` EXT = 1 (EXT = 0) | 155 (146) | 48 | 0 | 0 | 0 |
 
-Timing at 125 MHz: not yet placed and routed (pending the integration build).
+Timing at 125 MHz: placed and routed in `hdmi_passthrough_top` (04-results.md,
+"Board run findings and fixes"): sysclk 126.04 MHz after two RTL timing
+changes in the proxy (M_CH header registered a phase ahead; RAM `raw` read
+registered, the filter FSM stalls one clock per read). Benches unchanged.
 
 Read time at 100 kHz (SCL 5 us low / 5 us high): ~12 ms per 128-byte
 block, ~25 ms for base + CEA, ~50 ms with three extensions; plus 20 ms
 HPD debounce and ~50 us of filtering.
 
-### Integration plan for `hdmi_rx_board.v` (to apply later)
+### Integration in `hdmi_rx_board.v` (applied as planned)
+
+Done as listed: ports on `hdmi_rx_board`, `hdmi_passthrough_top` and
+`hdmi_rx_top` (the latter with `EDID_PROXY = 0`: ROM only, pads input-only);
+`PULLUP true` on M17/M18 in the XDC; HPD = 1 s after configuration, 200 ms
+drop also on `edid_replug`, output `(hpd_low == 0) && !edid_hold`; status
+in USER1 bits 544-575 (nothing else used them; ctrl bit 3 was free),
+`hdmi_status.py` prints an "EDID proxy:" line and has `--edid-rescan`.
+The TMDS/repeater path is untouched. Original plan:
 
 1. Ports: add `inout wire hdmi_out_scl, inout wire hdmi_out_sda` to
    `hdmi_rx_board`, and the same two ports to `hdmi_passthrough_top` and
@@ -214,6 +233,14 @@ HPD debounce and ~50 us of filtering.
    with the decode from `rtl/hdmi/README.md`; ctrl bit 3 = EDID re-read
    (`--edid-rescan`). Optionally LD5 blue = `edid_xen` (proxied EDID served).
 7. Nothing in the TMDS/repeater path changes; the proxy is sysclk-only.
+
+### Hardware result (2026-12-11, with the Phase 4 D3 run)
+
+The integration build (sha256 0d83956a...fbfd) with a TV on HDMI OUT and
+the Hades Canyon NUC (AMD) on HDMI IN: the proxy works as intended, the
+source shows the TV's name; picture and sound pass through. Steps 2-4
+below (EDID file check, unplug/re-plug, cold power-on) were not reported
+separately; the cold-start HPD change (1 s) is in the same bitstream.
 
 ### Hardware test (after the integration; needs the board)
 

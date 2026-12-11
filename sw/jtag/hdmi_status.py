@@ -12,6 +12,7 @@ bitstream loaded (openFPGALoader -c digilent <file>.bit).
     sw/jtag/hdmi_status.py --clear       # clear the error counters
     sw/jtag/hdmi_status.py --rescan      # re-run the eye scan on all lanes
     sw/jtag/hdmi_status.py --hpd         # drop source HPD for 200 ms
+    sw/jtag/hdmi_status.py --edid-rescan # EDID proxy: re-read the monitor's EDID
     sw/jtag/hdmi_status.py --json        # machine-readable
 
 Phase 4 bitstream (design 4, hdmi_passthrough_top with hdmi_audio): a
@@ -64,6 +65,7 @@ FIELDS = {
     "h_total": (384, 13), "h_active": (400, 13), "v_total": (416, 12), "v_active": (432, 12),
     "frames": (448, 16), "islands_per_frame": (464, 16), "frame_crc": (480, 32),
     "mmcm_reprograms": (512, 8), "mmcm_relocks": (520, 8),
+    "edid_proxy": (544, 32),     # edid_proxy status (0 in bitstreams without the proxy)
 }
 CLASSES = ["120-240 MHz (x5)", "60-120 MHz (x10)", "30-60 MHz (x20)", "15-30 MHz (x40)"]
 DESIGNS = {2: "Phase 2 (receive + DVI re-encode)", 3: "Phase 3 (passthrough repeater)",
@@ -146,11 +148,14 @@ def show_audio(a):
         return
     fs = audcap.FS_CODES.get(a["fs_code"])
     print(f"audio:       fs {a['fs_hz']} Hz (code {a['fs_code']} = {fs or 'none'})   ACR N {a['acr_n']} CTS {a['acr_cts']}"
-          f"{'' if a['acr_valid'] else ' (no ACR yet)'}   TMDS {a['tmds_khz_px']} kHz (decoder)")
+          f"{'' if a['acr_valid'] else ' (no ACR since the last RX reset)'}   TMDS {a['tmds_khz_px']} kHz (decoder)")
     print(f"             samples {a['cnt_smp']}   last L {a['last_l']:06x} R {a['last_r']:06x} flags {a['last_flags']:03x}"
           f"   channel status L {a['cs_l']:016x} R {a['cs_r']:016x}{'' if a['cs_valid'] else ' (none)'}")
     print(f"packets:     {a['cnt_pkt']}  null {a['cnt_null']}  ACR {a['cnt_acr']}  AVI {a['cnt_avi']}  AIF {a['cnt_aif']}"
-          f"  other {a['cnt_other']} (last type {a['other_type']:02x})")
+          f"  other {a['cnt_other']} (last type {a['other_type']:02x})"
+          + (f"   (counters span {a['rx_resets']} RX resets)" if a.get('version', 1) >= 2 else ""))
+    if a.get("version", 1) >= 2:
+        print(f"             continuing an island without a start marker {a['cnt_nomark']} (normal for some sources)")
     print(f"errors:      framing {a['cnt_frm']}  hdr corrected {a['cnt_hdr_corr']} bad {a['cnt_hdr_bad']}"
           f"  sub corrected {a['cnt_sub_corr']} bad {a['cnt_sub_bad']}  parity {a['cnt_perr']}  B {a['cnt_blk_err']}"
           f"  layout1 {a['cnt_aud_l1']}  ACR {a['cnt_acr_bad']}  AVI {a['cnt_avi_bad']}  AIF {a['cnt_aif_bad']}")
@@ -159,7 +164,9 @@ def show_audio(a):
     print(f"AVI:         {'valid' if a['avi_valid'] else 'none'}  HB {a['avi_hdr']:06x}  PB0.. {avi[:16].hex(' ')}")
     print(f"AIF:         {'valid' if a['aif_valid'] else 'none'}  HB {a['aif_hdr']:06x}  PB0.. {aif[:12].hex(' ')}")
     print(f"FIFO:        level {a['fifo_wlevel']} (max {a['fifo_wmax']})  blocks {a['fifo_blocks']}"
-          f"  dropped {a['fifo_ovf']} (+{a['cdc_ovf']} at the clock crossing)  drained {a['fifo_drained']}{'  HOLD' if a['fifo_hold'] else ''}")
+          f"  dropped {a['fifo_ovf']} (+{a['cdc_ovf']} at the clock crossing)  drained {a['fifo_drained']}{'  HOLD' if a['fifo_hold'] else ''}"
+          + (f"\n             skipped at RX resets {a['cdc_skip']} (discontinuity, not steady-state loss)"
+             if a.get('version', 1) >= 2 else ""))
     print(f"PTS:         {a['pts']} ({a['pts'] / 90000:.3f} s)   pixel domain {a['pts_px']}")
     print(f"capture:     {audcap.CAP_STATES[a['cap_state']]}, {a['cap_count']} of {1 << a['cap_aw']} words")
     print(f"snapshot:    seq sys {a['sys_seq']} pixel {a['px_seq']}"
@@ -263,6 +270,26 @@ def cea_mode(f, hz):
     return f"= {name}{shown} (CEA VIC {vic}{', 1000/1001 rate' if fractional else ''})"
 
 
+EDID_RESULTS = {0: "ok", 1: "no monitor (NAK)", 2: "SCL stretch timeout", 3: "base checksum wrong",
+                4: "header/version wrong", 5: "extension checksum wrong", 6: "CEA block unparseable",
+                15: "no read yet"}
+
+
+def edid_proxy_text(v):
+    """Decode edid_proxy's status word (rtl/hdmi/README.md, "EDID proxy")."""
+    if v == 0:
+        return None
+    res = v & 15
+    pref = ("preferred DTD replaced by another of the monitor's" if v >> 8 & 1 else
+            "preferred DTD replaced by a builtin one" if v >> 9 & 1 else "preferred DTD kept")
+    return (f"last read {EDID_RESULTS.get(res, res)} (attempts {(v >> 14 & 3) + 1}),"
+            f" serving {'the proxied monitor EDID' if v >> 4 & 1 else 'edid.hex (fallback)'} (bank {v >> 5 & 1})"
+            f"{', HOLDING source HPD low' if v >> 6 & 1 else ''}\n"
+            f"             sink HPD (debounced) {v >> 7 & 1}   extensions {v >> 11 & 7}"
+            f"{' (CEA block used)' if v >> 10 & 1 else ''}   {pref}"
+            f"   acquisitions {v >> 16 & 255}   served-EDID changes {v >> 24 & 255}")
+
+
 def show(f):
     if f["magic"] != 0x48444D49:
         print(f"no HDMI design found (magic {f['magic']:08x}); is the Phase 2/3 bitstream loaded?")
@@ -292,6 +319,9 @@ def show(f):
           f"   frame CRC {f['frame_crc']:08x}   frames {f['frames']}")
     print(f"HPD/EDID:    source HPD out {f['source_hpd_out']}   sink HPD pin {f['sink_hpd_pin']}"
           f"   EDID bytes read {f['edid_reads']}")
+    ep = edid_proxy_text(f["edid_proxy"])
+    if ep:
+        print(f"EDID proxy:  {ep}")
 
 
 def main():
@@ -300,6 +330,7 @@ def main():
     ap.add_argument("--clear", action="store_true")
     ap.add_argument("--rescan", action="store_true")
     ap.add_argument("--hpd", action="store_true")
+    ap.add_argument("--edid-rescan", action="store_true", help="EDID proxy: re-read the monitor's EDID")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--audio", action="store_true", help="audio status only (Phase 4 bitstream)")
     ap.add_argument("--capture", metavar="BASE", help="capture PCM -> BASE.wav/.bin/.txt")
@@ -323,10 +354,11 @@ def main():
         else:
             show_audio(f)
         return
-    ctrl = (1 if a.rescan else 0) | (2 if a.clear else 0) | (4 if a.hpd else 0)
+    ctrl = (1 if a.rescan else 0) | (2 if a.clear else 0) | (4 if a.hpd else 0) | (8 if a.edid_rescan else 0)
     if ctrl:
         scan(ctrl)
-        print("sent:", ", ".join(n for n, b in (("rescan", 1), ("clear", 2), ("hpd", 4)) if ctrl & b))
+        print("sent:", ", ".join(n for n, b in (("rescan", 1), ("clear", 2), ("hpd", 4), ("edid rescan", 8))
+                                  if ctrl & b))
         time.sleep(0.5)
     while True:
         f = decode(read_stable())

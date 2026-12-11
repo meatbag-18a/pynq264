@@ -40,9 +40,11 @@ module hdmi_island_dec (
 	output wire [223:0] aif_pb,
 	output wire         aif_valid,
 	output wire [7:0]   other_type,     // last packet type not otherwise decoded
-	// counters (16-bit saturating except cnt_smp)
+	// counters (16-bit saturating except cnt_smp; cleared by clr only, they
+	// keep counting across rst)
 	output wire [15:0]  cnt_pkt,        // packets framed
 	output wire [15:0]  cnt_frm,        // framing errors
+	output wire [15:0]  cnt_nomark,     // packets continuing an island without a start marker (info)
 	output wire [15:0]  cnt_hdr_corr,   // header: one bit corrected
 	output wire [15:0]  cnt_hdr_bad,    // header: uncorrectable, packet dropped
 	output wire [15:0]  cnt_sub_corr,   // subpacket: one bit corrected
@@ -67,7 +69,7 @@ module hdmi_island_dec (
 
 	hdmi_pkt_ecc ecc (.clk(clk), .rst(rst), .clr(clr), .isl(isl), .isl_start(isl_start), .isl_nib(isl_nib),
 		.pkt_valid(pv), .pkt_hdr(ph), .pkt_sub(ps), .pkt_hdr_ok(hok), .pkt_sub_ok(sok),
-		.cnt_pkt(cnt_pkt), .cnt_frm(cnt_frm), .cnt_hdr_corr(cnt_hdr_corr), .cnt_hdr_bad(cnt_hdr_bad),
+		.cnt_pkt(cnt_pkt), .cnt_frm(cnt_frm), .cnt_nomark(cnt_nomark), .cnt_hdr_corr(cnt_hdr_corr), .cnt_hdr_bad(cnt_hdr_bad),
 		.cnt_sub_corr(cnt_sub_corr), .cnt_sub_bad(cnt_sub_bad));
 
 	hdmi_pkt_parse parse (.clk(clk), .rst(rst), .clr(clr), .ref_khz(ref_khz),

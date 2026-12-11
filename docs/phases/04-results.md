@@ -119,6 +119,8 @@ and capture logic have no path back into `rx_lane_align` -> `rx_deskew` ->
 
 ### Register map (USER2; USER1's 576 bits and offsets unchanged, design = 4)
 
+(Map version 2 since the board-run fixes: rows marked v2 below.)
+
 ctrl (last 32 bits shifted in): [0] snapshot, [1] clear audio counters,
 [2] arm capture, [3] (with [2]) start at once instead of at a header, [4]
 FIFO hold, [5] release, [6] flush, [31:16] capture word address for the
@@ -126,20 +128,22 @@ next scan. USER1 `--clear` also clears the decoder counters.
 
 | Bits | Field (domain) |
 |---|---|
-| 0-31, 32-39, 40-47 | magic "AUD4" 0x41554434, map version 1, capture RAM log2 depth (14) |
+| 0-31, 32-39, 40-47 | magic "AUD4" 0x41554434, map version (2; 1 before the board-run fixes), capture RAM log2 depth (14) |
 | 48-55, 56-63 | snapshot sequence numbers: system, pixel domain (differ = no pixel clock) |
 | 64-96 | PTS (sysclk) |
 | 104-123 | TMDS clock kHz (sysclk, from `rx_clock_ctrl`) |
 | 128-129, 130, 136-159 | capture state (0 idle, 1 waiting for header, 2 filling, 3 done), FIFO hold, words captured |
 | 160-191, 192-207 | FIFO words drained, FIFO level seen by the read side |
+| 208-219 | v2: `aud_cdc` entries skipped at RX resets (sysclk, saturating; discontinuity, not steady-state loss) |
 | 224-243, 244-246, 247-250 | fs_hz, fs_code, valid flags {AIF, AVI, ACR, CS} (pixel domain from here on) |
 | 256-275, 288-307 | ACR N, CTS (pixel domain from 224 on, except 384-479) |
 | 320-352, 360-379 | PTS in the pixel domain, TMDS kHz as the decoder sees it |
-| 276-287 | samples dropped at the pixel -> sysclk crossing (`aud_cdc`, saturating) |
+| 276-287 | samples dropped at the pixel -> sysclk crossing (`aud_cdc` full, saturating; v2: a fault, never in steady state) |
 | 384-415, 416-447, 448-463, 464-479 | FIFO samples dropped, blocks written, level, high-water mark (sysclk snapshot) |
-| 480-751 | decoder counters, 16 bits each: pkt, framing, hdr corrected, hdr bad, sub corrected, sub bad, parity, B, layout 1, ACR, ACR bad, AVI, AVI bad, AIF, AIF bad, null, other |
-| 752-783, 784-791 | samples (32 bit), last other packet type |
+| 480-751 | decoder counters, 16 bits each: pkt, framing, hdr corrected, hdr bad, sub corrected, sub bad, parity, B, layout 1, ACR, ACR bad, AVI, AVI bad, AIF, AIF bad, null, other (v2: cleared only by a clear command, not by RX resets) |
+| 752-783, 784-791, 792-799 | samples (32 bit), last other packet type, v2: RX resets since the last clear |
 | 800-823, 832-855, 864-874 | last sample L, R, flags |
+| 880-895 | v2: packets that continue an island without a start marker (information, not an error) |
 | 896-919, 928-1151 | AVI InfoFrame HB0-HB2, PB0-PB27 |
 | 1152-1175, 1184-1407 | Audio InfoFrame HB0-HB2, PB0-PB27 |
 | 1408-1471, 1472-1535 | channel status bits 0-63, left and right |
@@ -219,7 +223,166 @@ FIFOs, capture banks, PTS. RAMB36: 2 FIFO + 32 capture. The capture RAM and
 the JTAG register are for the D3 check; Phase 5 tops can drop them
 (`aud_capture`/`aud_jtag`) and keep the FIFO's read stream.
 
-## D3: hardware exit check (procedure; needs the board, not yet run)
+## Board run findings and fixes (2026-12-11)
+
+First board run of the D2 bitstream (d36c531) in the Phase 3 mode sweep
+(source: AMD GPU NUC; dumps `docs/phases/data/p3-mode-*.txt`). Passthrough
+was fine in every mode; the decoder showed three problems. Fixed in RTL,
+checked in simulation, rebuilt together with the EDID proxy (03-results.md)
+and the 1 s post-configuration HPD low; pending a hardware recheck (D3).
+
+**1. `framing` saturated at 65535 in every mode, packets decoded fine.**
+Root cause: `hdmi_pkt_ecc` required the packet-start marker (channel 0
+bit 3 = 0) on the first character of *every* packet and counted a missing
+one as a framing error. HDMI marks only the first character of the data
+island; this source sends islands of several packets, so every packet
+after the first counted (hundreds per frame). Decoding itself was right:
+after 32 characters the next packet starts anyway (ECC 0 errors on the
+board). Fix: a missing marker is an error only on the island's first
+character; packets that continue an island without a marker are counted in
+`cnt_nomark` (information, map v2 bits 880-895). Genuine violations (no
+marker at island start, a marker inside a packet, an island ending inside
+a packet) still count. Bench `island_dec` `real_source_islands`: 30
+islands of 1-18 packets (audio, ACR, null, GCP, AVI/AIF), 75 % marked only
+on the first character: 174 packets, 99 unmarked continuations, framing
+errors 0, all 400 samples exact; the three violations injected into
+unmarked islands are still counted (3). The tap-side register stage in
+`hdmi_rx_core` (b1ad602) sits in front of `rx_decode`, so every tap output
+(`de/hsync/vsync/rgb/isl/isl_start/isl_nib/hdmi`, error flags) is delayed by
+the same one clock: `isl_start` and `isl_nib` stay aligned.
+
+**2. 640x480p60: 576 samples dropped at the pixel -> sysclk crossing
+(`aud_cdc`).** Root cause: `full = (wptr - rptr_w) >= (1 << AW) - 1` was
+evaluated at 32 bits (the integer operand widens the expression), so right
+after each write-pointer wrap, until the synchronised read pointer wrapped
+too, the 6-bit difference went negative = huge = "full". A packet with two
+or more samples on consecutive clocks at a wrap lost the 2nd..4th; at
+640x480 (31.5k lines/s for 44.1 kHz) many packets carry two samples, at
+720p/1080p mostly one, so it showed only there. Fix: the fill level is an
+AW+1-bit wire. With the old RTL the new `aud_cdc` bench's `steady_state`
+test fails (55 samples dropped at 25.2 MHz over 60 wraps); with the fix 0 drops over ~60 pointer wraps each at
+25.2 / 74.25 / 148.5 / 250 MHz in worst-case bursts (2-4 samples every 32
+clocks). Also made robust across RX resets (clock stopped / glitching while
+the MMCM is reprogrammed): no writes during the reset, the Gray write
+pointer is rebuilt from the binary one, the reader jumps to the write
+pointer while it sees the reset, and entries skipped that way are counted
+separately (`cdc_skip`, v2 bits 208-219: a discontinuity, not a loss) from
+`cdc_ovf` (FIFO full: now a fault, never in steady state). Bench
+`clock_change_and_reset`: 8 clock changes (4 with deliberately corrupted
+write pointers): every run in order, nothing stale, break marker on the
+first sample after each reset, `ovf` 0.
+
+**3. 1080p30: no ACR / AIF / samples 26 s after the switch (720p60 at the
+same clock had audio).** Verdict: **most likely the source, not the
+decoder.** Evidence: in the 1080p30 dump the decoder framed and decoded AVI
+InfoFrames (165, checksum good) and GCPs (other = 165, last type 0x03) with
+0 header/subpacket ECC errors, but saw not a single ACR (0x01), audio
+sample (0x02) or Audio InfoFrame (0x84) packet, not even a bad one; AIF
+goes through exactly the same InfoFrame path as AVI. A source that has
+stopped its audio stream (e.g. the driver re-creating the HDMI audio
+endpoint after a mode change, with nothing playing) stops ACR, AIF and
+samples together, which is what the counters show. The decoder side was
+checked with a mode-switch bench (`audio_e2e` `mode_change_recovers_audio`:
+RX reset asserted, pixel clock stopped 20 us, restarted at 74.25 then
+148.5 MHz with the new measured TMDS kHz, reset released, source running
+throughout): audio returns by itself ~200 us after the reset, `ref_khz`
+re-latched through `cdc_hold` (fs 24000 / 48000 from the new clock), tone
+samples consecutive after a discontinuity-flagged header, no errors or
+drops. To make the next board reading unambiguous, the decoder counters
+are no longer cleared by RX resets (only by `--aclear` / `--clear`), the
+RX resets since the last clear are counted (`rx_resets`, v2 bits 792-799),
+and `hdmi_status.py` says "no ACR since the last RX reset". On the board:
+after a mode change, start playback (`aplay`) again and check that ACR /
+AIF / samples count up.
+
+**4. Cold-start HPD (Phase 3):** source HPD now low for 1 s after
+configuration (was 100 ms), see 03-results.md.
+
+Status map version 2 (USER2 magic "AUD4", version 2): fields above,
+existing bit positions unchanged (`sw/jtag/audcap.py`, `hdmi_status.py`
+show the new fields when the version is >= 2).
+
+### Simulation (board-run fixes + EDID proxy integration)
+
+| Bench | Result |
+|---|---|
+| `island_dec` (5 tests) | incl. `real_source_islands` (above); `clean_stream` also checks that `rst` keeps the counters and clears the valid flags |
+| `aud_cdc` (new, 2 tests) | `steady_state`: ~3850 samples / ~60 pointer wraps at each of 25.2 / 74.25 / 148.5 / 250 MHz, 0 dropped, order and break marker exact (old RTL: 55 dropped at 25.2 MHz); `clock_change_and_reset`: 8 clock changes, 4 with corrupted pointers: 3774 sent, 3774 delivered in order, 0 lost, `ovf` 0 |
+| `audio_e2e` (2 tests) | `audio_capture_over_jtag` as before (map version 2, `cdc_skip` 0); `mode_change_recovers_audio`: 148.5 -> 74.25 -> 148.5 MHz with the clock stopped 20 us: audio back 197 / 388 us after the reset, fs 24000 / 48000 Hz from the new TMDS kHz, 239 / 237 consecutive tone samples after the discontinuity header, RX resets 1 / 2, all error and drop counters 0 |
+| `edid_proxy`, `edid_i2c` | pass, also after the timing changes in `edid_proxy` below (served EDIDs bit-exact as before) |
+| full suite `sim/hdmi/run.py` | all 15 benches / 40 tests pass on the final RTL (build 3), 25.5 min |
+
+### Place and route (XC7Z020-1, openXC7, seed 1)
+
+`build/h3/hdmi_passthrough_top_<commit>.bit` = `build/h3/d3.bit`, sha256
+0d83956a...fbfd (decoder fixes, 1 s HPD, EDID proxy; `<commit>` = the commit
+that records this section). Three builds, RTL changes only (seed 1 throughout):
+
+| Build | pixel (148.5) | sysclk (125) | critical path | fix |
+|---|---|---|---|---|
+| 1 | 139.59 FAIL | 114.42 FAIL | sysclk: `edid_proxy` LUTRAM read `rd` -> `be_w` add -> `be_w > endr` -> FSM (8.74 ns); pixel: `rx_decode` `r_ctrl` -> preamble compare -> `hdmi_age` load (7.16 ns, 6.0 ns routing) | M_CH registers the header byte / block end / overrun test a phase ahead; `rx_decode` reloads `hdmi_age` one clock after the preamble (`hdmi_hit`) |
+| 2 | 144.97 FAIL | 118.39 FAIL | sysclk: `rd` -> payload transform -> `owd`; pixel: the RX reset (`reset_sync` output) across the domain to `hdmi_pkt_parse`'s sync set/reset (5.9 ns routing) | `edid_proxy`: registered RAM read, the filter FSM stalls one clock after every read address (`rwait`); `hdmi_audio`: the decoder takes the RX reset from a local register (`aud_cdc` keeps the asynchronous one) |
+| 3 | **152.18 PASS** | **126.04 PASS** | | |
+
+| Clock | D2 (build 13) | This build | Required |
+|---|---|---|---|
+| Recovered pixel clock (`aud.a.clk_px`) | 162.63 MHz | 152.18 MHz, PASS | 148.5 MHz |
+| sysclk (`aud.a.clk_sys`) | 139.14 MHz | 126.04 MHz, PASS | 125 MHz |
+| raw TMDS clock counter (`rxp.tclk_g`) | 482.39 MHz | 566.25 MHz, PASS | 148.5 MHz |
+| TCK USER1 (`js.tck`) | 431.03 MHz | 473.93 MHz, PASS | 100 MHz |
+| TCK USER2 (`aud.a.cap.rclk`) | 163.75 MHz | 165.95 MHz, PASS | 100 MHz |
+
+The sysclk margin is small (0.8 %); the proxy (~1k LUT) shares sysclk with
+the audio FIFO side.
+
+| | LUT | FF | CARRY4 | RAMB36 | RAMB18 | BUFGCTRL | BSCAN | MMCM |
+|---|---|---|---|---|---|---|---|---|
+| D2 | 13111 (25 %) | 11495 (11 %) | 674 | 34 | 0 | 7 | 2 | 2 |
+| This build | 15258 (28 %) | 12303 (11 %) | 821 | 34 | 1 | 7 | 2 | 2 |
+
++2.1k LUT / +0.8k FF: mostly `edid_proxy` + `ddc_master` (1036 LUT, 702 FF
+in synthesis, 16 RAM256X1S, 1 RAMB18 for the served EDID).
+
+## D3 run (2026-12-11, bitstream sha256 0d83956a...fbfd)
+
+Run by the user on the timing-clean build 3 bitstream of the section above
+(`build/h3/d3.bit`, identical to `build/h3/hdmi_passthrough_top_<commit>.bit`
+of the commit that records it). Source: Hades Canyon NUC (AMD GPU), a TV on
+HDMI OUT.
+
+- Link, lanes, passthrough (picture and sound on the TV) and the EDID proxy
+  work as intended; the source shows the TV's name (proxied EDID).
+- 1080p60, 48 kHz played from VLC (through PipeWire). `--audio`: fs 47998 Hz
+  code 3, N 6144 / CTS 148500; **framing 0** (finding 1 fixed); continuing
+  an island without a start marker 65535 (saturated: normal for this
+  source); header/subpacket corrected 0, bad 0; parity 0; B 6; FIFO
+  dropped 0, +0 at the clock crossing, skipped at RX resets 0.
+- Capture: 16384 words, 85 blocks, 16299 frames, fs code 3 throughout, ECC 0,
+  parity 0, V 0; the IEC block start (B) at the same position (69) in every
+  192-sample FIFO block, i.e. exactly every 192 frames. Comparison: "no
+  alignment found in the reference", as expected: VLC through PipeWire is
+  not a bit-exact path (low byte 00 = 16-bit content after mixing).
+- `aplay -D hw:...` (the bit-exact path, step 3) gave no sound, probably the
+  wrong HDMI PCM device or the IEC958 switch off, so the bit-exact
+  comparison was not done. **Decision (user): move on; bit-exactness is
+  proven at the Phase 5 exit (`mirrorctl record`).**
+- 1080p30 (74.25 MHz) after a mode change: audio detected and heard, fs
+  47998 code 3, N 6144 / CTS 74250, counters clean. Finding 3 was the
+  source, as concluded above (the decoder recovers after a mode change).
+- **B 6 is benign.** `cnt_blk_err` counts a B flag that arrives inside a
+  block ("early B") or its absence after frame 191 ("missing B"). The
+  counters now span RX resets and were not cleared before the playback, so
+  they include stream boundaries: each time the source starts, stops or
+  restarts its audio stream (VLC start/stop, PipeWire suspending the idle
+  sink and resuming, the mode change) the encoder begins a fresh IEC block
+  with B while the decoder's block was still open, which counts one early
+  B. An RX reset itself does not count (it closes the block). During
+  steady playback the capture shows B exactly every 192 frames and no
+  other flag errors, so the stream itself is clean. Check if wanted:
+  `--aclear` while playing, `--audio` after 10 minutes of continuous
+  playback: B 0.
+
+## D3: hardware exit check (procedure)
 
 What it shows: PCM played by a PC arrives in the capture **bit-identical**,
 at 44.1 and 48 kHz, and the decoder follows rate changes. Everything is read
@@ -260,7 +423,7 @@ resampling, volume), no `plug`/`default` ALSA device.
 
 ```bash
 aplay -l                                   # find the HDMI device, e.g. card 0 device 3
-cat /proc/asound/card0/eld#0.*             # monitor_name, sad: should list 2ch LPCM 32/44.1/48 kHz (our EDID)
+cat /proc/asound/card0/eld#0.*             # monitor_name (the monitor's own with the EDID proxy, FPGA MIRROR without a monitor), sad: 2ch LPCM 32/44.1/48 kHz only
 systemctl --user stop pipewire pipewire-pulse wireplumber pipewire.socket pipewire-pulse.socket   # or prefix aplay with pasuspender --
 amixer -c 0 scontrols; amixer -c 0 sset 'IEC958',0 on       # HDMI output switch for that device, if it has one
 aplay -D hw:0,3 pcm/test48k_s32.wav &

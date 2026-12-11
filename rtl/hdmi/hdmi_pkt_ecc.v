@@ -4,10 +4,14 @@
 //
 // Framing: an island is a whole number of 32-character packets. A packet
 // starts at the first character of an island, after 32 characters of the
-// previous one, or wherever channel 0 bit 3 is 0 (the packet-start marker;
-// it is 1 on the other 31 characters). A marker that disagrees with the
-// character count, or an island that ends inside a packet, counts as a
-// framing error; a packet cut short is dropped.
+// previous one, or wherever channel 0 bit 3 is 0 (the start marker). Sources
+// differ on where the marker is: some mark every packet, others (the AMD
+// GPU of the Phase 3 board run) only the island's first character, so a
+// packet that continues an island without a marker is normal; it is
+// counted in cnt_nomark for information only. Framing errors (cnt_frm) are
+// the genuine violations: no marker on an island's first character, a
+// marker inside a packet (the partial packet is dropped, a packet restarts
+// there), or an island that ends inside a packet (dropped).
 //
 // ECC: the header (24 bits + 8 parity on channel 0 bit 2) and each of the
 // four subpackets (56 bits + 8 parity, two bits per character on channels
@@ -20,7 +24,8 @@
 // per clock (5 clocks), then presented for one clock on pkt_* (7 clocks
 // after its last character). Packets arrive at most every 32 clocks.
 //
-// Counters are 16-bit saturating, cleared by clr. A packet is reported
+// Counters are 16-bit saturating, cleared by clr only (not by rst: they
+// keep counting across RX resets / mode changes). A packet is reported
 // even when its header is uncorrectable (pkt_hdr_ok = 0): consumers drop it.
 module hdmi_pkt_ecc (
 	input  wire         clk,
@@ -36,6 +41,7 @@ module hdmi_pkt_ecc (
 	output reg  [3:0]   pkt_sub_ok,   // per subpacket: clean or corrected
 	output reg  [15:0]  cnt_pkt,      // packets framed
 	output reg  [15:0]  cnt_frm,      // framing errors
+	output reg  [15:0]  cnt_nomark,   // packets continuing an island without a start marker (not an error)
 	output reg  [15:0]  cnt_hdr_corr, // headers with one bit corrected
 	output reg  [15:0]  cnt_hdr_bad,  // headers uncorrectable (packet dropped)
 	output reg  [15:0]  cnt_sub_corr, // subpackets with one bit corrected
@@ -78,13 +84,15 @@ module hdmi_pkt_ecc (
 	reg  [7:0]  secc [0:3];
 	reg         done = 0;           // a whole packet is in the shift registers
 	reg         frm_ev;
+	reg         nomark_ev;
 	integer i, m;
 
 	wire mark  = ~n0[3];            // packet-start marker
 	wire start = isl && (isl_start || mark || !inpkt);
 	always @(posedge clk) begin
-		done     <= 1'b0;
-		frm_ev   <= 1'b0;
+		done      <= 1'b0;
+		frm_ev    <= 1'b0;
+		nomark_ev <= 1'b0;
 		if (rst) begin
 			inpkt <= 1'b0;
 			k     <= 0;
@@ -98,9 +106,11 @@ module hdmi_pkt_ecc (
 					secc[i] <= ecc1(ecc1(8'd0, n1[i]), n2[i]);
 				k     <= 5'd1;
 				inpkt <= 1'b1;
-				// marker missing at a packet boundary, or a new marker inside a packet
-				// (the partial packet is dropped)
-				frm_ev <= !mark || inpkt;
+				// no marker on the island's first character, or a marker inside a
+				// packet (the partial packet is dropped); a packet that follows the
+				// previous one in the same island needs no marker
+				frm_ev    <= (isl_start && !mark) || inpkt;
+				nomark_ev <= !isl_start && !mark && !inpkt;
 			end else begin
 				if (k < 24)
 					hecc <= ecc1(hecc, n0[2]);
@@ -200,14 +210,20 @@ module hdmi_pkt_ecc (
 	end
 
 	// ---- counters
+	initial begin
+		cnt_pkt = 0; cnt_frm = 0; cnt_nomark = 0;
+		cnt_hdr_corr = 0; cnt_hdr_bad = 0; cnt_sub_corr = 0; cnt_sub_bad = 0;
+	end
 	always @(posedge clk) begin
-		if (rst || clr) begin
-			cnt_pkt <= 0; cnt_frm <= 0;
+		if (clr) begin
+			cnt_pkt <= 0; cnt_frm <= 0; cnt_nomark <= 0;
 			cnt_hdr_corr <= 0; cnt_hdr_bad <= 0;
 			cnt_sub_corr <= 0; cnt_sub_bad <= 0;
 		end else begin
 			if (frm_ev)
 				cnt_frm <= sat_inc(cnt_frm, 3'd1);
+			if (nomark_ev)
+				cnt_nomark <= sat_inc(cnt_nomark, 3'd1);
 			if (pkt_valid) begin
 				cnt_pkt      <= sat_inc(cnt_pkt, 3'd1);
 				cnt_hdr_corr <= sat_inc(cnt_hdr_corr, {2'd0, hcorr});

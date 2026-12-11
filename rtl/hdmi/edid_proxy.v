@@ -129,7 +129,11 @@ module edid_proxy #(
 	reg  [7:0] ra = 0, rwd = 0;
 	reg        rwe = 1'b0;
 	always @(posedge clk) if (rwe) raw[ra] <= rwd;
-	wire [7:0] rd = raw[ra];
+	// registered read (timing): the filter FSM stalls one clock (rwait) after
+	// every read address it sets, so rd is raw[ra] whenever it is used
+	reg  [7:0] rd = 0;
+	always @(posedge clk) rd <= raw[ra];
+	reg        rwait = 1'b0;
 	// outm: the filtered EDID being built; single port, async read (commit)
 	reg  [7:0] outm [0:255];
 	reg  [7:0] oa = 0, owd = 0;
@@ -224,6 +228,16 @@ module edid_proxy #(
 
 	// CEA payload byte transform
 	wire [8:0]  be_w = {1'b0, r} + 9'd1 + {4'd0, rd[4:0]};
+	// M_CH registers the header byte, its block end and the overrun test one
+	// phase before acting on them (timing: RAM read -> add -> compare -> FSM
+	// was the sysclk critical path; the extra clock per data block is nothing)
+	reg  [7:0]  hq = 0, beq = 0;
+	reg         be_over = 1'b0;
+	always @(posedge clk) begin
+		hq      <= rd;
+		beq     <= be_w[7:0];
+		be_over <= be_w > {1'b0, endr};
+	end
 	wire [7:0]  vic = (rd >= 8'd129 && rd <= 8'd192) ? rd - 8'd128 : rd;
 	wire        vic_ok = rd != 0 && rd != 8'd128 && rd < 8'd193 && VIC_KEEP[vic[6:0]];
 	reg         p_keep;
@@ -317,7 +331,8 @@ module edid_proxy #(
 		if (rst) begin
 			mst <= M_IDLE; trig <= 1'b0; ext_en <= 1'b0; opp <= 1'b0; err <= E_NONE; rp_t <= 0;
 		end else begin
-			case (mst)
+			rwait <= 1'b0;
+			if (!rwait) case (mst)
 			M_IDLE: if (trig) begin
 				trig <= 1'b0; att <= 0; blk <= 0; pc <= 0; opp <= 1'b0; mst <= M_BLK;
 				acq_cnt <= acq_cnt + 8'd1;
@@ -383,7 +398,7 @@ module edid_proxy #(
 			        else begin att <= att + 2'd1; tmr <= GAP_W; mst <= M_GAP; end
 			M_UNP: begin err <= E_UNP; res_ok <= 1'b0; mst <= M_DEC; end
 			// ---- pass 0: descriptor bytes 0,1,2,3,4,5,7,10,17 of each candidate
-			M_P0: if (ph == 0) begin ra <= ca + off_j; ph <= 2'd1; end
+			M_P0: if (ph == 0) begin ra <= ca + off_j; rwait <= 1'b1; ph <= 2'd1; end
 			else begin
 				case (j)
 				5'd0: dr0 <= rd;  5'd1: dr1 <= rd;  5'd2: dr2 <= rd; 5'd3: dr3 <= rd; 5'd4: dr4 <= rd;
@@ -418,25 +433,26 @@ module edid_proxy #(
 			// ---- CEA pass: data block headers
 			M_CH: if (!has_cea) begin ph <= 0; mst <= M_B; end
 			else if (r == endr) begin j <= 0; mst <= M_CAUD; end
-			else if (ph == 0) begin ra <= r; ph <= 2'd1; end
+			else if (ph == 0) begin ra <= r; rwait <= 1'b1; ph <= 2'd1; end
+			else if (ph == 1) ph <= 2'd2;      // hq / beq / be_over load
 			else begin
 				ph <= 0;
-				tag <= rd[7:5]; len <= rd[4:0]; bel <= be_w[7:0]; pi <= 5'd1; sadpos <= 0; lim <= 5'd31; j <= 0;
-				if (be_w > {1'b0, endr}) mst <= M_UNP;
-				else if (rd[4:0] == 0) r <= be_w[7:0];
-				else case (rd[7:5])
+				tag <= hq[7:5]; len <= hq[4:0]; bel <= beq; pi <= 5'd1; sadpos <= 0; lim <= 5'd31; j <= 0;
+				if (be_over) mst <= M_UNP;
+				else if (hq[4:0] == 0) r <= beq;
+				else case (hq[7:5])
 				3'd1: begin kind <= K_AUD; mst <= M_CPL; end
 				3'd2: begin kind <= K_SVD; hw <= w; w <= w + 8'd1; mst <= M_CPL; end
 				3'd4: begin kind <= K_SPK; hw <= w; w <= w + 8'd1; mst <= M_CPL; end
-				3'd3: if (rd[4:0] >= 5) begin kind <= K_VS; ouiok <= 1'b1; mst <= M_CPRE; end
-				      else r <= be_w[7:0];
-				3'd7: if (rd[4:0] >= 2) begin kind <= K_VC; mst <= M_CPRE; end
-				      else r <= be_w[7:0];
-				default: r <= be_w[7:0];
+				3'd3: if (hq[4:0] >= 5) begin kind <= K_VS; ouiok <= 1'b1; mst <= M_CPRE; end
+				      else r <= beq;
+				3'd7: if (hq[4:0] >= 2) begin kind <= K_VC; mst <= M_CPRE; end
+				      else r <= beq;
+				default: r <= beq;
 				endcase
 			end
 			// OUI (HDMI VSDB) / extended tag (VCDB) before deciding to keep a block
-			M_CPRE: if (ph == 0) begin ra <= r + 8'd1 + {3'd0, j}; ph <= 2'd1; end
+			M_CPRE: if (ph == 0) begin ra <= r + 8'd1 + {3'd0, j}; rwait <= 1'b1; ph <= 2'd1; end
 			else begin
 				ph <= 0;
 				if (kind == K_VC || j == 2) begin
@@ -449,7 +465,7 @@ module edid_proxy #(
 				end
 			end
 			// payload bytes
-			M_CPL: if (ph == 0) begin ra <= r + {3'd0, pi}; ph <= 2'd1; end
+			M_CPL: if (ph == 0) begin ra <= r + {3'd0, pi}; rwait <= 1'b1; ph <= 2'd1; end
 			else begin
 				ph <= 0;
 				if (kind == K_AUD) begin
@@ -491,7 +507,7 @@ module edid_proxy #(
 			M_CDTD: if (j == 0 && ph == 0 && k == ncea) mst <= M_CFILL;
 			else if (j == 0 && ph == 0 && !(sup_c[k] && {1'b0, w} + 9'd18 <= 9'd255)) begin
 				k <= k + 3'd1; ca <= ca + 8'd18;
-			end else if (ph == 0) begin ra <= ca + {3'd0, j}; ph <= 2'd1; end
+			end else if (ph == 0) begin ra <= ca + {3'd0, j}; rwait <= 1'b1; ph <= 2'd1; end
 			else begin
 				ph <= 0;
 				owe <= 1'b1; oa <= w; owd <= rd; w <= w + 8'd1;
@@ -509,7 +525,7 @@ module edid_proxy #(
 			M_B: if (o == 7'd126) begin
 				owe <= 1'b1; oa <= 8'd126; owd <= {7'd0, has_cea}; mst <= M_CM0;
 			end else if (o < 7'd38) begin
-				if (ph == 0) begin ra <= {1'b0, o}; ph <= 2'd1; end
+				if (ph == 0) begin ra <= {1'b0, o}; rwait <= 1'b1; ph <= 2'd1; end
 				else begin
 					ph <= 0; o <= o + 7'd1;
 					owe <= 1'b1; oa <= {1'b0, o};
@@ -517,8 +533,8 @@ module edid_proxy #(
 				end
 			end else if (o < 7'd54) begin
 				if (!o[0]) begin                    // pair: read b1 first, then b0
-					if (ph == 0) begin ra <= {1'b0, o} + 8'd1; ph <= 2'd1; end
-					else if (ph == 1) begin b1s <= rd; ra <= {1'b0, o}; ph <= 2'd2; end
+					if (ph == 0) begin ra <= {1'b0, o} + 8'd1; rwait <= 1'b1; ph <= 2'd1; end
+					else if (ph == 1) begin b1s <= rd; ra <= {1'b0, o}; rwait <= 1'b1; ph <= 2'd2; end
 					else begin
 						ph <= 0; o <= o + 7'd1;
 						stdkeep <= std_ok;
@@ -526,13 +542,13 @@ module edid_proxy #(
 						if (rd == 8'd129 && b1s == 8'hc0) std720 <= 1'b1;
 						owe <= 1'b1; oa <= {1'b0, o}; owd <= std_ok ? rd : 8'h01;
 					end
-				end else if (ph == 0) begin ra <= {1'b0, o}; ph <= 2'd1; end
+				end else if (ph == 0) begin ra <= {1'b0, o}; rwait <= 1'b1; ph <= 2'd1; end
 				else begin
 					ph <= 0; o <= o + 7'd1;
 					owe <= 1'b1; oa <= {1'b0, o}; owd <= stdkeep ? rd : 8'h01;
 				end
 			end else begin                          // descriptor slots
-				if (ph == 0) begin ra <= (smode == SM_MOVE) ? best_addr + {3'd0, kk} : {1'b0, o}; ph <= 2'd1; end
+				if (ph == 0) begin ra <= (smode == SM_MOVE) ? best_addr + {3'd0, kk} : {1'b0, o}; rwait <= 1'b1; ph <= 2'd1; end
 				else begin
 					ph <= 0; o <= o + 7'd1;
 					owe <= 1'b1; oa <= {1'b0, o}; owd <= slot_val;
