@@ -35,6 +35,7 @@ BENCHES = {
                  "test_s2_ipred", {}),
     "intra": ("intra_tb", CHECKERS + sorted((RTL / "s1").glob("s1_*.v")) + sorted((RTL / "s2").glob("s2_*.v"))
               + [HERE / "tb/intra_tb.v"], "test_intra", {}),
+    "p_mvpred": ("p_mvpred", [RTL / "p/p_mvpred.v"], "test_p_mvpred", {}),
 }
 
 
