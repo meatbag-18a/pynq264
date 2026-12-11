@@ -359,20 +359,12 @@ out and on both reference-store channels.
 
 ## Open questions
 
-### For the user (plan level)
-- **U1. Exit criteria with even MVs only.** Should Phase 6b's exit (P
-  frames with P_Skip/P_16x16) count as met with even integer MVs?
-  - "Odd MVs + bilinear chroma" stays a step-7 item but does not block
-    the exit.
-  - Recommendation: **yes**. Even MVs already need the whole P pipeline;
-    odd MVs are a local addition to chroma MC plus the 16-point mode, and
-    they cost 60p headroom (P3).
-- **U2. Size of the "300 frames, IDR every 10" conformance run.**
-  - 300 frames of 1080p in Verilator is hours per QP.
-  - Recommendation: in the regular regression, 300 frames at a small
-    size (e.g. 352×288) for all QPs, plus 20 frames of 1080p; one full
-    300-frame 1080p run before the exit.
-  - This would change the exit-criteria wording in the phase file.
+### Decided by the user (2026-12-11)
+- **U1. Even integer MVs suffice for the Phase 6b exit.** Odd MVs with
+  bilinear chroma stay a step-7 item that does not block the exit.
+- **U2. Long-sequence conformance (300 frames, IDR every 10) runs at small
+  sizes only** (e.g. 352×288, all QPs); 1080p only as short smoke runs.
+  The phase file's exit wording is updated (31c611f).
 
 ### Settled here (recommendation taken; easy to revisit)
 1. `bitstream.py` is not changed. `mvpred.py` is a standalone copy
