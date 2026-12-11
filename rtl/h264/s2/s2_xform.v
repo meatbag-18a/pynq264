@@ -136,7 +136,8 @@ module s2_xform (
     // ---------------------------------------------------------------- quantiser port arbiter
     // Requesters: 0 AC block (4 rows), 1 luma DC, 2 Cb DC, 3 Cr DC (one Q
     // or D transaction each). Fixed priority 1 > 2 > 3 > 0 (DC first, it
-    // gates reconstruction); a grant is held until the owner's done.
+    // gates reconstruction); a grant is held until the owner's done
+    // (s2_qarb, proven in formal/s2_arb/).
     // A Q transaction is requested only with room in the coefficient FIFO
     // for all its words, counting words already sent into the quantiser.
     reg  [5:0]  co_issued;              // level rows sent into the port (port side)
@@ -150,7 +151,7 @@ module s2_xform (
 `endif
     wire        room4 = co_occ <= 6'd12, room1 = co_occ <= 6'd15;
 `ifdef S2_BROKEN_ARB
-    // deliberately broken: AC requests at any row (with the unheld grant below,
+    // deliberately broken: AC requests at any row (with the unheld grant in s2_qarb,
     // a DC transaction can cut into an AC block)
     wire        ac_req = cf_valid && room4;
 `else
@@ -159,28 +160,13 @@ module s2_xform (
 `endif
     wire [3:0]  rq = {r_req && (!r_reqq || room1), b_req && (!b_reqq || room1),
                       l_req && (!l_reqq || room4), ac_req};
-    wire [3:0]  pick = rq[1] ? 4'b0010 : rq[2] ? 4'b0100 : rq[3] ? 4'b1000 : rq[0] ? 4'b0001 : 4'b0000;
-    reg         busy;
-    reg  [3:0]  owner;
-`ifdef S2_BROKEN_ARB
-    assign gnt = pick;
-`else
-    assign gnt = busy ? owner : pick;
-`endif
     assign ac_we = gnt[0] && cf_valid;
     assign cf_rd = ac_we;
     wire        ac_done = ac_we && cf_row == 2'd3;
     wire [3:0]  done = {r_done, b_done, l_done, ac_done};
-    always @(posedge clk)
-        if (rst)
-            busy <= 1'b0;
-        else if (!busy) begin
-            if (|pick && !(|(pick & done))) begin
-                busy <= 1'b1;
-                owner <= pick;
-            end
-        end else if (|(owner & done))
-            busy <= 1'b0;
+    wire        busy;
+    wire [3:0]  owner;
+    s2_qarb u_arb (.clk(clk), .rst(rst), .rq(rq), .done(done), .gnt(gnt), .busy(busy), .owner(owner));
 
     // port mux
     wire [71:0] ac_x = {{2{cf_x[63]}}, cf_x[63:48], {2{cf_x[47]}}, cf_x[47:32],
