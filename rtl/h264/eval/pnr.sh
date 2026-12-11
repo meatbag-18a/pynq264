@@ -76,8 +76,8 @@ run() {
 	nice -n 19 "$@" &
 	local p=$!
 	while kill -0 $p 2>/dev/null; do
-		rss=$(ps -o rss= --ppid $p -p $p 2>/dev/null | awk '{s+=$1} END {print s+0}')
-		((rss > peak)) && peak=$rss
+		rss=$( (ps -o rss= --ppid $p -p $p 2>/dev/null || true) | awk '{s+=$1} END {print s+0}')
+		if ((rss > peak)); then peak=$rss; fi
 		av=$(free -m | awk '/Mem:/{print $7}')
 		if ((av < ${MIN_AVAIL_MB:-500})); then
 			pkill -P $p 2>/dev/null || true; kill $p 2>/dev/null || true
@@ -87,7 +87,8 @@ run() {
 	done
 	wait $p || st=$?
 	local line
-	line="$(date -Is) $tag: exit $st, wall $(($(date +%s) - t0)) s, peak RSS $((peak / 1024)) MB$( ((killed)) && echo ", KILLED (low memory)")"
+	line="$(date -Is) $tag: exit $st, wall $(($(date +%s) - t0)) s, peak RSS $((peak / 1024)) MB"
+	((killed == 0)) || line="$line, KILLED (low memory)"
 	echo "$line" | tee -a "$B/runs.txt"
 	((killed == 0)) || exit 1
 	return $st

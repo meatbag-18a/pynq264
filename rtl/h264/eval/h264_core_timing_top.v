@@ -12,14 +12,16 @@ module h264_core_timing_top (
 	input  wire       clk,	// PYNQ-Z1 sysclk pin
 	output reg  [1:0] led
 );
-	// x^64 + x^63 + x^61 + x^60 + 1 (maximal), Fibonacci form
-	reg [63:0] a = 64'h0000_0000_0000_0001, b = 64'h0123_4567_89ab_cdef;
-	reg [63:0] c = 64'hdead_beef_0bad_f00d, d = 64'h5a5a_a5a5_3c3c_c3c3;
+	// x^64 + x^63 + x^61 + x^60 + 1 (maximal). No initial values: yosys's
+	// DSP packer asserts when it absorbs a flip-flop with a nonzero init
+	// (xilinx_dsp.cc:400), and these feed core multipliers directly. An
+	// all-zero LFSR loads its seed instead.
+	reg [63:0] a, b, c, d;
 	always @(posedge clk) begin
-		a <= {a[62:0], a[63] ^ a[62] ^ a[60] ^ a[59]};
-		b <= {b[62:0], b[63] ^ b[62] ^ b[60] ^ b[59]};
-		c <= {c[0], c[63:1]} ^ (c[0] ? 64'hd800_0000_0000_0000 : 64'h0);	// Galois
-		d <= {d[0], d[63:1]} ^ (d[0] ? 64'hd800_0000_0000_0000 : 64'h0);
+		a <= ~|a ? 64'h0000_0000_0000_0001 : {a[62:0], a[63] ^ a[62] ^ a[60] ^ a[59]};
+		b <= ~|b ? 64'h0123_4567_89ab_cdef : {b[62:0], b[63] ^ b[62] ^ b[60] ^ b[59]};
+		c <= ~|c ? 64'hdead_beef_0bad_f00d : {c[0], c[63:1]} ^ (c[0] ? 64'hd800_0000_0000_0000 : 64'h0);	// Galois
+		d <= ~|d ? 64'h5a5a_a5a5_3c3c_c3c3 : {d[0], d[63:1]} ^ (d[0] ? 64'hd800_0000_0000_0000 : 64'h0);
 	end
 	wire [255:0] r = {d, c, b, a};
 
