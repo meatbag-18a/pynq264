@@ -62,6 +62,14 @@ module rx_lane_align #(
 	reg [2:0]  st;
 	reg [WIN_LOG2:0] t;
 	reg [4:0]  tap;
+	// tap == 31, registered (timing: keeps the tap incrementer's carry chain
+	// off the scan-end decode). tap only changes in S_COUNT at the window end
+	// (which leaves S_COUNT), in S_LOCK or on reset, and S_COUNT is always
+	// entered through S_LOAD and S_SETTLE, so tap_last equals (tap == 31)
+	// whenever S_COUNT reads it: same scan, no added latency.
+	reg        tap_last = 1'b0;
+	always @(posedge clk)
+		tap_last <= tap == 5'd31;
 	reg [9:0]  bad;
 	wire [319:0] good;         // good[32*offset + tap]
 	wire [9:0] enough;         // >= MIN_TOK control tokens at offset
@@ -126,7 +134,7 @@ module rx_lane_align #(
 				bad <= bad | c_inv;
 				if (win_end) begin
 					tap <= tap + 5'd1;
-					if (tap == 31) begin
+					if (tap_last) begin
 						st <= S_SEARCH;
 						so <= 0; sp <= 0; run <= 0; best_len <= 0;
 						row <= {(tok_ok0 && !bad[0]), good[30:0]};

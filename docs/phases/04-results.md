@@ -84,6 +84,11 @@ and capture logic have no path back into `rx_lane_align` -> `rx_deskew` ->
 - **TMDS kHz -> decoder `ref_khz`**: `cdc_hold` (sysclk copies into a hold
   register and toggles every 2^16 clocks; the pixel domain copies 2-3
   clocks after seeing the toggle).
+- **Pixel clock -> sysclk** (`aud_cdc`): the decoded samples cross right
+  after the decoder through a 32-entry distributed-RAM async FIFO (Gray
+  pointers); each entry carries fs_code and a break marker (RX reset or a
+  dropped sample). Only the tap registers, the decoder, this FIFO's write
+  side and the pixel snapshot run on the recovered clock.
 - **Audio FIFO** (`aud_fifo`, 1024 x 64 bit, 2 RAMB36): a header word before
   every block of 192 samples (one IEC 60958 channel-status block, 4 ms at
   48 kHz: 250 headers/s for the PS, and with a regular source every block
@@ -96,10 +101,10 @@ and capture logic have no path back into `rx_lane_align` -> `rx_deskew` ->
   missing or wrong B flags still produces blocks; a block ends early on a
   drop, an fs_code change or an RX reset. No ready towards the decoder: a
   sample that does not fit is dropped and counted (`fifo_ovf`), and the
-  next header says so. Write side pixel clock, read side any clock
-  (first-word-fall-through `m_valid`/`m_data`/`m_ready`, for Phase 5's AXI
-  writer); Gray pointers that are never reset, so a pixel-clock loss cannot
-  desynchronise the two sides.
+  next header says so. Write side sysclk (block building with the native
+  PTS), read side any clock (first-word-fall-through
+  `m_valid`/`m_data`/`m_ready`, for Phase 5's AXI writer); Gray pointers that
+  are never reset.
 - **Capture** (`aud_capture`, sysclk): normally drains the FIFO; on ARM,
   stores 16384 consecutive stream words (headers included, 16299 frames:
   0.34 s at 48 kHz) in 32 RAMB36 from the next block header. The capture
@@ -128,9 +133,10 @@ next scan. USER1 `--clear` also clears the decoder counters.
 | 128-129, 130, 136-159 | capture state (0 idle, 1 waiting for header, 2 filling, 3 done), FIFO hold, words captured |
 | 160-191, 192-207 | FIFO words drained, FIFO level seen by the read side |
 | 224-243, 244-246, 247-250 | fs_hz, fs_code, valid flags {AIF, AVI, ACR, CS} (pixel domain from here on) |
-| 256-275, 288-307 | ACR N, CTS |
+| 256-275, 288-307 | ACR N, CTS (pixel domain from 224 on, except 384-479) |
 | 320-352, 360-379 | PTS in the pixel domain, TMDS kHz as the decoder sees it |
-| 384-415, 416-447, 448-463, 464-479 | FIFO samples dropped, blocks written, level, high-water mark |
+| 276-287 | samples dropped at the pixel -> sysclk crossing (`aud_cdc`, saturating) |
+| 384-415, 416-447, 448-463, 464-479 | FIFO samples dropped, blocks written, level, high-water mark (sysclk snapshot) |
 | 480-751 | decoder counters, 16 bits each: pkt, framing, hdr corrected, hdr bad, sub corrected, sub bad, parity, B, layout 1, ACR, ACR bad, AVI, AVI bad, AIF, AIF bad, null, other |
 | 752-783, 784-791 | samples (32 bit), last other packet type |
 | 800-823, 832-855, 864-874 | last sample L, R, flags |
@@ -174,38 +180,42 @@ numbers below:
 - `aud_capture`: 8 RAM banks, each with its own registered address/data copy;
   capture depth 16384 words (32 RAMB36) instead of 32768.
 
+Then, to finish (builds 11-13):
+- `hdmi_rx_core`: `rx_decode` takes a registered copy of the deskewed
+  symbols (tap side only; the repeater takes `s0..s2` directly, so the
+  passthrough is unchanged; one clock more tap latency).
+- `aud_cdc`: samples cross to sysclk right after the decoder; `aud_fifo`'s
+  block building moved to sysclk.
+- `rx_lane_align`: the scan-end test `tap == 31` comes from a registered
+  `tap_last`. tap only changes on leaving S_COUNT, in S_LOCK or on reset, and
+  S_COUNT is entered through S_LOAD/S_SETTLE, so the scan is unchanged:
+  `rx_chain`, `repeater`, `island_e2e` and `audio_e2e` report the same eye
+  widths [6, 6, 6], offsets [3, 5, 0], deskew delays [1, 1, 0], latencies and
+  lock times (to the clock) as before the change.
+
 ### Place and route (XC7Z020-1, openXC7, seed 1)
+
+`build/hdmi/hdmi_passthrough_top/hdmi_passthrough_top.bit` (build 13,
+2026-12-11). All clocks meet timing:
 
 | Clock | Phase 3 | D2 | Required |
 |---|---|---|---|
-| Recovered pixel clock (`core.clk` = `aud.a.clk_px`) | 168.4 MHz | **147.84 MHz, FAIL by 30 ps** | 148.5 MHz |
-| sysclk (`clkctl.clk` = `aud.a.clk_sys`) | 149.5 MHz | 166.0 MHz, PASS | 125 MHz |
-| raw TMDS clock counter (`rxp.tclk_g`) | 611.6 MHz | 537.4 MHz, PASS | 148.5 MHz |
-| TCK USER1 (`js.tck`) | 564.7 MHz | 494.3 MHz, PASS | 100 MHz (JTAG runs at 6 MHz) |
-| TCK USER2 (`aud.a.cap.rclk`) | - | 171.7 MHz, PASS | 100 MHz |
-
-The one failing path family (worst endpoint -30 ps, under 63 endpoints in
-the worst slack bucket) is inside `hdmi_rx_core`, unchanged Phase 3 code:
-`rx_deskew.delays` -> deskew mux `dl1[delays]` -> `tmds_classify` ->
-`rx_decode` stage-1 register (`r_inv` / `r_t`): 7 LUT levels in one clock,
-5.2 ns of routing, which met 168 MHz in Phase 3's emptier placement. Every
-path in the new logic has positive slack. `build.sh` stops at the timing
-failure, so **no bitstream was written**. Not fixed here, because the brief
-excludes changes to `hdmi_rx_core`/`rx_deskew`. The fix is one register
-stage between the deskew outputs and `rx_decode`'s classifiers. It is on the
-tap side only: the repeater takes `s0..s2` before it, so the passthrough is
-unchanged, and the tap gets one clock more latency.
+| Recovered pixel clock (`core.clk` = `aud.a.clk_px`) | 168.4 MHz | **162.63 MHz, PASS** | 148.5 MHz |
+| sysclk (`clkctl.clk` = `aud.a.clk_sys`) | 149.5 MHz | 139.14 MHz, PASS | 125 MHz |
+| raw TMDS clock counter (`rxp.tclk_g`) | 611.6 MHz | 482.39 MHz, PASS | 148.5 MHz |
+| TCK USER1 (`js.tck`) | 564.7 MHz | 431.03 MHz, PASS | 100 MHz (JTAG runs at 6 MHz) |
+| TCK USER2 (`aud.a.cap.rclk`) | - | 163.75 MHz, PASS | 100 MHz |
 
 Utilisation (P&R):
 
 | | LUT | FF | CARRY4 | RAMB36 | BUFGCTRL | BSCAN | MMCM |
 |---|---|---|---|---|---|---|---|
 | Phase 3 `hdmi_passthrough_top` | 7315 | 4244 | 342 | 0 | 6 | 1 | 2 |
-| D2 `hdmi_passthrough_top` | 12956 (24 %) | 11310 (11 %) | 663 | 34 (24 %) | 7 | 2 | 2 |
+| D2 `hdmi_passthrough_top` | 13111 (25 %) | 11495 (11 %) | 674 | 34 (24 %) | 7 | 2 | 2 |
 
-The added ~5.6k LUT / 7.1k FF: decoder ~1.7k LUT / 2.9k FF (D1 estimate),
+The added ~5.8k LUT / 7.3k FF: decoder ~1.7k LUT / 2.9k FF (D1 estimate),
 the JTAG register (1536-bit shift/capture), the two snapshots (~1.5k FF),
-FIFO, capture banks, PTS. RAMB36: 2 FIFO + 32 capture. The capture RAM and
+FIFOs, capture banks, PTS. RAMB36: 2 FIFO + 32 capture. The capture RAM and
 the JTAG register are for the D3 check; Phase 5 tops can drop them
 (`aud_capture`/`aud_jtag`) and keep the FIFO's read stream.
 

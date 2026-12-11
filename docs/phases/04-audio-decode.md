@@ -5,9 +5,8 @@ audio as bit-exact 24-bit LPCM with hardware timestamps, and parse the
 InfoFrames the capture path needs.
 
 **Depends on:** Phase 3 (tap interface).
-**Status:** in progress. RTL and benches done. The bitstream misses timing by
-30 ps on an unchanged `hdmi_rx_core` path (see 04-results.md), and the
-hardware check (D3) has not been run. D1: decoder (`rtl/hdmi/hdmi_island_dec.v`, `hdmi_pkt_ecc.v`,
+**Status:** in progress. RTL, benches and bitstream done (all clocks meet
+timing; 04-results.md); the hardware check (D3) has not been run. D1: decoder (`rtl/hdmi/hdmi_island_dec.v`, `hdmi_pkt_ecc.v`,
 `hdmi_pkt_parse.v`). D2: `hdmi_audio.v` in `hdmi_passthrough_top` (PTS
 counter, audio FIFO, JTAG register and PCM capture). Results and the D3
 procedure: [04-results.md](04-results.md).

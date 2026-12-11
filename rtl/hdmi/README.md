@@ -32,6 +32,7 @@ yosys reads with `-sv`). Xilinx primitives only in `xil/`.
 | `pts90k.v` | Shared 90 kHz PTS counter, 33 bits, fractional accumulator (125 MHz x 9 / 12500, no drift), Gray output |
 | `pts_sync.v` | PTS into another clock domain (2-flop Gray sync, Gray -> binary) |
 | `cdc_hold.v` | Quasi-static multi-bit value across domains (hold register + toggle), e.g. TMDS kHz -> pixel clock |
+| `aud_cdc.v` | Decoded samples pixel clock -> sysclk: 32-entry distributed-RAM async FIFO, fs_code + break marker per sample |
 | `aud_fifo.v` | Audio FIFO: 64-bit words, a header (PTS, seq, fs, B, discontinuity, dropped) before every 192-sample block; never back-pressures; async Gray-pointer BRAM FIFO, FWFT read stream for Phase 5 |
 | `aud_capture.v` | D3 check: drains the FIFO stream (or holds it), captures 2^14 words (32 RAMB36, 8 banks) on request |
 | `aud_jtag.v` | JTAG DR: status (1536 bits) then capture words from a given address, ctrl = last 32 bits shifted in |
@@ -63,8 +64,8 @@ domains and crossings:
 
 | Domain | Logic | Crossing |
 |---|---|---|
-| recovered pixel clock | decoder, FIFO write side (block headers), pixel-domain snapshot | PTS in by Gray code (`pts_sync`); TMDS kHz in by `cdc_hold`; FIFO pointers by Gray code |
-| sysclk 125 MHz | `pts90k`, FIFO read side, `aud_capture`, system-domain snapshot | JTAG ctrl in by toggle + `sync_bits` (ctrl stable until the next Update-DR) |
+| recovered pixel clock | tap registers, decoder, `aud_cdc` write side, pixel-domain snapshot | PTS in by Gray code (`pts_sync`, status only); TMDS kHz in by `cdc_hold`; samples out by `aud_cdc` (Gray pointers) |
+| sysclk 125 MHz | `pts90k`, `aud_fifo` (block building and read side), `aud_capture`, system-domain snapshot | JTAG ctrl in by toggle + `sync_bits` (ctrl stable until the next Update-DR) |
 | TCK (BSCANE2 USER2) | `aud_jtag`, capture RAM read port | captures snapshots that only change on a SNAP command |
 
 The audio FIFO's read side (`m_valid`/`m_data`/`m_ready`, any clock) is
@@ -72,6 +73,8 @@ the interface for Phase 5's AXI writer: one 64-bit word per beat, a header
 word (bit 63 set) before each block, see `aud_fifo.v` for the format. FIFO
 write-pointer state is never reset, so an RX clock loss cannot corrupt it;
 RX resets only cut the current block (next header: discontinuity flag).
+`hdmi_rx_core` feeds `rx_decode` from a registered copy of the deskewed
+symbols (tap side only; the repeater takes `s0..s2` directly).
 
 ```bash
 source pynq/env.sh
