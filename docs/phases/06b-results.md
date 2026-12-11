@@ -1384,6 +1384,21 @@ Results:
 - Bitstream: bit2fasm round trip, frames rebuilt from it identical to
   nextpnr's; the carry mux features match.
 
+Routed, same netlist, old binary (`.orig`) against new:
+
+| | openXC7 `12b4fb4` | T2 `f29e8ae` |
+|---|---:|---:|
+| `SLICE_LUTX` cells | 2,159 | 1,747 |
+| LUT sites occupied after placement | 1,362 | 1,265 (−7 %) |
+| DI from the own 5LUT / from AX–DX | 428 / 0 | 16 / 412 |
+| Fmax (multicycle design, see above) | 85.2 MHz | 86.4 MHz |
+
+Both pass `check_carry_di.py` and the frame round trip. The Fmax figures
+come from paths that the design times over 16 cycles, so they show only
+that nothing got worse. The new binary is installed as
+`pynq/opt/bin/nextpnr-himbaechel`; the old one is kept as `.orig`
+(`vendor/nextpnr.md`).
+
 **Hardware check: pending** (the board was busy). With the new nextpnr
 installed:
 1. `source pynq/env.sh; rtl/h264/eval/carry_test/run.sh` writes

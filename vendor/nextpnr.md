@@ -46,3 +46,23 @@ attributed to meatbag-18a, set in the submodule's local git config.
   docs/phases/06b-results.md (step 8, T2).
 - Effect on the H.264 core, `--pack-only`: 49,968 to 38,446 SLICE_LUTX cells,
   35,720 to 34,491 LUT sites (upper bound).
+
+## Installed binary
+
+Installed by hand on 2026-12-11 (an incremental build of `f29e8ae` in
+`pynq/src/nextpnr/build`), without running `install.sh`:
+- `pynq/opt/bin/nextpnr-himbaechel`: the fork, sha256
+  `b8e4f39edf751385556b0c2613b2df6d30f6431496afc5934e5d02c85e6f4d06`. It
+  still prints "Version 12b4fb4": the version string comes from the cmake
+  configure step, which predates the fork commit.
+- `pynq/opt/bin/nextpnr-himbaechel.orig`: the openXC7 `12b4fb4` binary it
+  replaced, sha256
+  `a982ec4a780a42e351a1e277c9e8a430835aff0dfcfe9c1581d4a5e09c394fd1` (the
+  one in `build/h264/pnr_core/runs.txt`). Select it with
+  `NEXTPNR_HIMBAECHEL_BIN=$PWD/pynq/opt/bin/nextpnr-himbaechel.orig`
+  (honoured by the `nextpnr-xilinx` shim).
+
+The next normal `pynq/install.sh` rebuilds nextpnr from the pin (the pin
+changed, so its build step is out of date) and installs over both
+choices; the `.orig` file stays until removed.
+
