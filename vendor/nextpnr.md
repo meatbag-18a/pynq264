@@ -42,8 +42,9 @@ attributed to meatbag-18a, set in the submodule's local git config.
   routes, the bypassed DIs use the AX-DX leg, every CARRY4 DI and S stays
   on its yosys net (`check_carry_di.py`), and the bitstream round-trips
   through bit2fasm to identical frames.
-- **Hardware check pending**: `carry_test_top.bit` on the board, see
-  docs/phases/06b-results.md (step 8, T2).
+- **Hardware check passed** (2026-12-11, user, on the PYNQ-Z1): `carry_test_top.bit`
+  built with this binary; all self-checks clean, injected error caught and
+  cleared. See docs/phases/06b-results.md (step 8, T2).
 - Effect on the H.264 core, `--pack-only`: 49,968 to 38,446 SLICE_LUTX cells,
   35,720 to 34,491 LUT sites (upper bound).
 

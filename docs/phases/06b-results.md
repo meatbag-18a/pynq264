@@ -1314,7 +1314,7 @@ worse, and `-abc9` does not change the carry mapping.
 | # | change | where | size | effect |
 |---|---|---|---|---|
 | T1 | Count LUT *sites*: in `check_part_limits`, leave out cells constrained to a 5LUT bel (carry DI feeds, LUT6_2 O5 halves, the second RAMD32 of each pair). In `print_utilisation`, or a xilinx-specific log line, after placement count positions with a 6LUT or 5LUT bound. | `himbaechel/uarch/xilinx/part_resources.cc`, `common/kernel/design_utils.cc` (or a uarch hook) | ~30–50 lines | Report says ~67 % instead of 93 %. **Needed so that mode A + platform is not refused** at > 53,200 cells. No change to the netlist. |
-| T2 | Carry DI from the AX–DX bypass instead of a 5LUT feed-through, when the bypass pin is free (not used by an FF's bypass input). Then the S LUT may have 6 inputs: move or duplicate it into the site. | `pack_carry.cc` (feed-through choice), `fasm.cc` (`ACY0`… mux bits), `xilinx_place.cc` (site validity: AX shared with the AFF bypass) | ~150–250 lines, plus a hardware check | −11.3k cells (counting), up to −1.4k sites (~2.7 %). Also removes a LUT delay from every DI path. **Done, see below; hardware check pending.** |
+| T2 | Carry DI from the AX–DX bypass instead of a 5LUT feed-through, when the bypass pin is free (not used by an FF's bypass input). Then the S LUT may have 6 inputs: move or duplicate it into the site. | `pack_carry.cc` (feed-through choice), `fasm.cc` (`ACY0`… mux bits), `xilinx_place.cc` (site validity: AX shared with the AFF bypass) | ~150–250 lines, plus a hardware check | −11.3k cells (counting), up to −1.4k sites (~2.7 %). Also removes a LUT delay from every DI path. **Done, see below; hardware check passed.** |
 
 ### T2 applied: carry DI from the slice bypass pin (2026-12-11)
 
@@ -1399,8 +1399,10 @@ that nothing got worse. The new binary is installed as
 `pynq/opt/bin/nextpnr-himbaechel`; the old one is kept as `.orig`
 (`vendor/nextpnr.md`).
 
-**Hardware check: pending** (the board was busy). With the new nextpnr
-installed:
+**Hardware check: passed** (2026-12-11, 10:55, the user on the PYNQ-Z1; bitstream built with the
+installed fork binary `b8e4f39e…`, loaded over JTAG into SRAM): steps 3 and 4 below
+behaved as specified (LD0 blinking, LD1 on, LD2 off, LD3 half-lit; BTN0
+lights LD2, BTN1 clears it). Procedure, with the new nextpnr installed:
 1. `source pynq/env.sh; rtl/h264/eval/carry_test/run.sh` writes
    `build/carry_test/carry_test_top.bit`.
 2. Load it over JTAG: `openFPGALoader -c digilent
