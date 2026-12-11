@@ -30,16 +30,18 @@
 // Read ports (independent banks, both usable every cycle, no back-pressure,
 // fixed latency LAT = 7: request at edge e, *_valid high after edge e + 6
 // with the tag):
-//   luma   4 lines x 16 px at integer (ly_x, ly_y) (ly_x any; the ME/MC use
-//          even x in v1). Picture coordinates, the whole 4 x 16 block inside
-//          the picture and inside the window of the current MB (v1 does not
-//          clamp at picture edges, docs/h264-pframes.md P1).
+//   luma   4 lines x 16 px at integer (ly_x, ly_y); with EVEN = 1 (default,
+//          v1: even MVs) x and y must be even, EVEN = 0 takes any integer.
+//          Picture coordinates, the whole 4 x 16 block inside the picture
+//          and inside the window of the current MB (v1 does not clamp at
+//          picture edges, docs/h264-pframes.md P1).
 //          Pipeline: in reg -> divmod3 / slot -> bank addresses -> BRAM ->
-//          BRAM out reg -> row and column-bank rotation -> byte shift.
+//          BRAM out reg -> per-bank circular byte rotation by x mod 8 ->
+//          row select and whole-word rotation by the column bank.
 //   chroma 8 px of one line of one component at integer (c_x, c_y).
 //
 // BUG (broken variants for the bench self-test): 1 no overwrite rule,
-// 2 win_ok while the tile whose first user is the next MB is missing, 3 column-bank rotation wrong when word mod 3 = 2,
+// 2 win_ok while the tile whose first user is the next MB is missing, 3 word rotation wrong when word mod 3 = 2,
 // 4 tile valid at its first beat.
 `timescale 1ps / 1ps
 module p_refwin #(
@@ -47,6 +49,7 @@ module p_refwin #(
     parameter LDEPTH  = 1024,
     parameter CDEPTH  = 1536,
     parameter MAX_OUT = 4,
+    parameter EVEN    = 1,          // luma reads at even x and y only (v1); 0: any integer
     parameter BUG     = 0
 ) (
     input              clk,
@@ -317,7 +320,7 @@ module p_refwin #(
     reg  [3:0]  l1_lq [0:3];        // (line_j mod 48) >> 2
     wire [7:0]  l0_w = l0_x[10:3];
     wire [7:0]  l0_w3 = div3({1'b0, l0_w});
-    integer j1, j2, k2, i5, k5, i6, i7;    // one loop variable per always block (synthesis)
+    integer j1, j2, k2, i5, i6, k6, i7;    // one loop variable per always block (synthesis)
     reg  [10:0] ln;
     reg  [6:0]  tr, tr3;
     reg  [1:0]  sl;
@@ -350,25 +353,40 @@ module p_refwin #(
         l3_x <= l2_x; l3_m <= l2_m; l3_y2 <= l2_y2;
         l4_x <= l3_x; l4_m <= l3_m; l4_y2 <= l3_y2;
     end
-    // stage 5: rotation: row i = bank (y + i) mod 4, word t = bank (m + t) mod 3
-    reg  [191:0] l5_r [0:3];        // 24 px per row
-    reg  [2:0]  l5_x;
-    reg  [1:0]  kb;
+    // stage 5: per physical row bank j, its 24 bytes in bank order
+    // V_j = {bank (j, 2), bank (j, 1), bank (j, 0)} rotated (circularly) by
+    // s = x mod 8 bytes: R_j[p] = V_j[(p + s) mod 24]. With W the 24-px
+    // window from word x >> 3 (word t in column bank (m + t) mod 3, m =
+    // (x >> 3) mod 3), W[p] = V[(8 m + p) mod 24], so the wanted
+    // W[s + c] = R[(8 m + c) mod 24]: stage 6 only rotates by whole words.
+    // EVEN: x and y even (v1: even MVs, 4q, 16 mby), so s takes 4 values
+    // and the row rotation 2 (constant-zero select bits, removed in synthesis).
+    reg  [191:0] l5_r [0:3];
+    reg  [1:0]  l5_m, l5_y2;
+    wire [2:0]  l4_s = EVEN ? {l4_x[2:1], 1'b0} : l4_x;
+    reg  [383:0] v2;
     always @(posedge clk) begin
-        for (i5 = 0; i5 < 4; i5 = i5 + 1)
-            for (k5 = 0; k5 < 3; k5 = k5 + 1) begin
-                kb = (l4_m + k5) % 3;
-                if (BUG == 3 && l4_m == 2'd2) kb = k5;
-                l5_r[i5][64 * k5 +: 64] <= l_q[3 * ((l4_y2 + i5) & 3) + kb];
-            end
-        l5_x <= l4_x;
+        for (i5 = 0; i5 < 4; i5 = i5 + 1) begin
+            v2 = {2{l_q[3 * i5 + 2], l_q[3 * i5 + 1], l_q[3 * i5]}};
+            l5_r[i5] <= v2 >> {l4_s, 3'd0};
+        end
+        l5_m <= l4_m;
+        l5_y2 <= EVEN ? {l4_y2[1], 1'b0} : l4_y2;
     end
-    // stage 6: byte shift by x mod 8
+    // stage 6: row i from bank (y + i) mod 4, output word u = R word (m + u) mod 3
     reg  [TW-1:0] lt [1:6];
     reg  [6:1]  lv;
+    reg  [191:0] rj;
+    reg  [1:0]  wu;
     always @(posedge clk) begin
-        for (i6 = 0; i6 < 4; i6 = i6 + 1)
-            ly_data[128 * i6 +: 128] <= l5_r[i6] >> {l5_x, 3'd0};
+        for (i6 = 0; i6 < 4; i6 = i6 + 1) begin
+            rj = l5_r[(l5_y2 + i6) & 3];
+            for (k6 = 0; k6 < 2; k6 = k6 + 1) begin
+                wu = (l5_m + k6) % 3;
+                if (BUG == 3 && l5_m == 2'd2) wu = k6;
+                ly_data[128 * i6 + 64 * k6 +: 64] <= rj[64 * wu +: 64];
+            end
+        end
         lv <= rst ? 6'd0 : {lv[5:1], l0_v};
         lt[1] <= l0_t;
         for (i6 = 2; i6 <= 6; i6 = i6 + 1) lt[i6] <= lt[i6 - 1];
@@ -430,6 +448,10 @@ module p_refwin #(
     always @(posedge clk) begin
         if (start && busy) begin
             $display("%0t ps: p_refwin: ERROR: start while the refill is busy", $time);
+            n_err = n_err + 1;
+        end
+        if (EVEN && ly_req && (ly_x[0] || ly_y[0])) begin
+            $display("%0t ps: p_refwin: ERROR: odd luma read (%0d, %0d) with EVEN = 1", $time, ly_x, ly_y);
             n_err = n_err + 1;
         end
         if (rd_valid && !active) begin

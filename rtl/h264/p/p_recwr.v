@@ -20,12 +20,16 @@
 // 4 BRAM36 in all. Every block is written once; a slot is freed when its
 // last beat has left the buffer.
 //
+// BUG (broken variants for the bench self-test): 1 block 23 of every MB
+// into the next MB's slot, 2 tile address step 256 instead of 384.
+//
 // `start` (every picture, I and P) latches rec_base / mb_width and resets
 // the MB counter; `written` counts MBs whose last beat was accepted.
 `timescale 1ps / 1ps
 module p_recwr #(
     parameter NSLOT = 16,           // power of 2
-    parameter SW    = 4             // log2(NSLOT)
+    parameter SW    = 4,            // log2(NSLOT)
+    parameter BUG   = 0             // 1: block 23 into the next MB's slot, 2: tile address step 256
 ) (
     input              clk,
     input              rst,
@@ -86,7 +90,7 @@ module p_recwr #(
     end
 
     // ---------------------------------------------------------------- buffer write
-    wire [SW-1:0] b_slot = b_n[SW-1:0];
+    wire [SW-1:0] b_slot = b_n[SW-1:0] + ((BUG == 1 && b_blk == 5'd23) ? 1'b1 : 1'b0);
     wire        b_luma = b_blk < 5'd16;
     wire [1:0]  b_bx = {b_blk[2], b_blk[0]}, b_by = {b_blk[3], b_blk[1]};
     wire        b_cr = b_blk >= 5'd20;
@@ -183,7 +187,7 @@ module p_recwr #(
             end
             if (f_pop && l0) begin
                 written <= written + 14'd1;
-                wr_req_addr <= wr_req_addr + 32'd384;
+                wr_req_addr <= wr_req_addr + ((BUG == 2) ? 32'd256 : 32'd384);
                 req_done <= 1'b0;
                 rb <= 6'd0;
             end

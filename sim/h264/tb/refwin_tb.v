@@ -6,7 +6,9 @@
 // reads, s1_done) and S2's recon port.
 `timescale 1ps / 1ps
 module refwin_tb #(
-    parameter BUG = 0
+    parameter BUG = 0,
+    parameter EVEN = 1,
+    parameter RECWR_BUG = 0
 ) (
     input              clk,
     input              rst,
@@ -59,7 +61,7 @@ module refwin_tb #(
     output             wr_last,
     output     [31:0]  n_err
 );
-    p_refwin #(.BUG(BUG)) u_win (
+    p_refwin #(.BUG(BUG), .EVEN(EVEN)) u_win (
         .clk(clk), .rst(rst), .start(start), .mb_width(mb_width), .mb_height(mb_height), .ref_base(ref_base),
         .busy(busy), .win_ok(win_ok), .s1_done(s1_done),
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
@@ -68,7 +70,7 @@ module refwin_tb #(
         .ly_tag_out(ly_tag_out), .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out));
 
-    p_recwr u_wr (
+    p_recwr #(.BUG(RECWR_BUG)) u_wr (
         .clk(clk), .rst(rst), .start(wstart), .mb_width(mb_width), .rec_base(rec_base), .written(written),
         .rec_valid(rec_valid), .rec_ready(rec_ready), .rec_data(rec_data), .rec_blk(rec_blk),
         .rec_mbx(rec_mbx), .rec_mby(rec_mby),

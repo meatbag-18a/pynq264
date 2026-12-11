@@ -7,7 +7,8 @@ f is written by p_recwr (S2's recon port played by the bench: 4x4 blocks of
 up to 3 MBs interleaved, random order and gaps) to REF[f mod 2], and P
 picture f reads REF[(f + 1) mod 2] (AddrMap.bases) through p_refwin while
 the bench plays S1: per MB it waits for win_ok, then issues random luma
-reads (4 x 16 px at any x, even and odd, anywhere in the MB's +-32 x +-16
+reads (4 x 16 px at even x, y, or with RW_ODD=1 and the harness at EVEN=0
+any x, y, anywhere in the MB's +-32 x +-16
 search window inside the picture) and chroma reads (8 px of a line), and
 finally pulses s1_done. Memory: refmem.RefMem (random latency, gaps, <= 4
 outstanding, poison). Checked:
@@ -22,6 +23,7 @@ outstanding, poison). Checked:
 
     sim/h264/run.py p_refwin
     sim/h264/run_variant.py p_refwin BUG=1      # 1..4 must fail
+    RW_ODD=1 sim/h264/run_variant.py p_refwin EVEN=0 --expect-pass   # general aligner
 """
 import os
 import random
@@ -40,6 +42,7 @@ from refmem import RefMem  # noqa: E402
 
 SEED = int(os.environ.get("RW_SEED", "1"))
 QUICK = int(os.environ.get("RW_QUICK", "0"))      # 1: a few shapes only (busy VM)
+ODD = int(os.environ.get("RW_ODD", "0"))          # 1: luma reads at any x, y (harness EVEN=0)
 
 
 def rand_pic(r, mbw, mbh):
@@ -200,9 +203,9 @@ class Bench:
                 tag = (tag + 1) & 255
                 if q[0] == "l":
                     x = r.randint(max(0, 16 * mbx - 32), min(W - 16, 16 * mbx + 32))
-                    if r.random() < 0.6:
-                        x &= ~1
                     y = r.randint(max(0, 16 * mby - 16), min(H - 4, 16 * mby + 28))
+                    if not ODD or r.random() < 0.4:
+                        x, y = x & ~1, y & ~1
                     d.ly_req.value, d.ly_x.value, d.ly_y.value, d.ly_tag.value = 1, x, y, tag
                     exp_l[tag] = (x, y, sum(ref.y.get(x + i % 16, y + i // 16) << (8 * i) for i in range(64)))
                     self.n_luma += 1
@@ -219,6 +222,8 @@ class Bench:
                         tag = (tag + 1) & 255
                         x = r.randint(max(0, 16 * mbx - 32), min(W - 16, 16 * mbx + 32))
                         y = r.randint(max(0, 16 * mby - 16), min(H - 4, 16 * mby + 28))
+                        if not ODD:
+                            x, y = x & ~1, y & ~1
                         d.ly_req.value, d.ly_x.value, d.ly_y.value, d.ly_tag.value = 1, x, y, tag
                         exp_l[tag] = (x, y, sum(ref.y.get(x + i % 16, y + i // 16) << (8 * i) for i in range(64)))
                         self.n_luma += 1

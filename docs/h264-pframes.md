@@ -446,7 +446,7 @@ inputs and decisions), harnesses `sim/h264/tb/{refwin_tb,me_tb,p_s1_tb}.v`.
 | Bench | Volume | Result | Broken variants (all must fail) |
 |---|---|---|---|
 | `p_mvpred` | 1,412 MBs, picture sequences, mb_width 1–8 | mvp, skip MV, A/B/C, co-located exact on every MB; all mvpred branches and all 36 non-slice `check_pframes.REQUIRED` labels hit (min 4) | median tie toward C, skip not zeroed, no C→D, D re-read, single-refIdx dropped: 5/5 fail |
-| `p_refwin` | 1x1 … 9x4 MBs, 2–3 pictures each, fast and slow S1 | 1,971 luma + 1,100 chroma reads exact, 448 written tiles exact, refill order, overwrite and window-resident rules, poison, 0 checker errors | no overwrite rule, early `win_ok`, column-bank rotation, tile valid at first beat: 4/4 fail |
+| `p_refwin` | 1x1 … 9x4 MBs, 2–3 pictures each, fast and slow S1 | 1,971 luma + 1,100 chroma reads exact, 448 written tiles exact, refill order, overwrite and window-resident rules, poison, 0 checker errors | no overwrite rule, early `win_ok`, column-bank rotation, tile valid at first beat: 4/4 fail; `p_recwr`: block into the next MB's slot, tile address step 256: 2/2 fail |
 | `p_me` | 686 MBs of model sequences (1x3 … 11x9, QP 0–51) + directed ties | every evaluated (MV, SAD, cost) in order, best MV/cost, `skip_ok`/skip SAD bit-exact | ties to the later eval, no de-dup, ring clipped: 3/3 fail |
 | `p_s1` | 382 MBs, 276 of them in P pictures (incl. an IDR restart), real `p_refwin` + memory model | inter/intra, MV, mvd, `rec_skip`, forced skip and the 24-row prediction exact on every P MB, MV context from the hardware's own decisions; median 112 cycles per P MB | P-slice mb_type bits omitted, no forced skip, chroma MV not halved: 3/3 fail (mvpred / ME / window variants: their own benches) |
 
@@ -462,19 +462,30 @@ in series; see the Phase 2 SAD decision.
 
 | Block | LUT | LUT-RAM | FF | BRAM36 | DSP | Spec §6 estimate |
 |---|---:|---:|---:|---:|---:|---|
-| `p_refwin` (cache, refill, aligner) | 6,270 | 8 | 2,960 | 36 | 13 | aligner + ME control 2,000 LUT / 24 BRAM; chroma 400 LUT / 12 BRAM |
+| `p_refwin` (cache, refill, aligner), after the area pass | 3,170 | 8 | 2,990 | 36 | 13 | aligner + ME control 2,000 LUT / 24 BRAM; chroma 400 LUT / 12 BRAM |
 | `p_recwr` | 300 | | 540 | 4 | 1 | (refstore FIFOs: 2 BRAM36 for both) |
 | `p_me` | 1,210 | 380 | 1,840 | | 1 | (in "ME control") |
 | `p_mvpred` (incl. co-located store) | 420 | | 290 | 4.5 | | (context store) |
 | `p_mc` | 420 | 440 | 210 | | | 400 (chroma MC) |
 | `s1_sad64` (one unit, for the SAD decision) | 1,570 | | 790 | | | 2,000 |
 
-- **The aligner is the big item** (`p_refwin` 6.3k LUT against ~2.4k
-  planned): 4 rows × 24 px through a 12:1 bank rotation and an 8-way byte
-  shift, registered (D9). Area options when the budget is assessed: only
-  even x (4-way shift, v1 never reads odd x), merging the column-bank
-  rotation into the shift, a 12-entry table instead of the 12 `lq · wpl`
-  products (the 13 DSPs).
+- **Aligner area pass** (orchestrator request, 2026-12-11; `sim/h264/tools/r3b/synth.sh`):
+  `p_refwin` 6,254 → 3,168 logic LUT (−49 %), FF 2,958 → 2,990, DSP 13 →
+  13, longest LUT/carry path 12 → 12 (it is in the refill controller's
+  request logic, not in the aligner). Two changes, latency unchanged (7):
+  - **merged rotation**: stage 5 rotates each physical row bank's 24 bytes
+    (bank order) circularly by s = x mod 8; stage 6 selects the row bank
+    and rotates by whole words (column bank m). Exact because the wanted
+    byte W[s + c] = V[(8m + s + c) mod 24]. Replaces a 12:1 rotation over
+    768 bits followed by an 8:1 byte shift over 512 bits.
+  - **`EVEN` parameter (default 1)**: v1 reads luma only at even x and y
+    (even MVs, rows 4q, MB origins), so s has 4 values and the row
+    rotation 2; `EVEN = 0` keeps the general aligner for odd MVs (phase 2
+    of U1), verified by `RW_ODD=1 run_variant.py p_refwin EVEN=0
+    --expect-pass`. An odd read with `EVEN = 1` is flagged in simulation.
+  - **Multipliers kept in DSPs**: the 12 `lq · wpl` products cost no LUT;
+    a table would add ~150–200 LUT of adders while LUTs are the scarce
+    resource (13 of 220 DSP48).
 - `p_mc` first inferred its prediction buffer as flip-flops (two write
   ports per bank); rebuilt as single-write-port LUT-RAMs (luma 4 × 8 ×
   128, Cb and Cr 16 × 64).
@@ -590,7 +601,12 @@ The phase-1 blocks (`rtl/h264/p/`) are used unchanged.
   same transfer. Fields: `kind` = `p_s1.d_inter ? P16 : (mb_i16 ? I16 :
   I4)`; intra modes from `s1_intra`; `mv`, `mvd`, `skip` (`rec_skip`),
   prediction slot from `p_s1`. In I pictures `p_s1` answers intra at once.
-- **SAD unit: needs a plan-level OK.** Spec §2/§6 assume one 64-PE unit
+- **SAD unit: decided (orchestrator, 2026-12-11): option (a), a second
+  `s1_sad64` for the ME.** Reasons: timing before area (D9) and the
+  1080p60 headroom; (b) has no margin against 168 and 82-cycle ME MBs
+  exceed it. This supersedes the spec's "one shared SAD unit" wording
+  (`docs/h264-core.md` §2 / §6; as-built row AB16). The analysis:
+  Spec §2/§6 assume one 64-PE unit
   shared by intra and ME. Measured: ME 72 cycles per MB on average (82
   max; every dependent phase drains window latency 7 + SAD 4 + cost 3),
   `s1_intra` ~88 per MB of which ~41 are its SAD passes and ~17 its
