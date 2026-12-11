@@ -195,6 +195,17 @@ game and film/VHS clips.
   these rest on the cocotb benches with protocol checkers and
   broken-variant tests. Needed for the Phase 6b exit criteria.
 
+### Later TODOs (HDMI)
+- **Cold-start HPD** (2026-12-11, user: later). Board powered on with the
+  source (AMD NUC) and TV already connected, then the bitstream loaded: the
+  source shows no picture until BTN2 (200 ms HPD drop) or a re-plug, even
+  with the source HPD held low 1 s after configuration (b41bd8e). A
+  bitstream reload on a running board recovers by itself. Ideas: a longer
+  or repeated HPD pulse after configuration, an HPD drop once the RX first
+  locks or once the proxy has served its first EDID, or a pull-down on the
+  HPD pin while the PL is unconfigured (pre-configuration pin state).
+  Workaround: press BTN2 once after a cold start.
+
 ### Later TODOs (quality)
 - **Coarse motion search.** v1's predictive ME only refines ±2 pel
   around its candidates (zero, mvp, A/B/C, co-located), so motion that no
@@ -548,5 +559,9 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   fallback. On the board: 0 symbol errors, eyes 6-9 taps per lane (78 ps
   taps, ~8.6-tap UI) at 1080p60/50 from a PC source
   (docs/phases/02-results.md). A multi-hour soak is still to be run.
+- Phase 5 exit (2026-12-11, user): bit-exact audio is **not** required.
+  `mirrorctl record` must capture working, intact-sounding audio; the
+  decoder already shows clean counters on the board (Phase 4 D3), and
+  bit-exactness is checked in simulation/host tests where it's cheap.
 
 No open questions at the moment.

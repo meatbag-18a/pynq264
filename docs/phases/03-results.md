@@ -238,9 +238,12 @@ The TMDS/repeater path is untouched. Original plan:
 
 The integration build (sha256 0d83956a...fbfd) with a TV on HDMI OUT and
 the Hades Canyon NUC (AMD) on HDMI IN: the proxy works as intended, the
-source shows the TV's name; picture and sound pass through. Steps 2-4
-below (EDID file check, unplug/re-plug, cold power-on) were not reported
-separately; the cold-start HPD change (1 s) is in the same bitstream.
+source shows the TV's name; picture and sound pass through. Later the
+same day (user): unplug/re-plug of the TV works, and modes above 1080p are
+filtered from the source's list. **Cold power-on still fails**: with the
+1 s post-configuration HPD low the source still needed BTN2 to show a
+picture; moved to PLAN.md "Later TODOs (HDMI)" (user: later). The EDID
+file check (step 2) and a second monitor were not run.
 
 ### Hardware test (after the integration; needs the board)
 

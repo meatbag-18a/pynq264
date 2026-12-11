@@ -70,7 +70,9 @@ document them in `docs/protocol.md`.
 
 ## Exit criteria
 - `mirrorctl record` on the recording PC captures an audio-only MPEG-TS
-  stream to MKV/FLAC, and the decoded audio is bit-exact against the
-  source.
+  stream to MKV/FLAC, and the audio plays back intact (no dropouts,
+  correct rate and channels). Bit-exactness against the source is **not**
+  required on the board (user, 2026-12-11, PLAN.md §13); the mux is
+  checked bit-exact in host tests.
 - The stream starts and stops cleanly on request, and stops by itself when
   keepalives stop.

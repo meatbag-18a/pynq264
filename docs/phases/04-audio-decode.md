@@ -5,8 +5,8 @@ audio as bit-exact 24-bit LPCM with hardware timestamps, and parse the
 InfoFrames the capture path needs.
 
 **Depends on:** Phase 3 (tap interface).
-**Status:** done, with the bit-exact comparison deferred to the Phase 5
-exit (user decision, 2026-12-11). RTL, benches and bitstream done (all
+**Status:** done (2026-12-11). The on-board bit-exact comparison was
+dropped (user: relaxed, it works; PLAN.md §13). RTL, benches and bitstream done (all
 clocks meet timing; 04-results.md); D3 on hardware: decode, rates, mode
 changes and counters as intended, captures clean; the bit-exact `aplay
 hw:` comparison was not done (no sound on the chosen device) and is

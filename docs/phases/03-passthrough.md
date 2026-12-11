@@ -8,9 +8,9 @@ path, which later phases attach as a tap.
 **Depends on:** Phases 1 and 2.
 **Status:** passthrough works on the board (2026-12-11): 1080p60 with
 audio, hot-plug on both ends, resolution changes across all MMCM classes,
-0 symbol errors. Open: a ~1 s HPD low after configuration (cold-start
-issue), the multi-hour run, and the known-signal audio check (Phase 4 D3).
-The optional EDID proxy is written and simulated, not yet integrated.
+0 symbol errors. The EDID proxy is integrated and works on the board
+(hot-plug, modes > 1080p filtered). Open: the cold-start HPD issue (a TODO
+in PLAN.md; workaround BTN2) and the multi-hour run.
 See [03-results.md](03-results.md).
 
 ## Steps
