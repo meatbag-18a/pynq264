@@ -285,3 +285,95 @@ with A1's back-pressure (+33 and +330 CLK2/MB over the pure pipeline at
    frame arrives; I frames above ~850 bits/MB and most P frames exceed
    that. Open decision D8 in the architecture document (raster → MB
    through DDR).
+
+## Step 3: decisions applied; 1080p60 check
+
+The user's decisions on [../h264-core.md](../h264-core.md) (§8, D1–D12,
+2026-12-11) are applied to the document, PLAN.md and the phase files. Two
+change the model: **K = 2** levels per cycle in the new CAVLC (D11, now
+the model's default; `-K 1` for the old numbers) and the **input frame in
+DDR** (D8), which removes the source-line-rate limit and lets the core
+average over a frame or a GOP. Runs: `cycle_model.py --section
+budget|sweep|pframes|p60`, plus one `--section corpus --rows 0`; max RSS
+≤ 50 MB.
+
+### Budget per MB type at K = 2 (100 MHz, L = 14, wavefront, 4 coefficient slots)
+
+| MB type | slice | bits/MB | S1 analysis | S2 loop alone | S3 bitstream alone | cycles/MB (pipeline, steady) | p95 MB period | margin to 370 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| I4 | I | 46 | 74 | 124 | 1 | 124 | 124 | +246 |
+| I4 | I | 304 | 74 | 124 | 110 | 124 | 178 | +246 |
+| I4 | I | 704 | 74 | 124 | 146 | 146 | 154 | +224 |
+| I4 | I | 1100 | 74 | 124 | 156 | 156 | 160 | +214 |
+| I4 | I | 1702 | 74 | 124 | 174 | 174 | 181 | +196 |
+| I16 | I | 34 | 74 | 102 | 4 | 102 | 102 | +268 |
+| I16 | I | 304 | 74 | 102 | 111 | 111 | 146 | +259 |
+| I16 | I | 706 | 74 | 102 | 149 | 149 | 160 | +221 |
+| I16 | I | 1100 | 74 | 102 | 161 | 161 | 165 | +209 |
+| I16 | I | 1698 | 74 | 102 | 179 | 179 | 187 | +191 |
+| P | P | 40 | 168 | 96 | 1 | 168 | 168 | +202 |
+| P | P | 275 | 168 | 96 | 110 | 168 | 230 | +202 |
+| P | P | 667 | 168 | 96 | 145 | 168 | 214 | +202 |
+| P | P | 1070 | 168 | 96 | 155 | 168 | 176 | +202 |
+| P | P | 1668 | 168 | 96 | 173 | 173 | 180 | +197 |
+| S | P | 0 | 168 | 96 | 0 | 168 | 168 | +202 |
+
+- **Worst MB type at 1,100 bits/MB: 168 cycles (P, S1-bound), margin ≈
+  200 to 370** (K = 1: I16 at 250). I4/I16 at 1,700 bits/MB: 174 / 179.
+- Bitstream path at 1,100 / 1,700 bits/MB: 155 / 174 cycles (K = 1: 241 /
+  356; K = 4: 152 / 156).
+- Whole-frame corpus I frames (frame 0, 40 points): ≤ 186 cycles/MB, worst
+  MB row ≤ 188, including syn_noisy QP 12 at 1,971 bits/MB (K = 1: 386).
+- Synthetic P frames: 168 cycles/MB with 8 refinement points, 232 with 24,
+  at every mix up to ~1,000 bits/MB: S1 sets the pace.
+
+### 1080p60 GOP check (`--section p60`)
+
+One core at 100 MHz, 1080p60: **204 cycles/MB**; 240 Mb/s CBR → 490
+bits/MB on average; GOP = 1 I + 9 P, I frame at r × the P-frame bits.
+Frame cycles = steady cycles/MB × 8,160 + 2,000; *T* = 1/60 s. *Input
+lag*: how far the core falls behind the source with the input frame in
+DDR (input frame buffers needed = 1 + ⌈lag⌉).
+
+| r (I/P bits) | I bits/MB | P bits/MB | ME refinement points | P mix | I cycles/MB | P cycles/MB | I frame / T | P frame / T | GOP / 10 T | input lag (frames) | input frame buffers |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 1225 | 376 | 8 | film, high motion | 158 | 168 | 0.78 | 0.82 | 0.82 | 0.00 | 1 |
+| 3 | 1225 | 383 | 8 | all P_16x16 | 158 | 168 | 0.78 | 0.82 | 0.82 | 0.00 | 1 |
+| 3 | 1225 | 394 | 24 | film, high motion | 158 | 232 | 0.78 | 1.14 | 1.10 | grows | - |
+| 3 | 1225 | 378 | 24 | all P_16x16 | 158 | 232 | 0.78 | 1.14 | 1.10 | grows | - |
+| 4 | 1508 | 358 | 8 | film, high motion | 166 | 169 | 0.81 | 0.83 | 0.83 | 0.00 | 1 |
+| 4 | 1508 | 348 | 8 | all P_16x16 | 166 | 168 | 0.81 | 0.82 | 0.82 | 0.00 | 1 |
+| 4 | 1508 | 366 | 24 | film, high motion | 166 | 232 | 0.81 | 1.14 | 1.10 | grows | - |
+| 4 | 1508 | 356 | 24 | all P_16x16 | 166 | 232 | 0.81 | 1.14 | 1.10 | grows | - |
+| 5 | 1751 | 329 | 8 | film, high motion | 174 | 168 | 0.86 | 0.82 | 0.83 | 0.00 | 1 |
+| 5 | 1751 | 327 | 8 | all P_16x16 | 174 | 168 | 0.86 | 0.82 | 0.83 | 0.00 | 1 |
+| 5 | 1751 | 342 | 24 | film, high motion | 174 | 232 | 0.86 | 1.14 | 1.11 | grows | - |
+| 5 | 1751 | 334 | 24 | all P_16x16 | 174 | 232 | 0.86 | 1.14 | 1.11 | grows | - |
+
+For comparison, K = 1 (8 refinement points, film mix):
+
+| r (I/P bits) | I bits/MB | P bits/MB | ME refinement points | P mix | I cycles/MB | P cycles/MB | I frame / T | P frame / T | GOP / 10 T | input lag (frames) | input frame buffers |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 1225 | 376 | 8 | film, high motion | 264 | 168 | 1.29 | 0.82 | 0.87 | 0.29 | 2 |
+| 4 | 1508 | 358 | 8 | film, high motion | 317 | 169 | 1.55 | 0.83 | 0.90 | 0.55 | 2 |
+| 5 | 1751 | 329 | 8 | film, high motion | 357 | 168 | 1.75 | 0.82 | 0.92 | 0.75 | 2 |
+
+DDR at 1080p60 (MB-tiled, 384 B/MB): input write + read 376 MB/s, recon
+write + reference read 376 MB/s, NAL 30 MB/s, total ~0.78 GB/s.
+
+### Findings
+
+1. **One core plausibly does 1080p60 with 8 ME refinement points**: every
+   frame at 0.78–0.86 T (I 158–174, P 168 cycles/MB), ~15 % margin, no
+   GOP averaging needed. Phase 11's two engines stay the plan of record
+   until this is measured; the finding is noted in its phase file.
+2. **24 refinement points do not fit at 60 fps** (S1 232 > 204: GOP at
+   1.10 T, the lag grows whatever the buffering). They would need S1 ≤
+   ~190 (overlap the MC fetch with the next MB's intra costs, or a second
+   SAD unit).
+3. **K = 2 is what makes 60 fps I frames fit.** At K = 1 the I frame
+   takes 1.29–1.75 T; the GOP still fits (0.87–0.92 T) only with a second
+   DDR input frame buffer (lag ≤ 0.75 frame).
+4. A P_Skip bypass of S2 (D12) would not help: S1, not S2, limits P
+   frames. Loop latency should stay ≤ ~22 (L = 30: 217 cycles/MB on dense
+   I frames).

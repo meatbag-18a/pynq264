@@ -33,7 +33,8 @@ Usage (source pynq/env.sh first, or any python3 >= 3.8):
     sim/h264/cycle_model.py --section budget   # per-MB-type budget table
     sim/h264/cycle_model.py --section sweep    # cycles/MB vs bits/MB
     sim/h264/cycle_model.py --section corpus   # corpus-like profiles
-    sim/h264/cycle_model.py --section bitstream  # CAVLC/packer options
+    sim/h264/cycle_model.py --section p60      # 1080p60 GOP check
+    sim/h264/cycle_model.py -K 1               # CAVLC levels per cycle (default 2)
     sim/h264/cycle_model.py --rows 0           # whole frames (slower)
     sim/h264/cycle_model.py -L 20 --order zorder   # change a parameter
 
@@ -413,7 +414,7 @@ NEW = dict(
     coef_slots=4,       # coefficient buffer depth (MBs)
     cav_load=4,         # cycles to load a 16-coefficient block (4 per cycle)
     cav_lat=2,          # load done -> first token
-    levels_per_token=1,
+    levels_per_token=2, # K: levels coded per cycle (D11: K = 2)
     tok_fifo=16,        # engine -> packer FIFO (tokens)
     packer="token",     # token: 1 token (<= 32 bits)/cycle | tobytes: ceil(VL/4)/token
     engine="new",       # new | h264cavlc | h264cavlc2 (luma/chroma pair)
@@ -871,8 +872,8 @@ def report_sweep(args, p):
     pl = pool(corpus_files(), args.rows or 6)
     print("## Cycles/MB vs bits/MB (I4x4, every MB at that density; steady state)\n")
     cfgs = [
-        ("new: 4-wide CAVLC + token packer", dict(p)),
-        ("new, K=2 levels/cycle", dict(p, levels_per_token=2)),
+        ("new: 4-wide CAVLC K=1 + token packer", dict(p, levels_per_token=1)),
+        ("new, K=2 levels/cycle (v1)", dict(p, levels_per_token=2)),
         ("new, K=4 levels/cycle", dict(p, levels_per_token=4)),
         ("2 x h264cavlc + token packer", dict(p, engine="h264cavlc2")),
         ("1 x h264cavlc + token packer", dict(p, engine="h264cavlc")),
@@ -969,10 +970,81 @@ def report_refstore(args, p):
     print("\nPer MB: 384 B read + 384 B write in <= 370 cycles = 2.1 B/cycle at 100 MHz.\n")
 
 
+def frame_lag(cyc, T, frames=40):
+    """Frames of cycles cyc[i % len] arriving every T cycles: the core
+    starts frame i when it arrives (i T) and the previous frame is done, and
+    cannot finish before its last MB has arrived. Returns the largest lag
+    (end_i - (i+1) T) in frames; None if the lag keeps growing."""
+    end = 0
+    lags = []
+    for i in range(frames):
+        start = max(i * T, end)
+        end = max(start + cyc[i % len(cyc)], (i + 1) * T)
+        lags.append((end - (i + 1) * T) / T)
+    half = len(lags) // 2
+    if max(lags[half:]) > max(lags[:half]) + 1e-9:
+        return None
+    return max(lags)
+
+
+def report_p60(args, p):
+    """1080p60 check (D10): one core at 100 MHz, 240 Mb/s CBR, IDR every 10."""
+    clk, fps, rate, gop, n_mb = 100e6, 60, 240e6, 10, 8160
+    T = clk / fps
+    avg = rate / fps / n_mb
+    print("## 1080p60 check (one core, 100 MHz, %d Mb/s CBR, IDR every %d frames)\n"
+          % (rate / 1e6, gop))
+    print("Budget %.0f cycles/MB (%.0f cycles/frame); average %.0f bits/MB. I frame = r x P-frame bits,"
+          % (T / n_mb, T, avg))
+    print("GOP = 1 I + %d P at the CBR average. I frame: every MB I4x4 at the I-frame average (+-6 %%);"
+          % (gop - 1))
+    print("P frame: the film / all-P_16x16 mixes at the P-frame average. Frame cycles = steady x %d +"
+          % n_mb)
+    print("%d. *Input lag*: how far the core falls behind the source (frames) with the input frame in DDR;"
+          % p["frame_overhead"])
+    print("input frame buffers needed = 1 + ceil(lag).\n")
+    rng = random.Random(4)
+    pl = pool(corpus_files(), args.rows or 6)
+    n = 360
+    mixes = [("film, high motion", dict(S=0.05, P=0.75, I4=0.15, I16=0.05)),
+             ("all P_16x16", dict(P=1.0))]
+    rows = []
+    for r in (3, 4, 5):
+        pb = avg * gop / (r + gop - 1)
+        ib = r * pb
+        seq = constant_bits_seq(pl, ib, n, rng)
+        st_i = steady(new_core(seq, 120, ["I4"] * n, "I", p), n)
+        ci = st_i * n_mb + p["frame_overhead"]
+        for me_ref in (8, 24):
+            q = dict(p, me_ref=me_ref)
+            for name, mix in mixes:
+                seq0 = constant_bits_seq(pl, pb / (1 - mix.get("S", 0)), n, rng, tol=0.5)
+                ks = list(mix)
+                types = rng.choices(ks, weights=[mix[k] for k in ks], k=n)
+                seqp = [retype(m, t) for m, t in zip(seq0, types)]
+                st_p = steady(new_core(seqp, 120, types, "P", q), n)
+                cp = st_p * n_mb + p["frame_overhead"]
+                g = ci + (gop - 1) * cp
+                lag = frame_lag([ci] + [cp] * (gop - 1), T)
+                rows.append([r, round(ib), round(sum(m["bits"] for m in seqp) / n), me_ref, name,
+                             round(st_i), round(st_p), "%.2f" % (ci / T), "%.2f" % (cp / T),
+                             "%.2f" % (g / (gop * T)),
+                             "grows" if lag is None else "%.2f" % lag,
+                             "-" if lag is None else 1 + math.ceil(lag - 1e-9)])
+    print(md_table(["r (I/P bits)", "I bits/MB", "P bits/MB", "ME refinement points", "P mix",
+                    "I cycles/MB", "P cycles/MB", "I frame / T", "P frame / T", "GOP / 10 T",
+                    "input lag (frames)", "input frame buffers"], rows))
+    fb = n_mb * 384
+    print("\nDDR traffic at 1080p60 (MB-tiled, 384 B/MB): input write + read %.0f MB/s, recon write"
+          " + reference read %.0f MB/s, NAL %.0f MB/s, total %.0f MB/s.\n"
+          % (2 * fb * fps / 1e6, 2 * fb * fps / 1e6, rate / 8 / 1e6, (4 * fb * fps + rate / 8) / 1e6))
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--section", default="all",
-                    choices=["all", "validate", "loop", "budget", "sweep", "corpus", "pframes", "refstore"])
+                    choices=["all", "validate", "loop", "budget", "sweep", "corpus", "pframes", "refstore", "p60"])
     ap.add_argument("--rows", type=int, default=4,
                     help="MB rows from the middle of each 1080p frame (0 = whole frame)")
     ap.add_argument("--a1-dir", default=os.environ.get("A1_DIR", str(STATS)),
@@ -982,10 +1054,13 @@ def main():
     ap.add_argument("--coef-slots", type=int)
     ap.add_argument("--engine", choices=["new", "h264cavlc", "h264cavlc2"])
     ap.add_argument("--packer", choices=["token", "tobytes"])
+    ap.add_argument("-K", type=int, help="CAVLC levels per cycle (default 2)")
     a = ap.parse_args()
     p = dict(NEW)
     if a.L is not None:
         p["L"] = a.L
+    if a.K is not None:
+        p["levels_per_token"] = a.K
     for k in ("order", "coef_slots", "engine", "packer"):
         if getattr(a, k) is not None:
             p[k] = getattr(a, k)
@@ -1006,6 +1081,8 @@ def main():
         report_pframes(a, p)
     if s in ("all", "refstore"):
         report_refstore(a, p)
+    if s in ("all", "p60"):
+        report_p60(a, p)
     import resource
     print("cycle_model: max RSS %.0f MB" % (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
           file=sys.stderr)

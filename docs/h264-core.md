@@ -1,23 +1,25 @@
 # Mode A H.264 core: architecture specification (Phase 6b, A2)
 
-**Status: proposal for review (2026-12-11).** Nothing here is built yet.
-Settled inputs: PLAN.md §13 (decision 2026-12-09) and the design decisions
-of [phases/06b-hardh264-extensions.md](phases/06b-hardh264-extensions.md).
+**Status: approved 2026-12-11** (decisions D1–D12 in §8). Nothing here is
+built yet. Settled inputs: PLAN.md §13 (decisions 2026-12-09 and
+2026-12-11) and the design decisions of
+[phases/06b-hardh264-extensions.md](phases/06b-hardh264-extensions.md).
 Measured input: the old core's cycle profile,
 [phases/06b-results.md](phases/06b-results.md) step 3 (A1). Budget check:
-the cycle model `sim/h264/cycle_model.py` (A3, §3). Choices not settled by
-those documents are listed in §8 with a recommendation each; the text
-below assumes the recommendation and marks it **(→ D*n*)**.
+the cycle model `sim/h264/cycle_model.py` (A3, §3). The text marks each
+choice settled in §8 with **(→ D*n*)**.
 
 Contents: 1 overview · 2 stages and buffers · 3 cycle budget · 4 interfaces
-· 5 no-deadlock design · 6 resources · 7 verification · 8 open decisions.
+· 5 no-deadlock design · 6 resources · 7 verification · 8 decisions.
 
 ## 1. Overview
 
 One clock (`clk`, 100 MHz target), one slice per frame, 1080p30 =
 8,160 MBs per frame → **408 cycles/MB**, target **≤ 370 worst case up to
-1,100 bits/MB**. Samples move 4 per cycle (one 4-sample row of a 4×4
-block), coefficients 4 per cycle.
+1,100 bits/MB**. Built with headroom for 1080p60 (204 cycles/MB averaged
+over a frame, §3.8) (→ D10). Samples move 4 per cycle (one 4-sample row
+of a 4×4 block), coefficients 4 per cycle. Input frames come MB-tiled
+from DDR (→ D8).
 
 The core is a pipeline of three MB-granular stages, each working on a
 different macroblock, joined by buffers with explicit valid/ready:
@@ -63,7 +65,7 @@ back-pressure finding).
           └────────────────────────────────────┤ sequencer + nC     │        DDR (Phase 7) /
                                                │ MB header writer   │        memory model (sim)
                                                │ CAVLC (4 coeff in, │
-                                               │  1 word/cycle out) │
+                                               │  2 levels/cycle)   │
                                                │ packer (1 word ≤32 │
                                                │  bits/cycle), EP   │──► NAL out (32-bit v/r)
                                                └────────────────────┘
@@ -113,7 +115,8 @@ back-pressure finding).
   prev_intra4x4_pred_mode/rem, intra_chroma_pred_mode, mvd_l0, real CBP
   `me(v)`, mb_qp_delta only where the syntax has it); slice-header writer
   (I/IDR and P, frame_num mod 16, idr_pic_id, deblocking disabled,
-  slice_qp_delta); a new Verilog CAVLC engine and packer (→ D2).
+  slice_qp_delta); a new Verilog CAVLC engine, K = 2 levels per cycle,
+  and packer (→ D2, D11).
 - **Deblocking off** (`disable_deblocking_filter_idc = 1`), one reference
   frame, frame_num mod 16, no reordering, no MMCO.
 
@@ -135,7 +138,7 @@ equivalents (a BRAM18 counts 0.5).
 | S2 loop | 1 row issued per cycle; loop latency **L = 14** (target, §3) | neighbour edge registers (per-block right column / bottom row, MB left column) | MB input buffer (source), prediction buffer, context store (top row, top-left, top-right) | coefficient buffer, recon → context store + reference store, recon edges |
 | S2 DC paths | I16 luma DC: ~12 cycles after the last luma block; chroma DC ~8 | 16 + 8 DC values; dequantised AC of the MB held until its DC is back (LUT-RAM, 24 blocks × 16 × 16 bit) | quantiser arbiter | inverse transform |
 | S3 sequencer + nC | per MB: header, then blocks in standard order | left/top TotalCoeff | MB record FIFO, coefficient buffer, context store (top nC) | CAVLC, header writer |
-| S3 CAVLC engine | load 4 cycles per coded 16-coefficient block (overlapped), 2 cycles to first word, then **1 word per cycle** | 2 block registers (load one, code the other) | coefficient buffer | packer |
+| S3 CAVLC engine | load 4 cycles per coded 16-coefficient block (overlapped), 2 cycles to first word, then **1 word (≤ 2 levels, K = 2) per cycle** | 2 block registers (load one, code the other) | coefficient buffer | packer |
 | S3 packer + EP | 1 word (≤ 32 bits) per cycle into a 64-bit accumulator; EP on 4 bytes/cycle | — | CAVLC, header writer, slice-header writer | NAL output FIFO |
 
 ### Buffers
@@ -152,7 +155,7 @@ equivalents (a BRAM18 counts 0.5).
 | Neighbour context store | per MB of the row above: bottom recon row (16 + 2 × 8 px), 4 I4x4 modes, MV, type, 8 TotalCoeff | pixels 1 BRAM36 (3,840 B); contexts 0.5 BRAM36 | S2 (pixels), S1 (modes, MV, type), S3 (nC) → S1, S2, S3 | left-MB context in registers |
 | Reference store FIFOs | refill read 4 KB, recon write 4 KB | 2 BRAM36 | IF ↔ window cache / S2 | ≥ 10 MBs each |
 | NAL output FIFO | 8 KB | 2 BRAM36 | packer → NAL out | absorbs DMA latency |
-| **Total** | | **≈ 45 BRAM36** (33 without the chroma window, D6) | | |
+| **Total** | | **≈ 45 BRAM36** (33 without the chroma window, D6); the input frame is in DDR (D8), no 16-line buffer | | |
 
 ### Reference store layout and window refill
 
@@ -286,41 +289,42 @@ port is free, so the inverse tail of MB *n* overlaps.
 ### 3.3 Budget per MB type
 
 Every MB of the same type at a fixed bits/MB (MBs drawn from the corpus
-within ±6 %), steady state at 100 MHz; S1/S2/S3 alone and the pipeline
-together (the slowest stage, plus coupling through the buffers):
+within ±6 %), steady state at 100 MHz, CAVLC at K = 2 (→ D11); S1/S2/S3
+alone and the pipeline together (the slowest stage, plus coupling through
+the buffers):
 
 | MB type | slice | bits/MB | S1 analysis | S2 loop alone | S3 bitstream alone | cycles/MB (pipeline, steady) | p95 MB period | margin to 370 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | I4 | I | 46 | 74 | 124 | 1 | 124 | 124 | +246 |
-| I4 | I | 304 | 74 | 124 | 116 | 124 | 167 | +246 |
-| I4 | I | 704 | 74 | 124 | 168 | 168 | 184 | +202 |
-| I4 | I | 1100 | 74 | 124 | 242 | 242 | 266 | +128 |
-| I4 | I | 1702 | 74 | 124 | 357 | 357 | 376 | +13 |
+| I4 | I | 304 | 74 | 124 | 110 | 124 | 178 | +246 |
+| I4 | I | 704 | 74 | 124 | 146 | 146 | 154 | +224 |
+| I4 | I | 1100 | 74 | 124 | 156 | 156 | 160 | +214 |
+| I4 | I | 1702 | 74 | 124 | 174 | 174 | 181 | +196 |
 | I16 | I | 34 | 74 | 102 | 4 | 102 | 102 | +268 |
-| I16 | I | 304 | 74 | 102 | 117 | 117 | 149 | +253 |
-| I16 | I | 706 | 74 | 102 | 175 | 175 | 196 | +195 |
-| I16 | I | 1100 | 74 | 102 | 250 | 250 | 275 | +120 |
-| I16 | I | 1698 | 74 | 102 | 368 | 368 | 390 | +2 |
+| I16 | I | 304 | 74 | 102 | 111 | 111 | 146 | +259 |
+| I16 | I | 706 | 74 | 102 | 149 | 149 | 160 | +221 |
+| I16 | I | 1100 | 74 | 102 | 161 | 161 | 165 | +209 |
+| I16 | I | 1698 | 74 | 102 | 179 | 179 | 187 | +191 |
 | P | P | 40 | 168 | 96 | 1 | 168 | 168 | +202 |
-| P | P | 275 | 168 | 96 | 116 | 168 | 222 | +202 |
-| P | P | 667 | 168 | 96 | 167 | 168 | 187 | +202 |
-| P | P | 1070 | 168 | 96 | 240 | 240 | 267 | +130 |
-| P | P | 1668 | 168 | 96 | 356 | 356 | 376 | +14 |
+| P | P | 275 | 168 | 96 | 110 | 168 | 230 | +202 |
+| P | P | 667 | 168 | 96 | 145 | 168 | 214 | +202 |
+| P | P | 1070 | 168 | 96 | 155 | 168 | 176 | +202 |
+| P | P | 1668 | 168 | 96 | 173 | 173 | 180 | +197 |
 | S | P | 0 | 168 | 96 | 0 | 168 | 168 | +202 |
 
 Sensitivity to L and to the coefficient-buffer depth (real I-frame MB sequences, middle 4 MB rows; steady cycles/MB / p99 MB period):
 
 | stream | bits/MB | L 14, 2 slots | L 14, 4 slots | L 14, 8 slots | L 22, 4 slots | L 30, 4 slots |
 |---|---:|---:|---:|---:|---:|---:|
-| film_crowd_run_qp16 | 1137 | 242 / 320 | 242 / 320 | 242 / 320 | 242 / 320 | 248 / 320 |
-| vhs_old_town_qp20 | 1136 | 255 / 286 | 255 / 286 | 255 / 286 | 255 / 286 | 255 / 286 |
-| syn_noisy_qp24 | 1041 | 226 / 255 | 226 / 255 | 226 / 255 | 226 / 255 | 226 / 255 |
-| game_minecraft_qp12 | 937 | 223 / 342 | 219 / 342 | 215 / 342 | 235 / 342 | 255 / 355 |
+| film_crowd_run_qp16 | 1137 | 156 / 169 | 156 / 169 | 156 / 169 | 169 / 182 | 217 / 230 |
+| vhs_old_town_qp20 | 1136 | 158 / 162 | 158 / 162 | 158 / 162 | 169 / 174 | 217 / 222 |
+| syn_noisy_qp24 | 1041 | 156 / 161 | 156 / 161 | 156 / 161 | 169 / 174 | 217 / 222 |
+| game_minecraft_qp12 | 937 | 147 / 209 | 144 / 209 | 140 / 209 | 169 / 254 | 217 / 302 |
 
 Reading the table:
-- **I frames are bitstream-bound above ~400 bits/MB**; below that the
+- **I frames are bitstream-bound above ~500 bits/MB**; below that the
   loop (I4x4 124, I16x16 102, P 96 cycles) sets the pace.
-- **P frames are analysis-bound up to ~700 bits/MB**: S1 takes 168 cycles with even MVs
+- **P frames are analysis-bound up to ~1,600 bits/MB**: S1 takes 168 cycles with even MVs
   (6 candidates + 8 refinement points) and 232 with the full ±2
   refinement (24 points). ME candidate count × 4 cycles + 6 per phase:
   6 × 4 + 6 = 30, 8 × 4 + 6 = 38 (24 × 4 + 6 = 102); intra costs 70,
@@ -328,9 +332,12 @@ Reading the table:
 - **P_Skip** MBs still pass S1 and S2 (S2 must produce their
   reconstruction for the reference); they cost S1's 168 cycles and ~0 in
   S3. An optional bypass (SAD = 0 at the skip MV ⇒ recon = prediction,
-  skip S2) is not needed for the budget.
-- **At 1,100 bits/MB the worst MB type is at ~250 cycles: margin ≈ 120
-  cycles (≈ 33 %) to 370**, and still ≤ 370 at ~1,700 bits/MB.
+  skip S2) is not needed for the budget (→ D12).
+- **At 1,100 bits/MB the worst MB type is at 168 cycles (P, S1-bound):
+  margin ≈ 200 cycles (≈ 55 %) to 370**; ≤ 179 at ~1,700 bits/MB. (K = 1
+  gave ~250 at 1,100 bits/MB.)
+- Loop latency matters more now that S3 is fast: L = 22 gives 169, L = 30
+  gives 217 cycles/MB on dense I frames.
 
 ### 3.4 Bitstream path: cycles vs bits/MB
 
@@ -338,32 +345,33 @@ Steady-state cycles/MB with every MB at the given density (I4x4), for the
 bitstream options. "Word" = one CAVLC output (coeff_token + T1 signs,
 one level, or total_zeros + run_befores). The new engine at K = 1 codes
 one level per cycle; K = 2/4 code 2/4 levels per cycle (merged into one
-≤ 32-bit word).
+≤ 32-bit word). v1 is K = 2 (→ D11); "new CAVLC + h264tobytes" is at K = 2.
 
-| bits/MB | new: 4-wide CAVLC + token packer | new, K=2 levels/cycle | new, K=4 levels/cycle | 2 x h264cavlc + token packer | 1 x h264cavlc + token packer | 2 x h264cavlc + h264tobytes | new CAVLC + h264tobytes |
+| bits/MB | new: 4-wide CAVLC K=1 + token packer | new, K=2 levels/cycle (v1) | new, K=4 levels/cycle | 2 x h264cavlc + token packer | 1 x h264cavlc + token packer | 2 x h264cavlc + h264tobytes | new CAVLC + h264tobytes |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 100 | 124 | 124 | 124 | 191 | 215 | 191 | 124 |
 | 300 | 124 | 124 | 124 | 325 | 376 | 325 | 124 |
-| 500 | 148 | 136 | 135 | 360 | 419 | 360 | 161 |
-| 700 | 170 | 147 | 146 | 375 | 429 | 375 | 228 |
-| 900 | 202 | 149 | 146 | 379 | 428 | 381 | 292 |
-| 1100 | 241 | 155 | 152 | 390 | 434 | 402 | 362 |
-| 1300 | 286 | 161 | 154 | 397 | 438 | 452 | 424 |
-| 1500 | 315 | 165 | 155 | 400 | 438 | 494 | 472 |
-| 1700 | 356 | 174 | 156 | 406 | 440 | 549 | 529 |
-| 2000 | 384 | 185 | 157 | 411 | 441 | 623 | 604 |
+| 500 | 148 | 136 | 135 | 360 | 419 | 360 | 141 |
+| 700 | 170 | 147 | 146 | 375 | 429 | 375 | 194 |
+| 900 | 202 | 149 | 146 | 379 | 428 | 381 | 252 |
+| 1100 | 241 | 155 | 152 | 390 | 434 | 402 | 310 |
+| 1300 | 286 | 161 | 154 | 397 | 438 | 452 | 373 |
+| 1500 | 315 | 165 | 155 | 400 | 438 | 494 | 420 |
+| 1700 | 356 | 174 | 156 | 406 | 440 | 549 | 479 |
+| 2000 | 384 | 185 | 157 | 411 | 441 | 623 | 551 |
 
 - The reused **h264cavlc** reads 1 coefficient per cycle (16 + 2 per
   block): one engine is over 370 from ~300 bits/MB; a luma/chroma pair
   is at 390 at 1,100 bits/MB even with CBP skipping. **h264tobytes**
-  (≤ 4 bits per cycle) is over 370 at ~1,100 bits/MB whatever feeds it.
+  (≤ 4 bits per cycle) is over 370 from ~1,100–1,300 bits/MB whatever
+  feeds it.
 - At low QP a word carries only ~5 bits on average (most levels are ±1–3
   in 1–3 bits), so the bitstream side is word-bound, not bit-bound:
   1,100 bits/MB ≈ 215 words/MB at K = 1, ~90 at K = 2.
-- **Recommendation (D2): a new Verilog CAVLC engine, K = 1, plus a new
-  word-per-cycle packer.** 241 cycles at 1,100 bits/MB and 356 at 1,700.
-  K = 2 (two chained suffixLength updates per cycle) is the upgrade if a
-  later feature needs S3 headroom.
+- **Decision (D2, D11): a new Verilog CAVLC engine at K = 2 (two chained
+  suffixLength updates per cycle), plus a new word-per-cycle packer.**
+  155 cycles at 1,100 bits/MB and 174 at 1,700 (K = 1: 241 and 356);
+  K = 4 would add little (152 / 156).
 
 ### 3.5 Corpus-like sequences
 
@@ -373,47 +381,48 @@ per-frame overhead:
 
 | stream (I, frame 0) | bits/MB | cycles/MB (incl. frame overhead) | steady | worst MB row | p99 MB period | max MB bits |
 |---|---:|---:|---:|---:|---:|---:|
-| film_crowd_run_qp12 | 1256 | 258 | 271 | 317 | 377 | 2319 |
-| film_crowd_run_qp16 | 959 | 214 | 226 | 272 | 344 | 2005 |
-| film_crowd_run_qp20 | 676 | 175 | 183 | 225 | 300 | 1646 |
-| film_crowd_run_qp24 | 458 | 148 | 151 | 186 | 256 | 1315 |
-| film_old_town_qp12 | 1157 | 251 | 256 | 286 | 315 | 1909 |
-| film_old_town_qp16 | 853 | 195 | 201 | 232 | 264 | 1598 |
-| film_old_town_qp20 | 540 | 154 | 158 | 186 | 215 | 1313 |
-| game_minecraft_qp12 | 721 | 188 | 203 | 252 | 342 | 2648 |
-| game_minecraft_qp16 | 574 | 170 | 181 | 218 | 311 | 2271 |
-| game_minecraft_qp20 | 435 | 150 | 156 | 179 | 279 | 1866 |
-| syn_noisy_qp12 | 1971 | 386 | 388 | 390 | 406 | 2894 |
-| syn_noisy_qp16 | 1671 | 358 | 360 | 365 | 393 | 2442 |
-| syn_noisy_qp20 | 1363 | 308 | 310 | 316 | 365 | 2031 |
-| syn_noisy_qp24 | 1049 | 228 | 229 | 238 | 316 | 1741 |
-| syn_noisy_qp28 | 708 | 165 | 166 | 175 | 245 | 1419 |
-| vhs_old_town_qp12 | 1717 | 364 | 366 | 369 | 384 | 1916 |
-| vhs_old_town_qp16 | 1425 | 322 | 324 | 329 | 348 | 1592 |
-| vhs_old_town_qp20 | 1111 | 250 | 252 | 258 | 282 | 1272 |
-| vhs_old_town_qp24 | 773 | 174 | 175 | 180 | 194 | 967 |
-| vhs_old_town_qp28 | 451 | 150 | 150 | 153 | 159 | 629 |
+| film_crowd_run_qp12 | 1256 | 160 | 161 | 167 | 185 | 2319 |
+| film_crowd_run_qp16 | 959 | 151 | 154 | 160 | 176 | 2005 |
+| film_crowd_run_qp20 | 676 | 140 | 142 | 155 | 167 | 1646 |
+| film_crowd_run_qp24 | 458 | 131 | 132 | 148 | 169 | 1315 |
+| film_old_town_qp12 | 1157 | 157 | 158 | 162 | 168 | 1909 |
+| film_old_town_qp16 | 853 | 152 | 152 | 156 | 160 | 1598 |
+| film_old_town_qp20 | 540 | 139 | 141 | 149 | 155 | 1313 |
+| game_minecraft_qp12 | 721 | 136 | 140 | 153 | 221 | 2648 |
+| game_minecraft_qp16 | 574 | 132 | 135 | 144 | 220 | 2271 |
+| game_minecraft_qp20 | 435 | 128 | 129 | 136 | 217 | 1866 |
+| syn_noisy_qp12 | 1971 | 185 | 186 | 188 | 199 | 2894 |
+| syn_noisy_qp16 | 1671 | 174 | 174 | 176 | 190 | 2442 |
+| syn_noisy_qp20 | 1363 | 162 | 163 | 164 | 177 | 2031 |
+| syn_noisy_qp24 | 1049 | 156 | 156 | 157 | 165 | 1741 |
+| syn_noisy_qp28 | 708 | 153 | 154 | 154 | 160 | 1419 |
+| vhs_old_town_qp12 | 1717 | 176 | 176 | 178 | 185 | 1916 |
+| vhs_old_town_qp16 | 1425 | 165 | 165 | 166 | 172 | 1592 |
+| vhs_old_town_qp20 | 1111 | 158 | 158 | 158 | 162 | 1272 |
+| vhs_old_town_qp24 | 773 | 154 | 154 | 154 | 157 | 967 |
+| vhs_old_town_qp28 | 451 | 147 | 148 | 150 | 154 | 629 |
 
-The other 20 points (< 400 bits/MB) are at 124–142 cycles/MB, worst MB row ≤ 163. *Worst MB row*: the slowest 120 consecutive MBs, which is what a row-locked input (§3.7) must sustain; *p99 MB period*: single-MB bursts, absorbed by the buffers.
+The other 20 points (< 400 bits/MB) are at 124–128 cycles/MB, worst MB row ≤ 140. *Worst MB row*: the slowest 120 consecutive MBs, which is what a row-locked input (§3.7) would have had to sustain; *p99 MB period*: single-MB bursts, absorbed by the buffers.
 
 Synthetic P frames (corpus residuals, retyped by the mix shown):
 
 | profile | ME refinement points | bits/MB | S1 analysis | cycles/MB (steady) | p95 MB period |
 |---|---:|---:|---:|---:|---:|
 | desktop (95 % skip) | 8 | 14 | 168 | 168 | 168 |
-| game (30 % skip) | 8 | 479 | 168 | 168 | 358 |
-| film, high motion | 8 | 970 | 168 | 226 | 332 |
-| worst: all P_16x16 | 8 | 1016 | 168 | 233 | 335 |
-| worst: all intra in P | 8 | 1048 | 168 | 236 | 331 |
+| game (30 % skip) | 8 | 479 | 168 | 168 | 323 |
+| film, high motion | 8 | 970 | 168 | 168 | 218 |
+| worst: all P_16x16 | 8 | 1016 | 168 | 168 | 192 |
+| worst: all intra in P | 8 | 1048 | 168 | 168 | 192 |
 | desktop (95 % skip) | 24 | 15 | 232 | 232 | 232 |
-| game (30 % skip) | 24 | 479 | 232 | 232 | 437 |
-| film, high motion | 24 | 1000 | 232 | 232 | 354 |
-| worst: all P_16x16 | 24 | 1004 | 232 | 234 | 331 |
-| worst: all intra in P | 24 | 1020 | 232 | 232 | 341 |
+| game (30 % skip) | 24 | 479 | 232 | 232 | 386 |
+| film, high motion | 24 | 1000 | 232 | 232 | 304 |
+| worst: all P_16x16 | 24 | 1004 | 232 | 232 | 257 |
+| worst: all intra in P | 24 | 1020 | 232 | 232 | 257 |
 
-- Every I frame up to 1,100 bits/MB averages ≤ 252 cycles/MB and its
-  worst MB row is ≤ 272; the only frame above 370 is syn_noisy QP 12
-  (1,971 bits/MB, ~480 Mb/s, outside the product range).
+- Every corpus I frame averages ≤ 186 cycles/MB, worst MB row ≤ 188,
+  including syn_noisy QP 12 (1,971 bits/MB, ~480 Mb/s, outside the
+  product range); up to 1,100 bits/MB ≤ 161. (K = 1: ≤ 252, and syn_noisy
+  QP 12 at 386.)
 - Coefficient buffer depth: 4 slots are enough (sensitivity table in
   §3.3); 2 slots cost ≤ 2 % on the burstiest stream, 8 gain ≤ 2 %.
 
@@ -433,22 +442,61 @@ Synthetic P frames (corpus residuals, retyped by the mix shown):
   cycles = 2.1 B/cycle at 100 MHz; with a 3-MB prefetch lead (> 1,000
   cycles) DDR latency (≈ 0.1–0.5 µs) is hidden.
 
-### 3.7 The input side caps the budget (→ D8)
+### 3.7 The input side (→ D8)
 
 The 408 cycles/MB assume the input frame is spread over the whole 1/30 s.
-With PLAN.md's 16-line double buffer (no frame buffer) the core must keep
-pace with the *source's* line rate during active video:
-- 1080p30 source: a 16-line MB row arrives every 16 × 29.6 µs = 474 µs
-  → **395 cycles/MB**, per MB row (the vertical blanking cannot be
-  banked). Fine against 370.
-- **1080p60 (or 50) source, every second frame encoded: a row every
-  237 µs → 197 cycles/MB** during the encoded frame, then idle for the
-  skipped one. Above that the double buffer overflows. In the model, I
-  frames above ~850 bits/MB and P
-  frames with the full ±2 refinement (S1 232) exceed 197; P frames with
-  even MVs (S1 168) fit only below ~700 bits/MB.
+With PLAN.md's former 16-line double buffer (no frame buffer) the core
+would have had to keep pace with the *source's* line rate during active
+video: 395 cycles/MB per MB row for a 1080p30 source, but **197** while a
+60 fps source delivers the encoded frame (a 16-line row every 237 µs),
+which I frames above ~850 bits/MB (at K = 1) and P frames with 24
+refinement points exceed.
 
-So 60 fps sources need the encoded frame buffered: see D8.
+Decision D8: the colour converter writes each encoded frame MB-tiled to
+DDR and the core reads it back at its own pace. The core then only has
+to average 408 cycles/MB over the frame at 30 fps, 204 at 60 fps, or over
+a GOP if it has a spare input buffer (§3.8). Costs 3.1 MB of DDR per
+input buffer and +~187 MB/s at 30 encoded frames/s.
+
+### 3.8 1080p60 check (→ D10)
+
+`cycle_model.py --section p60`: one core at 100 MHz, 1080p60 → **204
+cycles/MB** (1,666,667 cycles per frame); 240 Mb/s CBR → 490 bits/MB on
+average; IDR every 10 frames, the I frame at r = 3–5× the P-frame bits.
+I frame: every MB I4x4 at the I-frame average; P frame: the film mix
+(5 % skip, 75 % P_16x16, 20 % intra) or all P_16x16 at the P-frame
+average. Frame cycles = steady cycles/MB × 8,160 + 2,000.
+
+| r (I/P bits) | I bits/MB | P bits/MB | ME refinement points | P mix | I cycles/MB | P cycles/MB | I frame / T | P frame / T | GOP / 10 T | input lag (frames) | input frame buffers |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 1225 | 376 | 8 | film, high motion | 158 | 168 | 0.78 | 0.82 | 0.82 | 0.00 | 1 |
+| 3 | 1225 | 383 | 8 | all P_16x16 | 158 | 168 | 0.78 | 0.82 | 0.82 | 0.00 | 1 |
+| 3 | 1225 | 394 | 24 | film, high motion | 158 | 232 | 0.78 | 1.14 | 1.10 | grows | - |
+| 3 | 1225 | 378 | 24 | all P_16x16 | 158 | 232 | 0.78 | 1.14 | 1.10 | grows | - |
+| 4 | 1508 | 358 | 8 | film, high motion | 166 | 169 | 0.81 | 0.83 | 0.83 | 0.00 | 1 |
+| 4 | 1508 | 348 | 8 | all P_16x16 | 166 | 168 | 0.81 | 0.82 | 0.82 | 0.00 | 1 |
+| 4 | 1508 | 366 | 24 | film, high motion | 166 | 232 | 0.81 | 1.14 | 1.10 | grows | - |
+| 4 | 1508 | 356 | 24 | all P_16x16 | 166 | 232 | 0.81 | 1.14 | 1.10 | grows | - |
+| 5 | 1751 | 329 | 8 | film, high motion | 174 | 168 | 0.86 | 0.82 | 0.83 | 0.00 | 1 |
+| 5 | 1751 | 327 | 8 | all P_16x16 | 174 | 168 | 0.86 | 0.82 | 0.83 | 0.00 | 1 |
+| 5 | 1751 | 342 | 24 | film, high motion | 174 | 232 | 0.86 | 1.14 | 1.11 | grows | - |
+| 5 | 1751 | 334 | 24 | all P_16x16 | 174 | 232 | 0.86 | 1.14 | 1.11 | grows | - |
+
+- **With 8 refinement points one core does 1080p60**: every frame at
+  0.78–0.86 of the frame time (I frames 158–174 cycles/MB at 1,225–1,750
+  bits/MB, P frames S1-bound at 168), so not even GOP averaging is needed;
+  ~15 % margin.
+- **With 24 refinement points it does not**: S1 takes 232 cycles/MB,
+  every P frame is 1.14 frame times and the GOP 1.10; no input buffering
+  helps. 24 points at 60 fps need S1 ≤ ~190 (e.g. overlap the MC fetch
+  with the next MB's intra costs, or a second SAD unit).
+- **K = 2 is what makes the I frame fit.** At K = 1 the I frame takes
+  1.29–1.75 frame times (264–357 cycles/MB); the GOP still fits (0.87–0.92)
+  but only with a second input frame buffer (lag up to 0.75 frame).
+- Loop latency: L ≤ ~22 keeps I frames below 204 (L = 30: 217 on dense
+  I frames, §3.3 sensitivity).
+- DDR at 1080p60: input write + read 376 MB/s, recon + reference 376 MB/s,
+  NAL 30 MB/s: **~0.78 GB/s** of the ~1.3 GB/s usable.
 
 ## 4. Interfaces
 
@@ -477,6 +525,10 @@ must not depend on `ready` (combinationally). `clk` is the only clock;
   status register) and aborts the frame (watchdog path, §5). This is the
   NEWLINE rule turned into a check.
 - `pix_ready` falls only when all 4 input slots are full.
+- Source (→ D8): a feeder (Phase 7) that reads the MB-tiled input frame
+  from DDR (one 384-B read per MB) and stalls freely on `pix_ready`. The
+  old core's NEWLINE rule (no chroma before the row's NEWLINE) belongs to
+  its own feeder and does not apply here.
 
 ### 4.2 Reference store (burst interface)
 
@@ -500,9 +552,11 @@ Two independent channels, each one transaction = one MB (384 B, tiled):
   simulation uses a memory model with random latency and random
   `rd_valid`/`wr_ready` gaps.
 - Traffic per frame: recon write 3.13 MB, reference read 3.13 MB, NAL
-  output ≤ 1 MB at 240 Mb/s: **7.3 MB/frame ≈ 218 MB/s** at 30 fps
-  (PLAN.md §9 allows ~0.5 GB/s for mode A). I frames skip the reads; with
-  an IDR interval of 1 the writes can be skipped too.
+  output ≤ 1 MB at 240 Mb/s: **7.3 MB/frame ≈ 218 MB/s** at 30 fps; plus
+  the input frame (D8) written and read, 6.3 MB: **13.6 MB/frame ≈
+  0.41 GB/s** at 30 fps, ~0.78 GB/s at 60 fps (PLAN.md §9). I frames skip
+  the reference reads; with an IDR interval of 1 the recon writes can be
+  skipped too.
 
 ### 4.3 NAL / byte output
 
@@ -614,25 +668,25 @@ Logic LUT6 equivalents, by analogy with the old core (4.4k LUT for a
 | Coefficient buffer + MB record FIFO | 200 | 200 | 100 | 1 | |
 | Neighbour context store | 300 | 200 | | 1.5 | |
 | S3 slice header + MB-layer writer | 1,200 | 500 | | | |
-| S3 CAVLC engine (K = 1) | 1,800 | 900 | | | |
+| S3 CAVLC engine (K = 2) | 2,100 | 1,000 | | | |
 | S3 packer + EP + NAL FIFO | 900 | 500 | | 2 | |
 | Reference store interface + FIFOs | 700 | 600 | | 2 | |
 | Per-frame control, status, watchdog | 400 | 300 | | | |
-| **Total** | **≈ 17k** (22k at +30 %) | **≈ 13k** | **≈ 250** | **≈ 45** (33 w/o chroma window) | **10** |
+| **Total** | **≈ 17.5k** (23k at +30 %) | **≈ 13k** | **≈ 250** | **≈ 45** (33 w/o chroma window) | **10** |
 
-- **Against the ~26k LUT target: fits, ~17k nominal, 22k pessimistic.**
+- **Against the ~26k LUT target: fits, ~17.5k nominal, 23k pessimistic.**
   Caveat: the old core's nextpnr report counted 8,453 LUT *sites* for
-  4.4k logic LUTs + 0.8k LUT-RAM (Phase 6). If the 50 % rule is read in
-  nextpnr sites, 17k logic LUTs may report as ~25–28k; step 8 measures it
-  on the first synthesised blocks (D9).
-- **Against PLAN.md §9** (mode A core + DMA + cache: 8–20k LUT, 10–30
-  BRAM, 0–10 DSP): LUT at the top of the range, **BRAM over (33–45 vs
-  30)**, DSP at the limit.
+  4.4k logic LUTs + 0.8k LUT-RAM (Phase 6). The limit is measured in
+  nextpnr-xilinx LUT sites (→ D9), where 17.5k logic LUTs may report as
+  ~26–28k; checked on the first synthesised S2 + S3 blocks.
+- **PLAN.md §9** was 8–20k LUT, 10–30 BRAM, 0–10 DSP for the mode A core
+  + DMA + cache; updated 2026-12-11 to this estimate (17.5–23k LUT, 33–45
+  BRAM, ~10 DSP).
 - **Mode A + mode B together.** Other blocks per §9: HDMI RX/TX, audio,
   colour + raster→MB, DDR/AXI ≈ 9–13k LUT; JPEG-LS 4× + tiler 12–25k.
   Total ≈ 38–43k LUT (72–81 % of 53k) with JPEG-LS at the low end, up to
-  ~60k (does not fit) at the high end. BRAM: 45 + 23 (raster→MB) + 10–20
-  + 8–16 + 4 ≈ 90–108 of 140 (fits; ~70 with D6/D8). So a single
+  ~60k (does not fit) at the high end. BRAM: 45 + 3 (input via DDR, D8)
+  + 10–20 + 8–16 + 4 ≈ 70–88 of 140 (fits; ~58–76 with D6's fallback). So a single
   bitstream is plausible only with a small JPEG-LS (≤ ~15k) and is
   routing-risky above ~75 % LUTs; the two-bitstream fallback stays the
   default assumption until Phase 8 has numbers.
@@ -668,65 +722,54 @@ frames, IDR every 10), all QPs; `stress.py` with random back-pressure on
 NAL out and the reference store, random input gaps, ≥ 10⁸ MBs over the
 phase; cycles/MB vs bits/MB compared with this model (step 8).
 
-## 8. Open decisions (each with a recommendation) [and each answered by the user]
+## 8. Decisions (2026-12-11)
 
-1. **D1 — I4x4 issue order: wavefront vs z-order.** Recommend
-   **wavefront** (dynamic list scheduling: per-block ready flags + an issue
-   picker, ~300 LUT). I4x4 loop 124 vs 174 cycles at L = 14, and L can
-   grow to ~30 for timing closure at little cost. Coefficients are stored
-   by block index, so the bitstream order is unaffected. [Wavefront scheduling ounds good to me!]
-2. **D2 — CAVLC and packer: reuse or rewrite.** Recommend **new Verilog
-   CAVLC (4 coefficients in, 1 word/cycle out, K = 1) and a new
-   word-per-cycle packer with EP**; keep `h264cavlc`/`h264tobytes` in the
-   fork as references and for the old core. Reusing them fails the budget
-   at one clock (h264cavlc pair 390, h264tobytes 362–402 at 1,100 bits/MB,
-   §3.4); modifying the VHDL to 4-wide input is a rewrite anyway. [Yes, it's now appropriate to do a rewrite.]
-3. **D3 — SAD or SATD for decisions.** Recommend **SAD + λ·bits in v1**
-   (one shared 64-PE SAD unit; SATD costs ~1.5k LUT of Hadamard trees);
-   SATD for I16 vs I4x4 as a Phase 9 quality item, measured against x264. [Dunno what any of that means. Maybe start with the smaller/easier one and add the bigger one as an optional "nice to have" in the project PLAN.]
-4. **D4 — where the I4x4 mode decision sits.** Recommend **in S1, on
-   source pixels** (top from the reconstructed row above, left from source).
-   Keeps it out of the loop (A1: +9 CLK2 per pair in the old core); at the
-   QPs this product runs (≤ 28) source ≈ reconstruction. Alternative: V/H/DC
-   costs on reconstructed neighbours inside the loop (+2–3 cycles of L,
-   ~+20 cycles/MB with the wavefront). [Whatever you think is best.]
-5. **D5 — coefficient buffer depth.** Recommend **4 MB slots (1
-   BRAM36)**; 2 slots cost ≤ 2 % on the burstiest stream, 8 gain ≤ 2 %. [Sure, I guess? I'm not sure why this triviality is worth asking about.]
-6. **D6 — chroma reference: window cache or direct fetch.** Recommend the
-   **chroma window cache (12 BRAM36)** for v1: deterministic, no DDR
-   latency in S1. Alternative if BRAM is short (mode A + B in one
-   bitstream): fetch the 2 × 9 × 9 chroma block per inter MB from DDR after
-   the decision (prefetched one MB ahead), 0 BRAM, ~2.3 MB/frame extra reads
-   in small bursts. [Sounds like a good plan.]
-7. **D7 — reference layout in DDR.** Recommend **MB-tiled (384 B per
-   MB)**: one burst per MB for both recon writes and window refills; the
-   reference is never displayed, so raster order buys nothing. [Whichever layout makes the most sense; sounds like you've got it figured out.]
-8. **D8 — input frame buffer for 50/60 fps sources (affects PLAN.md §3
-   step 3).** With the 16-line double buffer the core must run at 197
-   cycles/MB while a 60 fps source delivers the encoded frame (§3.7);
-   I frames above ~850 bits/MB and P frames above ~700 bits/MB (or with
-   24 refinement points) exceed that. Recommend
-   **raster → MB through DDR**: write the encoded frame in MB-tiled
-   order from the colour converter (3.1 MB), read it back at the core's
-   pace (+187 MB/s for a 60 fps source); this also frees ~20 of the 23
-   BRAM36 of the 16-line buffer. 30 fps sources would work without it
-   (395 cycles/MB per row), but one path for both is simpler. Needs your
-   decision since PLAN.md says "no input frame buffer". [That sounds like a great idea, honestly, freeing up all those BRAMs and still zero-copy. Plans change ;)]
-9. **D9 — how the ~26k LUT limit is measured.** Recommend: nextpnr-xilinx
-   **LUT sites** as reported by `rtl/h264/eval/pnr.sh` (what the tools
-   say), checked on the first synthesised S2 + S3 blocks before S1 is
-   written; if the site count runs ~1.6× logic LUTs as for the old core,
-   the ME aligner (largest S1 block) is the first to trim (e.g. 2 rows ×
-   16 px per cycle: 8 cycles per candidate, P-frame S1 ≈ 230 cycles,
-   still within budget). [It's not a big deal; seems like area isn't really the concern here--area is.]
-10. **D10 — clock if 100 MHz is at risk.** Recommend keeping **one 100 MHz
-    clock**; the model shows the core at ≤ ~250 cycles/MB up to 1,100
-    bits/MB, so **75 MHz** (306 cycles/MB at 1080p30) would still meet
-    the worst MB type at 1,100 bits/MB and is the fallback before any
-    second clock domain. The old core's Fmax limit (BRAM out → carry
-    chain) is avoided by registering every BRAM output. [I insist on 1080p60, so I guess keep 100MHz?]
-11. **D11 — level coding width (K).** Recommend **K = 1** level per
-    cycle (simplest suffixLength logic); K = 2 only if S3 headroom is
-    needed later (e.g. 1080p60, Phase 11). [No, let's go with K = 2 now if it's not too much harder.]
-12. **D12 — P_Skip early bypass of S2.** Recommend **not in v1** (S2 has
-    the time; one fewer path to verify); add when 1080p60 needs it. [Only if you find that you need it. Otherwise leave it til later (note it in the project PLAN).]
+Reviewed by the user on 2026-12-11; D4, D5 and D9 were left to the
+orchestrator, which took the recommendation.
+
+1. **D1 — I4x4 issue order: wavefront** (user). Dynamic list scheduling
+   (per-block ready flags + an issue picker, ~300 LUT): 124 vs 174
+   cycles/MB at L = 14, and L can grow for timing at little cost;
+   coefficients stored by block index, bitstream order unaffected.
+2. **D2 — CAVLC and packer: rewrite** (user). New Verilog CAVLC (4
+   coefficients in) and a new word-per-cycle packer with EP;
+   `h264cavlc`/`h264tobytes` stay in the fork as references and in the old
+   core. Reusing them fails the budget at one clock (§3.4).
+3. **D3 — SAD + λ·bits in v1** (user: start with the smaller one). SATD
+   (Hadamard-based cost, ~1.5k LUT) is an optional nice-to-have in PLAN.md
+   (§3, Phase 9), measured against x264.
+4. **D4 — I4x4 mode decision in S1, on source pixels** (orchestrator;
+   user: "whatever you think is best"). Keeps it out of the loop; at QP ≤
+   28 source ≈ reconstruction, and S2 always predicts from reconstruction.
+5. **D5 — coefficient buffer: 4 MB slots, 1 BRAM36** (orchestrator; an
+   implementation detail). 2 slots cost ≤ 2 %, 8 gain ≤ 2 %.
+6. **D6 — chroma window cache (12 BRAM36)** (user). Direct fetch from DDR
+   after the decision (0 BRAM, ~2.3 MB/frame of small reads) is the
+   fallback if BRAM runs short with mode A + B in one bitstream.
+7. **D7 — reference MB-tiled in DDR (384 B per MB)** (user). One burst
+   per MB for recon writes and window refills; the reference is never
+   displayed.
+8. **D8 — raster → MB through DDR** (user; changes PLAN.md §3, which said
+   "no input frame buffer"). The colour converter writes the encoded frame
+   MB-tiled to DDR (3.1 MB), the core reads it back at its own pace:
+   no source-line-rate coupling (§3.7), the core can average over a GOP
+   at 60 fps (§3.8), ~20 of the 23 BRAM36 of the 16-line buffer freed,
+   +~187 MB/s of DDR at 30 encoded frames/s.
+9. **D9 — LUT limit measured as nextpnr-xilinx LUT sites** (orchestrator),
+   as reported by `rtl/h264/eval/pnr.sh`, checked early on the first
+   synthesised S2 + S3 blocks before S1 is written. If sites run ~1.6×
+   logic LUTs as for the old core, the ME aligner is the first to trim (2
+   rows × 16 px per cycle: P-frame S1 ≈ 230 cycles, fine for 1080p30).
+10. **D10 — one 100 MHz clock; Phase 6b's exit criterion stays 1080p30,
+    but the core is built for 1080p60 headroom** (user: "I insist on
+    1080p60"): K = 2 (D11), input via DDR (D8). 75 MHz (306 cycles/MB at
+    1080p30) is kept only as a fallback note, not a plan. The 1080p60
+    check is §3.8.
+11. **D11 — K = 2 levels per cycle in the new CAVLC** (user: "if it's not
+    too much harder"). Two chained suffixLength updates per cycle, ~300
+    LUT more than K = 1; bitstream path 155 vs 241 cycles/MB at 1,100
+    bits/MB (§3.4).
+12. **D12 — no P_Skip bypass of S2 in v1** (user: only if needed). Noted
+    in PLAN.md §3 as an optional later item; the 1080p60 check (§3.8)
+    shows S1, not S2, is the P-frame limit, so it is not needed there
+    either.

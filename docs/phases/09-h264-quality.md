@@ -13,6 +13,9 @@ path).
   plain SAD.
 - [ ] Deblocking filter, if hardh264 lacks one. At high bitrates it matters
   little, so it is lower priority.
+- [ ] *Optional (nice to have):* SATD (Hadamard-transformed differences)
+  instead of SAD in the mode decision, at least for I16x16 vs I4x4
+  (~1.5k LUT; `docs/h264-core.md` D3). Measure against x264.
 - [ ] Macroblock-level adaptive QP, using an activity measure in the PL.
 - [ ] Rate-control refinements: smoother CBR, better QP prediction on scene
   changes.

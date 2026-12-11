@@ -14,9 +14,12 @@ Still simulation first: everything is verified in Verilator/GHDL against
 ffmpeg before Phase 7 puts it on the board.
 
 **Depends on:** Phase 6 (toolchain flow, test harness, findings).
-**Status:** in progress (step 2: HH-1/2/3/6 fixed, plus HH-7 and HH-8
-found and fixed; 1080p corpus 40/40 conformant, no hangs). Decided 2026-12-09 (user): extend
-hardh264, rather than run several slice-parallel intra-only cores.
+**Status:** in progress. Step 2 done (HH-1/2/3/6 fixed, plus HH-7 and
+HH-8 found and fixed; 1080p corpus 40/40 conformant, no hangs). Step 3
+done: [../h264-core.md](../h264-core.md) approved 2026-12-11 (decisions
+in its §8). Next: steps 4–5; R1/R2 in progress. Decided 2026-12-09
+(user): extend hardh264, rather than run several slice-parallel
+intra-only cores.
 
 ## Background: what H.264 Baseline allows
 
@@ -45,7 +48,7 @@ hardh264, rather than run several slice-parallel intra-only cores.
   visible, and the filter is ~5–10k LUTs. It can be added later (Phase 9)
   without changing anything else.
 
-## Design decisions (proposed; revisit at step 2)
+## Design decisions (settled 2026-12-11 in [../h264-core.md](../h264-core.md) §8)
 
 1. **One clock domain, 4 samples per cycle.** The two-clock (CLK/CLK2)
    scheme and the 1-coefficient-per-cycle transform loop are the reason
@@ -58,23 +61,26 @@ hardh264, rather than run several slice-parallel intra-only cores.
      leaving ~10 % margin.
    - Above 240 Mb/s it may slow down: that rate is outside the product
      range.
+   - Exit criterion 1080p30, but built with **headroom for 1080p60**
+     (D10, user): keep one 100 MHz clock; 75 MHz only as a fallback note.
 2. **One slice per frame**, single core: no loss of prediction context
    at slice boundaries, and a simpler stream.
 3. **What is reused from hardh264 and what is new.**
-   - Reused from the fork (`vendor/hardh264`, fixes committed there):
-     - `h264cavlc` (HH-1 fixed), possibly run at the full clock or
-       duplicated (luma/chroma) if step 7 shows it is the bottleneck;
-     - `h264tobytes`;
-     - the transform and quantiser arithmetic, as reference.
+   - From the fork (`vendor/hardh264`), as references only: `h264cavlc`
+     (HH-1 fixed) and `h264tobytes` stay in the old core; the transform
+     and quantiser arithmetic. Reusing them fails the budget at one clock
+     (D2, user: 2 × h264cavlc 390, h264tobytes 310–402 cycles/MB at 1,100
+     bits/MB).
    - New, in Verilog (CLAUDE.md: VHDL only for vendored code):
+     - CAVLC engine (4 coefficients in, **K = 2** levels per cycle, D11)
+       and a word-per-cycle packer with emulation prevention;
      - the 4-wide transform/quantise/reconstruct loop;
      - prediction and mode decision;
      - motion estimation;
      - the header/macroblock-layer writer (it outgrows `h264header`);
      - the scheduler/arbiter that replaces the fragile READY wiring.
 
-   The result is effectively a new pipeline built around hardh264's
-   CAVLC and byte packer, informed by its algorithms.
+   The result is a new pipeline informed by hardh264's algorithms.
 4. **Motion estimation:** predictive search, not full search.
    - Candidates:
      - zero MV;
@@ -103,10 +109,14 @@ hardh264, rather than run several slice-parallel intra-only cores.
    - Traffic: ~3.1 MB/frame reconstruction write plus ~3.1–4.7 MB/frame
      reference read, about 0.2–0.25 GB/s at 30 fps.
    - That's within PLAN.md §9's budget.
-6. **IDR interval** comes from the PS per frame (default 10, as in PLAN.md).
+6. **Input via DDR** (D8, user; changes PLAN.md §3): the colour
+   converter writes each encoded frame MB-tiled to DDR and the core reads
+   it in MB order (valid/ready) at its own pace; no 16-line BRAM buffer
+   and no NEWLINE (that rule belongs to the old core's feeder).
+7. **IDR interval** comes from the PS per frame (default 10, as in PLAN.md).
    P slices: `frame_num` increments mod 16, with no reordering and no
    memory-management commands.
-7. **No deadlock, by construction and by checking:**
+8. **No deadlock, by construction and by checking:**
    - every stage-to-stage interface is valid/ready, and every shared
      resource has an explicit arbiter that grants a whole transaction;
    - no stage assumes a fixed latency of another stage;
@@ -221,14 +231,18 @@ fixes in with tests before the rework.
   pipeline, ~580 of it waiting on the I4x4 feedback loop (44–53 CLK2 per
   block); CAVLC input (1 coeff/cycle) and tobytes (~3 bits/clock) are too
   narrow for one 100 MHz clock: [06b-results.md](06b-results.md) step 3.
-- [ ] Write `docs/h264-core.md`:
+- [x] Write `docs/h264-core.md`: proposal reviewed, decisions D1–D12
+  recorded in its §8 (2026-12-11).
+  Covers:
   - pipeline stages and buffers;
   - cycle budget per MB for I4x4, I16x16, P16x16 and P_Skip;
   - interfaces (pixel input in MB order, reference store, NAL output,
     per-frame control: QP, IDR flag);
   - resource estimate.
-- [ ] A small Python cycle model of the pipeline to check the budget
-  before writing RTL.
+- [x] A small Python cycle model of the pipeline to check the budget
+  before writing RTL: `sim/h264/cycle_model.py` (old core within 1.3 %
+  of measurement; new core ≤ 179 cycles/MB up to 1,700 bits/MB at K = 2;
+  1080p60 check), [06b-results.md](06b-results.md).
 
 ### 4. Bitstream layer (≈ 2–3 weeks)
 - [ ] New slice-header writer:
@@ -244,8 +258,10 @@ fixes in with tests before the rework.
   - real `coded_block_pattern` (`me(v)`, intra and inter tables);
   - `mb_qp_delta` only where the syntax has it;
   - `mvd_l0` (`se(v)`).
-- [ ] CAVLC for Intra16x16DCLevel (16 coeffs, nC of block 0) and AC blocks
-  (15 coeffs), skipping empty 4×4 blocks according to the CBP.
+- [ ] New Verilog CAVLC, 4 coefficients in, K = 2 levels/cycle, + a
+  word-per-cycle packer with EP. Covers Intra16x16DCLevel (16 coeffs, nC
+  of block 0) and AC blocks (15 coeffs), skipping empty 4×4 blocks
+  according to the CBP.
 - [ ] SPS/PPS (`h264hdr.py` and later the PS) updated: `num_ref_frames = 1`,
   deblocking control present.
 
@@ -290,8 +306,8 @@ fixes in with tests before the rework.
 - [ ] ≤ ~50 % LUTs (≈ 26k), BRAM and DSP use reported. Note whether
   mode A + mode B still fit together (PLAN.md §9); otherwise the
   two-bitstream fallback applies.
-- [ ] If CAVLC limits throughput: run it at the full clock or split luma
-  and chroma into two engines.
+- [ ] If CAVLC limits throughput: K = 4 levels/cycle (model: 152 vs 155
+  cycles/MB at 1,100 bits/MB, so unlikely to be needed).
 
 ### 9. Evaluation (≈ 1 week)
 - [ ] Re-run the corpus:

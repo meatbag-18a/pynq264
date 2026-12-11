@@ -16,9 +16,10 @@ for d in build/h264/runs/*_6b; do for q in 12 16 20 24 28; do
 done; done
 # A1 strips (raw bench output, no SPS/PPS): --size 320x32, named a1_<strip>.json.gz
 nice sim/h264/cycle_model.py                    # full report, middle 4 MB rows per frame
-nice sim/h264/cycle_model.py --section budget   # validate|loop|budget|sweep|corpus|pframes|refstore
+nice sim/h264/cycle_model.py --section budget   # validate|loop|budget|sweep|corpus|pframes|refstore|p60
 nice sim/h264/cycle_model.py --rows 0 --section validate   # whole frames (minutes)
 nice sim/h264/cycle_model.py -L 22 --order zorder --coef-slots 2   # what-if
+nice sim/h264/cycle_model.py -K 1 --section p60   # CAVLC levels per cycle (default 2)
 ```
 
 The first use of each stats file writes a compact binary copy next to it

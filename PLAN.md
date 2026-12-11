@@ -101,10 +101,15 @@ Revision history:
    - Baseline H.264 only supports 4:2:0. This chroma subsampling is part of
      the one lossy step. Mode B (JPEG-LS) stays 4:4:4 for desktop/text
      content where that matters.
-3. **Raster → macroblock conversion:** a 16-line buffer in BRAM,
-   double-buffered (~92 KB, ~23 BRAM36). No input frame buffer is needed.
-4. **hardh264 core** with the reference/reconstructed frame store in DDR via
-   `S_AXI_HP`. Configurable search window cache.
+3. **Raster → macroblock conversion through DDR** (decision 2026-12-11):
+   the colour converter writes each encoded frame MB-tiled (384 B per MB,
+   3.1 MB per frame) into an input frame buffer in DDR; the core reads it
+   back in MB order at its own pace. ~3 BRAM36 instead of a ~23-BRAM36
+   16-line buffer; +~187 MB/s of DDR at 30 encoded frames/s.
+4. **H.264 core** (Phase 6b, [docs/h264-core.md](docs/h264-core.md)) with
+   the reference/reconstructed frames MB-tiled in DDR via `S_AXI_HP` and a
+   search-window cache. One 100 MHz clock; the exit criterion is 1080p30,
+   but the core is **built with headroom for 1080p60** (Phase 11).
 5. **Bitstream writer:** NAL units (Annex B) into a DDR ring, plus per-frame
    size/type records into an index FIFO.
 6. **PS:**
@@ -159,6 +164,14 @@ is roughly 5–12× what x264 needs for good 1080p30, which should give very
 high quality even from a basic encoder. Phase 6 measures this:
 PSNR/SSIM/VMAF versus bitrate against x264 `-profile baseline`, on desktop,
 game and film/VHS clips.
+
+### Optional later items (nice to have)
+- **SATD cost** (Hadamard-transformed differences) for mode decisions
+  instead of SAD: better I16x16 vs I4x4 and inter choices, ~1.5k LUT.
+  Phase 9, optional; v1 uses SAD + λ·bits.
+- **P_Skip bypass of the transform loop** (SAD = 0 at the skip MV ⇒
+  reconstruction = prediction): only if 1080p60 (Phase 11) or a later
+  feature needs the cycles; not in v1.
 
 ### Recording on the PC
 Use `mirrorctl` (§4a). The stream is also playable live with
@@ -340,7 +353,7 @@ HDMI IN ──►  │ EDID ROM + HPD; MMCM clock recovery; ISERDES/IDELAY; alig
              │   ▼ Mode A                                  ▼ Mode B  │              │
              │ frame-rate select (60→30)            K-tile splitter  │              │
              │ RGB→YCbCr 4:2:0                      4× JPEG-LS       │              │
-             │ raster→MB (16-line BRAM)             (NEAR 0/1/2)     │              │
+             │ raster→MB, tiled in DDR              (NEAR 0/1/2)     │              │
              │ hardh264 (Baseline, CAVLC) ◄─ QP ─┐         │         │              │
              │   ▲ ref/recon frames ◄─► DDR      │         │         │              │
              │   ▼                               │         ▼         ▼              │
@@ -388,17 +401,18 @@ and `TMDS_33` at 742.5 MHz.
 | HDMI RX + align + EDID | 2–3k | 1–2 | 0 |
 | HDMI TX / repeater | 1k | 0 | 0 |
 | Data islands + audio | 2k | 2 | 0 |
-| Mode A: colour conversion + raster→MB | 1–2k | ~23 | 6–9 |
-| Mode A: hardh264 + frame-store DMA + search cache | 8–20k (guess: ~3.2k Spartan-3 slices reported) | 10–30 | 0–10 |
+| Mode A: colour conversion + MB-tiled write to DDR | 1–2k | ~3 | 6–9 |
+| Mode A: H.264 core + frame-store DMA + window caches | 17.5–23k (docs/h264-core.md §6) | 33–45 | ~10 |
 | Mode B: 4× JPEG-LS + tiler | 12–25k | 10–20 | 0–8 |
 | DDR rings, index FIFOs, AXI, regs | 3–5k | 8–16 | 0 |
-| **Both modes together** | **~29–58k of 53k** | **~54–93 of 140** | **≤ 30** |
+| **Both modes together** | **~39–61k of 53k** | **~57–88 of 140** | **≤ 30** |
 
 - Mode A alone and Mode B alone each fit comfortably.
 - Both modes together may fit, so the single-bitstream option needs real
   numbers from Phase 6/8.
-- DDR bandwidth for mode A at 1080p30 is ~0.5 GB/s (reference read + recon
-  write + bitstream), within the ~1.3 GB/s usable.
+- DDR bandwidth for mode A at 1080p30 is ~0.4 GB/s (MB-tiled reference
+  read + recon write ~0.19, input frame write + read ~0.19, bitstream
+  0.03), ~0.8 GB/s at 1080p60; within the ~1.3 GB/s usable.
 
 ---
 
@@ -482,5 +496,17 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 - MAC address (2026-12-11): any valid unicast MAC that works. The pump
   uses the board's factory MAC from the QSPI OTP (Digilent OUI), else a
   fixed locally administered one; no device-DNA derivation needed.
+- Mode A core architecture (2026-12-11, docs/h264-core.md §8):
+  - new Verilog CAVLC (4 coefficients in, **K = 2** levels per cycle) and
+    a word-per-cycle packer with emulation prevention; the fork's
+    `h264cavlc`/`h264tobytes` stay as references and in the old core;
+  - **input via DDR**: the colour converter writes the frame MB-tiled to
+    DDR and the core reads it back; supersedes "no input frame buffer"
+    (§3);
+  - Phase 6b's exit criterion stays 1080p30, but the core is built for
+    1080p60 headroom: **one 100 MHz clock** (75 MHz only as a fallback
+    note), K = 2, DDR input buffer;
+  - deferred as optional: SATD mode decision (Phase 9) and a P_Skip
+    bypass of the transform loop (Phase 11 or 9).
 
 No open questions at the moment.
