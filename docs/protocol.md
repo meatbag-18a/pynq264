@@ -213,8 +213,10 @@ offers 32/44.1/48 kHz. Decision (F2, for the user to confirm): **no resampling**
 44.1 kHz source is sent as 302M with its true PTS, and the true rate is signalled in the PMT
 (PMAI descriptor, version change at a rate change) and in `status` (`aud_hz`). Decoded by a
 stock ffmpeg it is labelled 48000 Hz (plays ~9 % / 50 % fast, samples bit-exact), so
-`mirrorctl` must relabel it without resampling (e.g. `-af asetrate=44100` before encoding to
-FLAC, or set the sample rate of the decoded PCM from the PMAI descriptor). Alternatives
+`mirrorctl` must relabel it without resampling: `-af asetrate=R,asetpts=PTS*R/48000` before
+encoding to FLAC (R from the PMAI descriptor). `asetrate` alone also stretches the timestamps
+by 48000/R with ffmpeg 7.1 (a 5.0 s recording at 44.1 kHz came out 5.436 s long, with gaps);
+`asetpts=PTS*R/48000` keeps the board's timestamps, including real gaps from lost datagrams. Alternatives
 considered: Blu-ray LPCM (stream_type 0x80, `HDMV`) supports 48/96/192 kHz only in ffmpeg,
 and there is no other LPCM-in-TS format ffmpeg reads at 44.1 kHz. Blocks with an unknown or
 other rate (fs code 0, 88.2 kHz and up) are skipped and counted (`aud_skipped`).
