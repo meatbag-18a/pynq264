@@ -25,6 +25,14 @@ STAMP="$INSTALL_PREFIX/.pins"
 SUBMODULES=(toolchain-installer yosys nextpnr prjxray prjxray-db ghdl ghdl-yosys-plugin u-boot sby)
 # Commit for the yosys tag the openXC7 builder pins (YOSYS_HASH=v0.71).
 YOSYS_V071_COMMIT=b4c586fd37d0ec61bb38fc1a85fd6a2fde48fcd1
+# nextpnr is our fork (vendor/nextpnr.md): branch carry-di-bypass of
+# https://github.com/meatbag-18a/nextpnr, on top of the openXC7 commit that
+# toolchain-installer pins. check_pins accepts the submodule pin when it is
+# NEXTPNR_FORK_HASH and NEXTPNR_FORK_BASE is toolchain-installer's NEXTPNR_HASH,
+# so the prjxray-db pin still matches the nextpnr it was made for. Moving to a
+# new openXC7 nextpnr means rebasing the fork branch and updating both.
+NEXTPNR_FORK_BASE=12b4fb47e13de471fe434ef957baebbf2c090545
+NEXTPNR_FORK_HASH=f29e8ae51741fa2c247eeaf847623ddd527bb575
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -112,7 +120,9 @@ fetch_src() {
 
 check_pins() {
 	local name want got
-	for pair in "yosys:$YOSYS_V071_COMMIT" "nextpnr:$NEXTPNR_HASH" \
+	[[ "$NEXTPNR_FORK_BASE" == "$NEXTPNR_HASH" ]] || die "the nextpnr fork is based on $NEXTPNR_FORK_BASE but toolchain-installer pins $NEXTPNR_HASH.
+Rebase the fork branch (vendor/nextpnr.md) and update NEXTPNR_FORK_BASE and NEXTPNR_FORK_HASH."
+	for pair in "yosys:$YOSYS_V071_COMMIT" "nextpnr:$NEXTPNR_FORK_HASH" \
 	            "prjxray:$PRJXRAY_HASH" "prjxray-db:$PRJXRAY_DB_HASH"; do
 		name="${pair%%:*}"; want="${pair#*:}"
 		got="$(pin "$name")"

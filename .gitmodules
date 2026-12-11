@@ -10,8 +10,7 @@
 	ignore = dirty
 [submodule "pynq/src/nextpnr"]
 	path = pynq/src/nextpnr
-	url = https://github.com/openXC7/nextpnr.git
-	shallow = true
+	url = https://github.com/meatbag-18a/nextpnr.git
 	ignore = dirty
 [submodule "pynq/src/prjxray"]
 	path = pynq/src/prjxray
