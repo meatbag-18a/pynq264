@@ -45,9 +45,12 @@ retransmission: host-tested; [05-results.md](05-results.md)).
   `sw/pump/mac.c`.
 - [x] `docs/protocol.md`: the control protocol, both stream formats, the TS
   layout (F3; the mode B framing is filled in during Phase 8).
-- [ ] `mirrorctl` v1 (Rust, built on the recording PC): `status`, `set`,
+- [x] `mirrorctl` v1 (Rust, built on the recording PC): `status`, `set`,
   `start`/`stop` with keepalive, and `record` driving ffmpeg (audio → FLAC
-  in MKV).
+  in MKV). *F4: written, host-tested (`mirrorctl/`, std only; unit tests
+  + `mirrorctl/tests/loopback.sh` against pumphost with injected loss, both
+  formats, 48/44.1/32 kHz, bit-exact); not yet run on the board or the
+  recording PC.*
 
 ## Loss protection (decided 2026-12-11: both formats)
 

@@ -1,0 +1,16 @@
+[package]
+name = "mirrorctl"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "PC-side control and recording tool for the fpga-video-mirror board (docs/protocol.md)"
+publish = false
+
+# std only: no dependencies, so `cargo build --release` works offline from a clean checkout.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

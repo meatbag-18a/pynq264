@@ -132,3 +132,73 @@ PASS; logs in [data/p5-board-synth/](data/p5-board-synth/).
 
 Board counters: `aud_late 0`, `aud_skipped 0`, `aud_seq_gaps 0`, `tx_fail 0`,
 `expired 0`, PCRs every ~20 ms. Retransmission on the real GEM works.
+
+## F4: `mirrorctl` v1 (2026-12-11)
+
+Written and host-tested; **not yet run against the board or on the recording PC**.
+
+### What was built
+`mirrorctl/` (Rust 2021, std only, no crates, `Cargo.lock` committed; builds offline with
+`cargo build --release`; Debian's rustc/cargo 1.85.1 pinned in `pynq/debs.txt`). Release
+binary 655 KB (x86-64, stripped, LTO).
+- Commands: `status [--json]`, `set k=v ...`, `start [--format ts|rtx] [--port N]` (keepalive
+  every 1 s, Ctrl-C → `stop`), `stop`, `send TEXT`, `record OUT.mkv [--format rtx|ts]
+  [--seconds N] [--ts OUT.ts] [--set k=v] [--audio-rate HZ] ...`. Global `--board`,
+  `--port` (control; after `start`/`record` it is the stream port), `--stream-port`, `--bind`,
+  `--timeout`, `--retries`.
+- Modules: `proto` (request formatting, reply parsing/matching, JSON), `ctl` (UDP client,
+  retries, skips stray keepalive/nack replies), `rtx` (pure receiver state machine:
+  reorder buffer, gap → immediate NACK, re-NACK every 40 ms, give up after 1.5 s or on an
+  unambiguous `expired=` reply, 2^32 wrap, first datagrams < 64 NACKed from 0, jumps
+  > 65536 given up; stats received/lost/recovered/unrecovered/duplicate/late), `ts`
+  (PAT → PMT → `PMAI` rate, CC check), `ffmpeg` (child with its own process group, fed by a
+  writer thread), `record`, `sys` (SIGINT/console handler, `SO_RCVBUF` via FFI), `cli`.
+- `record`: binds the stream port before `start`; holds the TS until the PMT's PMAI gives
+  the rate (fallback after 2 s: `status` `aud_hz`, else `synth_fs` for the synthetic source,
+  else 48 kHz); ffmpeg `-f mpegts -i pipe:0 -map 0:v? -map 0:a -c:v copy [-af
+  asetrate=R,asetpts=PTS*R/48000] -c:a flac -f matroska OUT.mkv`; a rate change mid-stream
+  starts `OUT-2.mkv` at the PMT packet (last PAT prepended). Ends on `--seconds`, Ctrl-C,
+  3 s idle, or the board's `err idle`; rtx drains outstanding re-sends (≤ give-up + 0.5 s)
+  before `stop`. Exit 0 / 1 error / 2 usage / 3 written with unrecovered rtx datagrams.
+- **Finding (ffmpeg 7.1):** `asetrate` alone also stretches the timestamps by 48000/R (a
+  5.0 s 44.1 kHz recording had 5.436 s of timestamps, FLAC frames 104 ms long at 114 ms
+  steps). `asetpts=PTS*R/48000` undoes it and keeps the board's PTS, gaps included (checked
+  on a TS with 60 datagrams cut: duration stays 2.995 s; `N/SR/TB` would shorten it to
+  2.834 s). docs/protocol.md's hint `-af asetrate=44100` alone has this problem.
+- NACK requests are kept ≤ 256 bytes as well as ≤ 16 ranges (`udprecv.py` only limits the
+  ranges; with 10-digit sequence numbers 16 ranges can exceed 256 bytes, after ~12 h at
+  240 Mb/s).
+
+### Tests
+- `cargo test`: 27 unit tests: protocol examples from docs/protocol.md (start forms,
+  `nack 1041 1`, reply parsing, status → JSON), NACK request limits and the 2^32 wrap, rtx
+  receiver (wire example, retry/give-up/late, `expired`, stream id + restart, huge jump, wrap,
+  simulated 2-5 % loss + 20 % NACK loss + duplication + reordering → every datagram once,
+  in order), PMT/PMAI parser on the board's PMT bytes (pumphost fixture) + CRC errors,
+  segment split at a rate change, ffmpeg arguments, CLI.
+- `mirrorctl/tests/loopback.sh` (pumphost on 127.0.0.1, loss of first sends + re-sends and
+  of NACKs injected by pumphost; each TS checked by `check_ts.py --ffmpeg`, each MKV by
+  `mirrorctl/tests/check_mkv.py`: FLAC / 2 ch / rate / 24 bit, decoded PCM = the TS's
+  decode, duration = samples / rate):
+
+| Case | Format, rate | Loss (dgrams / NACKs) | Result |
+|---|---|---|---|
+| rtx48 | rtx, 48 kHz, 4 Mb/s, 8 s | 2 % / 1 % | 55 lost, 55 recovered, 3042/3042; MKV 384000 samples BIT-EXACT |
+| rtx44 | rtx, 44.1 kHz, 40 Mb/s, 6 s | 2 % / 1 % | 466 lost, all recovered (max 84 ms), 22792/22792; MKV 44100 Hz, BIT-EXACT |
+| rtx32 | rtx, 32 kHz, 4 Mb/s, 5 s | 1 % / 1 % | 13/13 recovered; MKV 32000 Hz, BIT-EXACT |
+| ts48 | ts, 48 kHz, 4 Mb/s, 5 s | none | CC errors 0; BIT-EXACT |
+| ts44 | ts, 44.1 kHz, 20 Mb/s, 5 s | none | CC errors 0; MKV 44100 Hz, BIT-EXACT |
+| rtx48int | rtx, 48 kHz, SIGINT after 4 s | 2 % / 1 % | clean stop, 1519/1519, valid MKV, BIT-EXACT |
+
+  Also by hand: rtx at 240 Mb/s of TS, 1 % loss, 5 s: 1140 lost, all recovered (max 49 ms),
+  113966/113966, MKV bit-exact; error paths (board unreachable, no stream within `--wait`
+  → firewall hint, unwritable output, `err bad-key`).
+
+### Open items
+- Run on the recording PC against the board (`mirrorctl record rec.mkv --seconds 20`, then
+  `--set synth_fs=44100`); Windows build not compiled here (the FFI for Ctrl-C and
+  `SO_RCVBUF` is written for it).
+- A lost `start` reply makes the retry restart the stream (new stream id); the rtx
+  receiver switches to a new id once the old one has been silent for 300 ms (unit-tested,
+  not exercised on the wire).
+- `--bind` takes an address, not an interface name.

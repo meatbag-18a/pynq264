@@ -74,3 +74,7 @@ python3-libfdt=1.7.2-2+b1
 
 # --- Reference models (H.264 decode / PSNR, FLAC, JPEG-LS decode) ---
 ffmpeg=7:7.1.6-0+deb13u1
+
+# --- PC-side tools (mirrorctl/, Rust, std only; builds offline) ---
+rustc=1.85.1+dfsg1-1+deb13u1
+cargo=1.85.1+dfsg1-1+deb13u1

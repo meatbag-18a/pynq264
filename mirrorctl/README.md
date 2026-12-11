@@ -1,0 +1,187 @@
+# mirrorctl
+
+The PC-side tool for the board: it controls the board (UDP port 5000) and records its
+stream. v1 (Phase 5) does the following:
+
+- `status`, `set`, `start` (keeps the stream alive and sends `stop` on Ctrl-C), and `stop`.
+- `record`: receives the board's MPEG-TS in either format. `rtx` (the default) re-requests
+  lost datagrams; `ts` is plain MPEG-TS.
+  - It pipes the TS into `ffmpeg`, which writes MKV with **FLAC audio** at the source's true
+    sample rate.
+  - Optionally it also saves the raw TS (`--ts`).
+
+The protocol is specified in [`docs/protocol.md`](../docs/protocol.md). Video options
+(`--video copy|x265`, FFV1 for mode B; PLAN.md §4a) come with Phases 7/8. Once the board sends
+video, v1 already copies it into the MKV unchanged.
+
+The program is written in Rust using the standard library only: it has no crates and builds
+offline.
+
+## Build (on the recording PC)
+
+You need a Rust toolchain (rustc and cargo 1.70 or newer) and `ffmpeg` on `PATH`. ffmpeg
+must have the s302m decoder, the FLAC encoder and the Matroska muxer, which every
+distribution build includes.
+
+```sh
+cd mirrorctl
+cargo build --release          # -> target/release/mirrorctl (mirrorctl.exe on Windows)
+cargo test                     # unit tests (no network, no ffmpeg needed)
+```
+
+| System | Toolchain | ffmpeg |
+|---|---|---|
+| Debian 13 / Ubuntu 24.04+ | `sudo apt install rustc cargo` | `sudo apt install ffmpeg` |
+| Older Debian/Ubuntu | rustup (below) if `rustc --version` < 1.70 | `sudo apt install ffmpeg` |
+| Fedora | `sudo dnf install rust cargo` | `sudo dnf install ffmpeg-free` (has s302m, FLAC, MKV); or ffmpeg from RPM Fusion |
+| Windows 10/11 | rustup-init.exe from https://rustup.rs (the MSVC toolchain also needs the "Desktop development with C++" Build Tools) | a static build (e.g. gyan.dev "release essentials"); add its `bin` folder to `PATH` |
+| Any | rustup: `curl https://sh.rustup.rs -sSf \| sh` | |
+
+On the dev VM, `pynq/install.sh debs` installs the pinned Debian `rustc` and `cargo`
+(`pynq/debs.txt`).
+
+## Network setup
+
+The board is at **192.168.1.254/24**, compiled in, with no DHCP. Connect it with a direct
+cable to an Ethernet port on the recording PC.
+
+1. Give that port a static address in 192.168.1.0/24 (not .254), e.g. 192.168.1.10/24, with
+   no gateway.
+   - Linux (NetworkManager):
+     `nmcli con add type ethernet ifname enp3s0 con-name board ipv4.method manual ipv4.addresses 192.168.1.10/24`
+   - Windows: Settings → Network → Ethernet → IP assignment → Manual.
+2. Check the link: `ping 192.168.1.254`.
+3. Allow **inbound UDP to port 5004 from 192.168.1.254** through the PC's firewall.
+   - Control replies don't need a rule: they come back to the port the request was sent
+     from, which stateful firewalls already accept.
+   - The stream is a new inbound flow, so it does need the rule.
+
+   - nftables (Debian; assumes an `inet filter` table with an `input` chain, as in Debian's
+     default `/etc/nftables.conf`):
+     ```sh
+     sudo nft add rule inet filter input ip saddr 192.168.1.254 udp dport 5004 accept
+     ```
+     The rule is lost at reboot. To keep it, add the same line to the `input` chain in
+     `/etc/nftables.conf`.
+   - ufw (Ubuntu):
+     ```sh
+     sudo ufw allow proto udp from 192.168.1.254 to any port 5004
+     ```
+   - firewalld (Fedora):
+     ```sh
+     sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.1.254" port port="5004" protocol="udp" accept'
+     sudo firewall-cmd --reload
+     ```
+   - Windows (an administrator PowerShell):
+     ```powershell
+     New-NetFirewallRule -DisplayName "mirrorctl stream" -Direction Inbound -Protocol UDP -LocalPort 5004 -RemoteAddress 192.168.1.254 -Action Allow
+     ```
+     Windows may also ask on the first run to allow `mirrorctl.exe`. Allow it on the network
+     type that the board's Ethernet port has: a direct cable is usually "Public" unless you
+     change it.
+4. Socket receive buffer (Linux): mirrorctl asks for 32 MB, but Linux caps the request at
+   `net.core.rmem_max` (often 208 KB). The 4 Mb/s audio stream is fine with that; the
+   240 Mb/s video rate later is not. Raise the limit:
+   ```sh
+   sudo sysctl -w net.core.rmem_max=33554432
+   echo net.core.rmem_max=33554432 | sudo tee /etc/sysctl.d/90-mirrorctl.conf
+   ```
+   mirrorctl prints the buffer size it actually got when it starts (Linux reports double the
+   usable size).
+
+If the PC has more than one interface, `--bind 192.168.1.10` makes mirrorctl send from that
+address. The board streams to the address that `start` came from.
+
+## Usage
+
+```sh
+mirrorctl status                      # board status (key=value; --json for JSON)
+mirrorctl set synth_fs=44100          # settings for the next start (see docs/protocol.md)
+mirrorctl record rec.mkv              # rtx stream -> rec.mkv until Ctrl-C
+mirrorctl record rec.mkv --seconds 60 --ts rec.ts
+mirrorctl record rec.mkv --format ts  # plain TS, no retransmission
+mirrorctl record rec.mkv --set source=pl --set ts_rate=4000000
+mirrorctl start --format ts           # stream for a player; Ctrl-C stops it
+#   ...meanwhile, in another terminal: ffplay udp://@:5004  (or vlc udp://@:5004)
+mirrorctl stop
+mirrorctl --board 192.168.1.254 --port 5000 --stream-port 5004 --bind 192.168.1.10 status
+```
+
+`mirrorctl --help` lists every option. Option position matters for `--port`:
+
+- before the command, `--port` is the board's control port (also available as
+  `--ctrl-port`);
+- after `start` or `record`, `--port` is the stream port on this PC (the same as
+  `--stream-port`).
+
+What `record` does:
+
+- **Ctrl-C** stops a recording cleanly. In `rtx` format mirrorctl stops accepting new data,
+  waits up to 2 s for outstanding re-sends, sends `stop`, then lets ffmpeg finish the file. A
+  second Ctrl-C skips the wait.
+- **Audio rate.** The board sends 32 kHz and 44.1 kHz audio as SMPTE 302M with its true
+  timing. ffmpeg's s302m decoder calls every stream 48 kHz, so mirrorctl relabels the audio
+  without resampling (`asetrate`; samples are unchanged). It gets the true rate in this
+  order:
+  1. the PMT's `PMAI` descriptor (per stream);
+  2. the board's `status` (`aud_hz`);
+  3. `--audio-rate`, which overrides both.
+
+  If the rate changes during a recording, a new file is started: `rec-2.mkv`, `rec-3.mkv`,
+  and so on.
+- **Summary.** At the end mirrorctl prints:
+  - datagrams received, lost, recovered, unrecovered, duplicate and late;
+  - NACK counts;
+  - continuity-counter (CC) errors;
+  - the audio rate and where it came from;
+  - the files written.
+- **Exit status:**
+
+  | Status | Meaning |
+  |---|---|
+  | 0 | OK |
+  | 1 | error |
+  | 2 | usage error |
+  | 3 | the file was written, but some rtx datagrams were not recovered |
+
+## Troubleshooting
+
+- **`no reply from 192.168.1.254:5000`**: the board is not reachable.
+  - Check the cable, the link LEDs, the PC's address (192.168.1.x/24) and
+    `ping 192.168.1.254`.
+  - Check that pump is running (UART).
+- **`no datagram from the board within 5 s`**: the board accepted `start`, so the control
+  path works, but the stream doesn't arrive. This is almost always the firewall: allow
+  inbound UDP 5004 from 192.168.1.254 (above). With several interfaces, use `--bind` with
+  the board-side address.
+- **Losses in `ts` format** show as CC errors and gaps in the audio. Plain TS has no
+  retransmission; use `--format rtx` (the default).
+- **rtx losses stay `UNRECOVERED`**:
+  - Make the socket buffer larger (`net.core.rmem_max`, above).
+  - Check `netstat -su` (Linux) for "receive buffer errors".
+  - The board can re-send only about the last 48000 datagrams (2.1 s at 240 Mb/s;
+    `expired` in the summary).
+  - Avoid other heavy traffic on the PC during a recording.
+- **`ffmpeg fell behind`**: the PC can't encode as fast as the stream arrives. Audio-only is
+  far below real time on any PC.
+- **The audio plays at the wrong speed in a file made by something other than mirrorctl**
+  (e.g. `ffmpeg -i udp://...`): that is the 44.1/32 kHz relabel. Use mirrorctl, or add
+  `-af asetrate=44100,asetpts=PTS*44100/48000`.
+
+## Tests
+
+- `cargo test` (unit tests) covers:
+  - protocol formatting and parsing against the examples in `docs/protocol.md`;
+  - the rtx receiver: reordering, NACKs, retry and give-up, `expired`, 2^32 wrap, and
+    simulated loss, NACK loss, duplication and reordering;
+  - the PAT/PMT/PMAI parser, using the board's PMT bytes as a fixture;
+  - the output-segment split at a rate change;
+  - the ffmpeg arguments.
+- `mirrorctl/tests/loopback.sh` (from the repository root) builds the board's stream code
+  for the host (`sw/pump/test/pumphost.c`) and records from it over 127.0.0.1 with injected
+  loss. Each recording is checked with `sw/pump/test/check_ts.py` and
+  `mirrorctl/tests/check_mkv.py`: FLAC, 2 channels, the right rate and 24-bit samples,
+  bit-exact against the synthetic source. The cases are:
+  - rtx at 48, 44.1 and 32 kHz;
+  - ts at 48 and 44.1 kHz;
+  - a recording stopped by SIGINT.
