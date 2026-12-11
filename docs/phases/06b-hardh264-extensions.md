@@ -245,25 +245,42 @@ fixes in with tests before the rework.
   1080p60 check), [06b-results.md](06b-results.md).
 
 ### 4. Bitstream layer (≈ 2–3 weeks)
-- [ ] New slice-header writer:
+- [x] New slice-header writer:
   - I/IDR and P slices;
   - `frame_num`, `idr_pic_id`;
   - `num_ref_idx_active_override_flag = 0`;
   - deblocking disabled;
   - `slice_qp_delta`.
-- [ ] New macroblock-layer writer:
+- [x] New macroblock-layer writer:
   - `mb_skip_run`;
   - `mb_type` for I4x4 / I16x16 (which also encodes prediction mode and
     CBP) / P_L0_16x16, and intra MBs in P slices (offset 5);
   - real `coded_block_pattern` (`me(v)`, intra and inter tables);
   - `mb_qp_delta` only where the syntax has it;
   - `mvd_l0` (`se(v)`).
-- [ ] New Verilog CAVLC, 4 coefficients in, K = 2 levels/cycle, + a
+- [x] New Verilog CAVLC, 4 coefficients in, K = 2 levels/cycle, + a
   word-per-cycle packer with EP. Covers Intra16x16DCLevel (16 coeffs, nC
   of block 0) and AC blocks (15 coeffs), skipping empty 4×4 blocks
   according to the CBP.
-- [ ] SPS/PPS (`h264hdr.py` and later the PS) updated: `num_ref_frames = 1`,
+- [x] SPS/PPS (`h264hdr.py` and later the PS) updated: `num_ref_frames = 1`,
   deblocking control present.
+  - Done by R1: Python model `sim/h264/models/bitstream.py` + `recon.py`
+    (78d327d): 20 random multi-frame streams (I4x4/I16/P_16x16/P_Skip/
+    intra-in-P) decode with no ffmpeg message, every frame equal to
+    `recon.py`. `h264hdr.py --num-ref-frames 1 --deblocking-off`; default
+    output byte-identical.
+  - RTL: `h264_cavlc.v` (8f2dc91; 20k random blocks + corners incl.
+    ±2063 at every suffixLength, 0 mismatches), `h264_packer.v` +
+    `h264_pack_arb.v` (bb9ed41; ~1 word/cycle, EP byte-exact),
+    `h264_slicehdr.v`, `h264_mbwriter.v`, `h264_coef_feed.v` (ddbe9db).
+    S3 bench: every slice byte-exact to the model under back-pressure;
+    broken variants fail. yosys ~4.7k LUT.
+  - Open: S3 cycles/MB at ≥ 1,100 bits/MB not yet measured; the word
+    scheme (separate coeff_token / total_zeros+runs words, one header
+    element per word) costs more words than the cycle model assumed
+    (rough estimate ~280 cycles/MB at 1,100 bits/MB: fits 1080p30, not
+    1080p60's 204). A word combiner is the fix if needed. The full 100k-
+    block CAVLC run (`CAVLC_BLOCKS=100000`) and the 8 KB NAL FIFO remain.
 
 ### 5. Enlarged transform loop (≈ 3–4 weeks)
 - [x] 4-wide forward 4×4 integer transform, quantiser and dequantiser with
