@@ -75,4 +75,48 @@ content.
 
 ## Hardware results
 
-Not yet run.
+2026-12-11, run by the user with the D2 build 13 bitstream
+(`hdmi_passthrough_top` + Phase 4 audio decode, d36c531; it has the Phase 3
+repeater unchanged). Source: Hades Canyon NUC (AMD GPU); sink: a TV.
+
+| Check | Result |
+|---|---|
+| Picture + sound through at 1080p60 | yes (also during the Phase 2 run) |
+| Static picture: frame CRC between readings | identical; islands/frame non-zero |
+| Source cable unplug/re-plug | picture returns |
+| TV cable unplug/re-plug (200 ms HPD drop to the source) | picture returns |
+| BTN2 (forced 200 ms HPD drop) | blanks briefly, returns |
+| Bitstream reload with source and TV connected | picture returns by itself |
+| Board **powered on** with source and TV connected, then bitstream loaded | **no picture** until the source cable was re-plugged (see below) |
+
+Resolution changes, one bitstream (status files in `data/p3-mode-*.txt`):
+
+| Mode | RX clock | MMCM class | Eyes (taps) | Errors | reprograms |
+|---|---|---|---|---|---|
+| 1080p60 / 1080p50 | 148.50 MHz | 120-240 | 6-9 | 0 | |
+| 720p60 (VIC 4) | 74.256 MHz | 60-120 (x10) | 16/16/16 | 0 | 1 |
+| 1080p30 (VIC 34) | 74.248 MHz | 60-120 (x10) | 16/16/16 | 0 | 3 |
+| 640x480p60 (VIC 1) | 25.200 MHz | 15-30 (x40) | 30/30/29 | 0 | 5 |
+
+The MMCM is reprogrammed across clock classes and every mode recovers by
+itself with 0 symbol errors.
+
+**Cold-start HPD issue.** With the source connected while the board
+powers up, the PL is unconfigured for a while; the source sees no EDID and
+gives up on the display. After configuration the design holds the source
+HPD low for only 100 ms, the HDMI minimum, which the AMD driver did not
+act on; a long physical re-plug did. A reload on a running board worked,
+so the fix is a longer HPD low after configuration (~1 s); pending a
+rebuild.
+
+**Audio decoder findings (Phase 4, not on the passthrough path):**
+- `framing` error counter saturated (65535) with this source in every mode.
+- 640x480p60: 576 samples dropped at the pixel → sysclk crossing
+  (`aud_cdc`), with the sysclk FIFO at most 3 deep.
+- 1080p30 reading: no ACR, no Audio InfoFrame, 0 samples (fs 0) 26 s after
+  the switch, while 720p60 and 640x480 carried 44.1 kHz audio. Either the
+  source sent no audio then or the decoder missed it; to be investigated.
+- Audio was 44.1 kHz from this source (N 6272), PCM, AIF and AVI valid.
+
+Not covered: the long 1080p60 run (several hours), and the known test
+signal for audio (that's D3, Phase 4).

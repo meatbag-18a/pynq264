@@ -1,0 +1,22 @@
+01:57:21
+design:      Phase 4 (passthrough repeater + audio capture)
+rx clock:    74.256 MHz (raw TMDS clock)   MMCM class 60-120 MHz (x10)   locked
+             reprograms 1   lock-loss resets 5   DRP ok   IDELAYCTRL ready
+lanes:       locked 111 (lane 2..0)   deskew locked   delays 0,0,0   relocks 0
+  lane 0:    eye 16 taps from tap 14 (centre 22), bit offset 6, scans 1,  invalid 0, disparity 0
+  lane 1:    eye 16 taps from tap 14 (centre 22), bit offset 6, scans 1,  invalid 0, disparity 0
+  lane 2:    eye 16 taps from tap 13 (centre 21), bit offset 6, scans 1,  invalid 0, disparity 0
+mode:        1280x720 of 1650x750  hsync + vsync +
+             refresh 60.005 Hz (+-0.006 from the 8 kHz clock step)   = 720p60 (CEA VIC 4)
+stream:      HDMI (data islands)   islands/frame 803   frame CRC e783b433   frames 14917
+HPD/EDID:    source HPD out 1   sink HPD pin 0   EDID bytes read 255
+audio:       fs 44098 Hz (code 2 = 44100)   ACR N 6272 CTS 82500   TMDS 74256 kHz (decoder)
+             samples 220522   last L 000000 R 000000 flags 000   channel status L 000000f200008200 R 000000f200008200
+packets:     65535  null 65535  ACR 4500  AVI 553  AIF 300  other 553 (last type 03)
+errors:      framing 65535  hdr corrected 0 bad 0  sub corrected 0 bad 0  parity 0  B 0  layout1 0  ACR 0  AVI 0  AIF 0
+AVI:         valid  HB 0d0282  PB0.. 5b 1e 08 80 04 00 00 00 ef 02 00 00 73 06 00 00
+AIF:         valid  HB 0a0184  PB0.. 70 01 00 00 00 00 00 00 00 00 00 00
+FIFO:        level 0 (max 2)  blocks 3452  dropped 0 (+0 at the clock crossing)  drained 665419
+PTS:         27528107 (305.868 s)   pixel domain 27528107
+capture:     idle, 0 of 16384 words
+snapshot:    seq sys 3 pixel 3

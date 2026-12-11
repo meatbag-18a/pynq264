@@ -6,8 +6,11 @@ included, by re-serialising the received 10-bit TMDS symbols unchanged
 path, which later phases attach as a tap.
 
 **Depends on:** Phases 1 and 2.
-**Status:** in progress. RTL, cocotb benches and bitstreams done
-(2026-12-10); hardware tests pending. See [03-results.md](03-results.md).
+**Status:** passthrough works on the board (2026-12-11): 1080p60 with
+audio, hot-plug on both ends, resolution changes across all MMCM classes,
+0 symbol errors. Open: a ~1 s HPD low after configuration (cold-start
+issue), the multi-hour run, and the known-signal audio check (Phase 4 D3).
+See [03-results.md](03-results.md).
 
 ## Steps
 - [x] Repeater: deskewed RX symbols → TX `OSERDESE2`, clocked from the
