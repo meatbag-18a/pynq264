@@ -30,13 +30,13 @@
 // Pixel input (spec 4.1): 96 beats of 4 samples per MB (64 luma, 16 Cb,
 // 16 Cr), MB order. Every beat goes to S1 and S2 in the same cycle (it is
 // accepted only when both can take it):
-//   * S2: s2_ipred's own 4-MB source buffer (LUT-RAM, slot released when
+//   * S2: s2_ipred's own 4-MB source buffer (BRAM18, slot released when
 //     the MB has issued all its blocks). This is the spec's "MB input
 //     buffer"; the core adds none.
 //   * S1: a small adapter here (s1a_*) packs the beats into s1_intra's 24
 //     x 128-bit rows: luma 4 beats -> 1 row; the 8 Cb rows are held
 //     (8 x 64 bit) until the matching Cr row arrives, then {Cr, Cb} go out
-//     as one chroma row, through a 32-row FIFO (s1f, LUT-RAM): s1_intra
+//     as one chroma row, through a 32-row FIFO (s1f, BRAM): s1_intra
 //     takes rows only in its LOAD phase, and the FIFO lets the next MB
 //     arrive while S1 analyses the current one.
 // Deadlock-free: S1 loads MB n only after S2 took record n - 1 (S1 is
@@ -232,34 +232,47 @@ module h264_core #(
     // ---------------------------------------------------------------- S1 row adapter
     // beats 0..63 luma (row bt/4, part bt%4), 64..79 Cb (row (bt-64)/2),
     // 80..95 Cr; bt[3:0] is the beat within the Cb / Cr group. Finished rows
-    // go into a 32-row FIFO (LUT-RAM; more than one MB of 24 rows), so the
+    // go into a 32-row FIFO (BRAM; more than one MB of 24 rows), so the
     // input keeps flowing while S1 analyses the previous MB, and S1's LOAD
     // takes its 24 rows at one per cycle instead of at the input rate of one
     // row per 4 beats (R4: S1 period ~90 instead of ~96 + 66 cycles/MB).
     reg  [95:0] s1a_lw;
     reg  [31:0] s1a_cbl [0:7], s1a_cbh [0:7];
     reg  [31:0] s1a_crl;
-    reg  [127:0] s1f [0:31];
-    reg  [5:0]  s1f_wp, s1f_rp;
+    (* ram_style = "block" *) reg [127:0] s1f [0:31];
+    reg  [5:0]  s1f_wp, s1f_rp, s1f_pp;     // write, BRAM read, pop pointers
+    reg  [127:0] s1f_q;             // BRAM read data: the head row while s1a_v
+    reg         s1a_v;
     wire        s1_sp_ready;
     wire        b_luma = bt < 7'd64, b_cb = !b_luma && bt < 7'd80;
     wire        s1a_fin = b_luma ? (bt[1:0] == 2'd3) : (!b_cb && bt[0]);
     wire [127:0] s1a_row = b_luma ? {pix_data, s1a_lw}
                                   : {pix_data, s1a_crl, s1a_cbh[bt[3:1]], s1a_cbl[bt[3:1]]};
-    wire        s1a_v = s1f_wp != s1f_rp;
-    wire [127:0] s1a_data = s1f[s1f_rp[4:0]];
+    wire [127:0] s1a_data = s1f_q;
+    // first-word-fall-through on a BRAM: the head row is read (registered)
+    // into s1f_q as soon as it is written and the output is free, one cycle
+    // later than an asynchronous LUT-RAM read; the capacity (32 rows,
+    // counted to the pop pointer) is unchanged
+    wire        s1f_pop = s1a_v && s1_sp_ready;
+    wire        s1f_rd = s1f_wp != s1f_rp && (!s1a_v || s1f_pop);
     // once high, stays high until a beat is accepted (only S1 reads change
     // it otherwise, and those make room), so s2_sp_valid never drops early
-    assign s1a_ok = !s1a_fin || (s1f_wp - s1f_rp) != 6'd32;
+    assign s1a_ok = !s1a_fin || (s1f_wp - s1f_pp) != 6'd32;
     always @(posedge clk) begin
         if (prst) begin
             s1f_wp <= 6'd0;
             s1f_rp <= 6'd0;
+            s1f_pp <= 6'd0;
+            s1a_v <= 1'b0;
         end else begin
             if (pix_acc && s1a_fin) s1f_wp <= s1f_wp + 1'b1;
-            if (s1a_v && s1_sp_ready) s1f_rp <= s1f_rp + 1'b1;
+            if (s1f_rd) s1f_rp <= s1f_rp + 1'b1;
+            if (s1f_pop) s1f_pp <= s1f_pp + 1'b1;
+            if (s1f_rd) s1a_v <= 1'b1;
+            else if (s1f_pop) s1a_v <= 1'b0;
         end
         if (pix_acc && s1a_fin) s1f[s1f_wp[4:0]] <= s1a_row;
+        if (s1f_rd) s1f_q <= s1f[s1f_rp[4:0]];
         if (pix_acc) begin
             if (b_luma)
                 case (bt[1:0])

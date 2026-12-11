@@ -413,6 +413,11 @@ fixes in with tests before the rework.
     LUT1 the packer added for CARRY4 inputs, 11,313 of them on 5LUT
     halves. Measured in LUT sites, the core takes at most 35,720 (67 %),
     still over 50 %. 48 BRAM36 (34 %), 25 DSP (11 %), 21,339 FF (20 %).
+  - Area options A1 / A2 applied (user decisions 2026-12-11; A3–A6
+    declined), per-block yosys: A1 −1,402 LUT-eq for +7.5 BRAM36,
+    cycles unchanged; `s1_intra`'s I4x4 decision recurrence (P&R family
+    2) taken off the loop at the same time (+256 LUT, depth 21 → 17).
+    Details: 06b-results.md, "Area reductions A1 / A2".
     The tool fixes T1/T2 (not applied) are in 06b-results.md, "Step 8:
     first P&R attempt".
   - **Mode A + B: not in one bitstream, so the two-bitstream fallback

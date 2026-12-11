@@ -1642,3 +1642,97 @@ per picture stay intra.
   **4/4**. They cover graphics CIF at QP 42 and 32, and fractal QCIF at
   QP 22 and 12. The first run also included 2 single-frame 1080p cases,
   which passed.
+
+## Area reductions A1 / A2 (2026-12-11)
+
+**User decisions (2026-12-11)** on the area options of "Steps 8–9"
+(table "Area options"):
+- **A1: yes.** Large LUT-RAM buffers into BRAM with registered outputs,
+  where size and access pattern fit; small or multi-ported arrays stay.
+- **A2: yes, "assuming there's adequate cycle headroom for I16
+  macroblocks".** A 4-wide luma DC Hadamard in `s2_ldc`; stop if any
+  measured 1080p frame of the steps 8–9 data would cross 204 cycles/MB.
+- **A3: no.** The two chroma DC units stay.
+- **A4, A5, A6: no** (too risky, or they break the 1080p60 headroom).
+
+No P&R and no soak runs (another task owns nextpnr). Area: yosys
+`synth_xilinx -flatten` per block with `sim/h264/tools/r3b/synth.sh`,
+same counting as step 8 (LUT-RAM in LUT-equivalents, BRAM18 = 0.5).
+"Before" is the step-8 table, except `p_s1`, re-run at b492dab
+(`p_pdec` changed since). Data: [data/p6b-area-a1a2/](data/p6b-area-a1a2/).
+
+### A1: buffers into BRAM
+
+| buffer | was | now | read |
+|---|---|---|---|
+| `s2_ipred` per-MB top row + plane column terms (`ktop`, `kctop`, `klcb`, `kccb`: 132 RAM32M) | 2 contexts, written whole at context load | `kpar`, 4 MB slots (seq mod 4) × 8 words × 96 bit, 1.5 BRAM36; written one word per step by the MB setup (steps 11–18, one step more: 19 instead of 18), slot never one of the two issuing MBs | registered, addressed by the picker with `p0_load`; the BRAM output stands in for the P0 registers (top row, `p0_cb`), so no cycle is added to the loop |
+| `s1_intra` source store (`sm0..3`: 88 RAM32M) | 4 lanes × 8 × 128 bit, 512-bit registered read per window | `sm`, 32 × 128 bit, 2 BRAM36 | one row per cycle into `sgn` (prefetch of the next window's row group, read back during LOAD for group 0); `sg <= sgn` at the window start as before. Cycle-identical |
+| `p_mc` luma prediction buffer (`bk[0..3].m`: 88 RAM32M + a 4:1 read mux) | 4 row banks, a 4-row result written in one cycle | `lm`, 32 × 128 bit, 2 BRAM36; luma reads issued every 4 cycles (k = 0, 4, 8, 12), row 0 written on arrival, rows 1–3 from a 384-bit staging register | registered (as before), then the luma / chroma select. `done` timing unchanged (24 cycles) |
+| core S1 row FIFO (`s1f`: 22 RAM32M) | asynchronous read | 32 × 128 bit, 2 BRAM36, first-word-fall-through: head row read (registered) as soon as it is there; capacity counted to the pop pointer (still 32 rows) | +1 cycle from row written to row visible to S1 |
+| `s2_ipred` source buffer (`sbuf`) | already a BRAM18 (registered read); the comments said LUT-RAM | `ram_style = "block"` made explicit | — |
+
+**Kept in LUT-RAM, and why:**
+- `p_me` `cur` (16 × 128, 88 RAM32M): read 4 rows (512 bit) every
+  cycle; in BRAM that is 8 BRAM36 holding 4 rows each.
+- `s2_ipred` edge registers `R` (48 RAM32M, quad-port, ~10 asynchronous
+  reads in the picker and the MB-parameter units) and `B`: inside the
+  I4x4 loop; a BRAM read would add a cycle to L.
+- `s2_ipred` small per-context arrays (`kcs`, `kmodes`, `kct7`, `kt15`,
+  `kst`, `kqp`, `own`, `tab_y`, ~30 RAM32M in all): asynchronous reads
+  by the picker / parameter units, a few words each.
+- `p_mc` Cb / Cr (16 × 64, 22 RAM32M): 2 BRAM36 for 88 LUT-eq, and
+  written in the same cycles as the luma rows.
+- Core `s1a_cbl/cbh` (8 × 32, 12 RAM32M), `s1_intra` `mctx` (9
+  RAM128X1S), `s2_xform`'s FIFOs (not in A1's scope).
+
+**Area, A1 blocks** (logic LUT / LUT-RAM LUT-eq / FF / BRAM36 / depth):
+
+| block | before | after | LUT-eq Δ |
+|---|---|---|---:|
+| `s2_ipred` | 3,332 / 840 / 2,198 / 0.5 / 14 | 3,316 / 312 / 1,623 / 2.0 / 14 | −544 |
+| `s1_intra` (incl. its SAD unit), A1 only | 4,853 / 376 / 4,293 / 0 / 21 | 4,815 / 24 / 4,808 / 2 / 20 | −390 |
+| `s1_intra`, A1 + decision-recurrence fix (below) | 4,853 / 376 / 4,293 / 0 / 21 | 5,071 / 24 / 4,861 / 2 / **17** | −134 |
+| `p_s1` | 2,159 / 820 / 2,465 / 4.5 / 13 | 2,140 / 468 / 2,854 / 6.5 / 13 | −371 |
+| `h264_core` glue | 369 / 136 / 658 / 2 / – | 360 / 48 / 660 / 4 / – | −97 |
+| **A1 total** (with the fix) | 10,713 / 2,172 / 9,614 / 7 | 10,887 / 852 / 9,998 / 14.5 | **−1,146** |
+
+- **A1: −1,402 LUT-eq** (−82 logic, −1,320 LUT-RAM) for **+7.5 BRAM36**
+  and +331 FF (the staging / prefetch registers); −1,146 with the timing
+  fix below. Short of the ~2.1k estimate: `p_me`'s `cur` (352 LUT-eq)
+  and `R` (192) stay, see above.
+- A first `s1_intra` version wrote the prefetch register through an
+  indexed part-select and from two sources (input and BRAM): +482 logic
+  LUTs. One source and explicit per-row enables fixed it.
+- No depth increase (ltp): equal or lower everywhere.
+
+**Timing fix folded in (D9; P&R run 2 "Critical paths", family 2):**
+`s1_intra`'s I4x4 decision was a block-to-block recurrence `chm` →
+neighbour modes → `pm` → `SAD + λ(pm)` (17-bit add) → two compares →
+`chm` (−5.66 ns at 100 MHz). The choice of a block depends on earlier
+blocks only through `pm` ∈ {0, 1, 2}, so the block's best mode and cost
+for each `pm` are now computed one cycle ahead (`dbm` / `dbc`, 6 adders
+and 3 compare pairs) and the loop is the neighbour mux plus a 3:1
+select. No cycle added. Bit-exact: `s1_eq_tb.v` (40 frames, QP 0–51,
+random gaps) gives identical records, costs and per-mode SADs for the
+working tree and HEAD fa73f14 (225 MBs); `s1_eq.sh`'s default base
+`4e22ae0` no longer elaborates with the testbench (it predates the
+`mb_cost*` / `mb_inter` ports). yosys depth `s1_intra` 21 → **17**, at
++256 logic LUT, +53 FF.
+
+**Cycles (A1 alone): unchanged.** L = 18 (`s2_xform` 15 + 3);
+`s2_ipred` bench I4x4 112.7, I16 125.6 cycles/MB; `intra` bench 113.2
+(I4x4) / 135.3 (I16-heavy) S1 records; `p_s1` 113.1 cycles per P MB;
+1080p frame 0 at QP 12 / 28 (crowd_run 135.6 / 122.7, old_town 135.3 /
+122.2, minecraft 131.1 / 127.8): identical cycles and bytes. The core
+bench's small pictures with random gaps move by a few cycles either way
+(the S1 FIFO's extra cycle shifts the input timing); bytes identical.
+
+**Verification (A1):** cocotb `s2_ipred` 5/5, `intra` 4/4, `p_s1` 2/2,
+`core` 8/8; `ipred_broken.py` 6/6 variants caught (incl. `S1_BROKEN_PM`);
+`run_variant.py p_s1 MC_BUG=1` fails 2/2 (caught); Verilator
+(`build/h264/vl_core_area_a1`) `regress.py --quick --profile new`
+**54/54**, 300-frame small-size runs (graphics CIF QP 32, fractal QCIF
+QP 12) **2/2**, the six 1080p frames conformant (ffmpeg silent, decode
+== recon). The final `s1_intra` (explicit row enables, recurrence fix)
+was re-checked with `intra`, `core`, the `PM` variant and the Verilator
+runs of the A1 + A2 build below.

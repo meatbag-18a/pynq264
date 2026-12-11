@@ -11,7 +11,8 @@
 // decide_mb() (see its docstring for the costs and the tie-breaking).
 //
 //   LOAD   24 source beats (16 luma rows, 8 chroma rows {Cr, Cb}) into a
-//          LUT-RAM (4 row lanes x 6 row groups, registered read); meanwhile
+//          BRAM (6 row groups x 4 rows, one row read per cycle, the next
+//          window's group prefetched while a window runs); meanwhile
 //          the top row is read from the context store once S2 has
 //          reconstructed the MB above (s2_mbdone count), and then PAR runs
 //          (16 cycles, serial): I16 DC, plane b, c, a and the luma plane
@@ -184,26 +185,28 @@ module s1_intra #(
     end
 
     // ---------------------------------------------------------------- source store
-    // Row lane r (row 4g + r of the MB, g = group), address g: luma groups
-    // 0..3, chroma 4..5 (chroma rows 4(g - 4) + r). One registered read of
-    // a whole group (sg: row r at [128r +: 128]), at the first pass of its
-    // window; sg is also the SAD unit's source operand (it changes one cycle
-    // after the window's first pass, so it lines up with the registered
-    // prediction of every pass of the window).
-    (* ram_style = "distributed" *) reg [127:0] sm0 [0:7];
-    (* ram_style = "distributed" *) reg [127:0] sm1 [0:7];
-    (* ram_style = "distributed" *) reg [127:0] sm2 [0:7];
-    (* ram_style = "distributed" *) reg [127:0] sm3 [0:7];
+    // BRAM, 32 x 128 bit, row r of group g (row 4g + r of the MB) at {g, r}:
+    // luma groups 0..3, chroma 4..5 (chroma rows 4(g - 4) + r). sg (row r at
+    // [128r +: 128]) holds the row group of the current window; it is the
+    // SAD unit's source operand and changes one cycle after the window's
+    // first pass (s_rd), so it lines up with the registered prediction of
+    // every pass of the window. It is loaded from sgn, the next group,
+    // prefetched one row per cycle from the BRAM: group 0 during LOAD (row
+    // r read back as row 4 + r is written; LOAD lasts >= 24 cycles), group
+    // g + 1 during window g, row r read in cycle w_last - 5 + r of the
+    // window and kept the cycle
+    // after (windows are >= 4 cycles long, so the reads of two groups never
+    // overlap; group 5's first two rows are read in window 3's last two
+    // cycles, as window 4 is 4 cycles long).
+    (* ram_style = "block" *) reg [127:0] sm [0:31];
     wire [2:0]  s_wa = lbeat[4] ? {2'b10, lbeat[2]} : {1'b0, lbeat[3:2]};
     always @(posedge clk)
-        if (sp_acc)
-            case (lbeat[1:0])
-                2'd0: sm0[s_wa] <= sp_data;
-                2'd1: sm1[s_wa] <= sp_data;
-                2'd2: sm2[s_wa] <= sp_data;
-                default: sm3[s_wa] <= sp_data;
-            endcase
-    reg  [511:0] sg;
+        if (sp_acc) sm[{s_wa, lbeat[1:0]}] <= sp_data;
+    reg  [511:0] sg, sgn;
+    reg  [127:0] smq;               // BRAM read data (1 cycle)
+    reg         pf_rd, pf_v;        // prefetch read issued (comb) / data in smq
+    reg  [2:0]  pf_g;
+    reg  [1:0]  pf_r, pf_rq;
     reg  [2:0]  win;                // SAD window (row group)
     reg  [3:0]  loc;                // pass within it (window 3: 7..11 no pass, chroma plane set-up)
     reg         s_act;              // SAD phase
@@ -216,8 +219,41 @@ module s1_intra #(
     reg  [1:0]  prow;               // pl row
     reg         ps_r, ps_b, ps_j, ps_c, ps_ch;
     reg  [1:0]  ps_jn;
-    always @(posedge clk)
-        if (s_rd) sg <= {sm3[s_ra], sm2[s_ra], sm1[s_ra], sm0[s_ra]};
+    // prefetch schedule (see the source store): window 0..2 loc 1..4 group
+    // win + 1; window 3 loc 6..9 group 4, loc 10..11 group 5 rows 0..1;
+    // window 4 loc 0..1 group 5 rows 2..3
+    always @* begin
+        pf_rd = 1'b0; pf_g = win + 1'b1; pf_r = loc[1:0] - 2'd1;
+        if (ms == M_LOAD) begin
+            // group 0: row r read back while row 4 + r is written
+            pf_rd = sp_acc && lbeat[4:2] == 3'd1;
+            pf_g = 3'd0;
+            pf_r = lbeat[1:0];
+        end else if (s_act)
+            case (win)
+                3'd0, 3'd1, 3'd2: pf_rd = loc >= 4'd1 && loc <= 4'd4;
+                3'd3: begin
+                    pf_rd = loc >= 4'd6;
+                    pf_g = loc >= 4'd10 ? 3'd5 : 3'd4;
+                    pf_r = loc[1:0] - 2'd2;
+                end
+                3'd4: begin
+                    pf_rd = loc <= 4'd1;
+                    pf_r = loc[1:0] + 2'd2;
+                end
+                default: ;
+            endcase
+    end
+    always @(posedge clk) begin
+        pf_v <= pf_rd;
+        pf_rq <= pf_r;
+        if (pf_rd) smq <= sm[{pf_g, pf_r}];
+        if (pf_v && pf_rq == 2'd0) sgn[127:0] <= smq;
+        if (pf_v && pf_rq == 2'd1) sgn[255:128] <= smq;
+        if (pf_v && pf_rq == 2'd2) sgn[383:256] <= smq;
+        if (pf_v && pf_rq == 2'd3) sgn[511:384] <= smq;
+        if (s_rd) sg <= sgn;
+    end
 
     // left neighbour columns (source): luma lc (sample y at lc[y]), chroma
     // lcb / lcr. They rotate by one row group per window (current group's
@@ -335,7 +371,6 @@ module s1_intra #(
     // pl, all registers) that folds into the PE subtractors' LUTs; the
     // window's row group sg is read in the cycle before its first pass.
     assign s_rd = (ms == M_LOAD && lbeat == 5'd24 && par_done) || (s_act && w_last && win != 3'd5);
-    wire [2:0]  s_ra = s_act ? win + 1'b1 : 3'd0;
     wire        c_v = loc == 4'd0 || (luma && loc == 4'd3);
     wire        c_p = luma ? loc == 4'd6 : loc == 4'd3;
 
@@ -501,11 +536,48 @@ module s1_intra #(
     assign mb_cost4 = cost4;
     assign mb_cost16 = cost16;
     reg  [1:0]  m16, mc;
+    // The I4x4 decision of a block depends on the decisions before it only
+    // through the predicted mode pm (0..2). So the block's choice for each
+    // possible pm (costs SAD + lambda bits, availability, the <= ties) is
+    // computed one cycle ahead into dbm / dbc, and the block-to-block
+    // recurrence is only chm -> neighbour modes -> pm -> select -> chm
+    // (timing, D9: no adder or compare in the loop; no cycle added).
+    reg  [4:0]  nb;                 // block whose choices are computed (DEC next / first)
+    reg  [1:0]  nbx, nby;
+    reg         nok0, nok1;
+    reg  [16:0] nc1 [0:2], nc4 [0:2];       // SAD_k + lambda1 / + lambda4 (16 SAD + lambda bits <= 65280 + 5340)
+    reg  [16:0] nv [0:2];
+    reg  [1:0]  nbm [0:2];
+    reg  [16:0] nbc [0:2];
+    reg  [1:0]  dbm [0:2];
+    reg  [16:0] dbc [0:2];
+    integer kp, kq;
+    always @* begin
+        nb = ms == M_DEC ? db + 1'b1 : 5'd0;
+        nbx = bx_of(nb[3:0]); nby = by_of(nb[3:0]);
+        nok0 = nby != 2'd0 || top_av;
+        nok1 = nbx != 2'd0 || left_av;
+        for (kq = 0; kq < 3; kq = kq + 1) begin
+            nc1[kq] = {1'd0, i4sad[{kq[1:0], nb[3:0]}], 4'd0} + lam1[16:0];
+            nc4[kq] = {1'd0, i4sad[{kq[1:0], nb[3:0]}], 4'd0} + lam4[16:0];
+        end
+        for (kp = 0; kp < 3; kp = kp + 1) begin
+            for (kq = 0; kq < 3; kq = kq + 1) nv[kq] = kp == kq ? nc1[kq] : nc4[kq];
+            nbm[kp] = 2'd2; nbc[kp] = nv[2];
+            if (nok1 && nv[1] <= nbc[kp]) begin nbm[kp] = 2'd1; nbc[kp] = nv[1]; end
+            if (nok0 && nv[0] <= nbc[kp]) begin nbm[kp] = 2'd0; nbc[kp] = nv[0]; end
+        end
+    end
+    always @(posedge clk)
+        if ((ms == M_SAD && nres == 6'd36) || ms == M_DEC)
+            for (kp = 0; kp < 3; kp = kp + 1) begin
+                dbm[kp] <= nbm[kp];
+                dbc[kp] <= nbc[kp];
+            end
     // current block (comb)
     reg  [1:0]  dx, dy, ml, mt, pm, bm;
     reg         nl, nt;
-    reg  [16:0] cv0, cv1, cv2, bc, bc_r;    // 16 SAD + lambda bits <= 65280 + 5340
-    reg         ok0, ok1;
+    reg  [16:0] bc, bc_r;
     always @* begin
         dx = bx_of(db[3:0]); dy = by_of(db[3:0]);
         nl = 1'b0; nt = 1'b0;
@@ -520,14 +592,8 @@ module s1_intra #(
         else mt = tctx[8] ? tctx[2*dx +: 2] : 2'd2;
 `endif
         pm = (nl || nt) ? 2'd2 : (ml < mt ? ml : mt);
-        ok0 = dy != 2'd0 || top_av;
-        ok1 = dx != 2'd0 || left_av;
-        cv0 = {1'd0, i4sad[{2'd0, db[3:0]}], 4'd0} + (pm == 2'd0 ? lam1[16:0] : lam4[16:0]);
-        cv1 = {1'd0, i4sad[{2'd1, db[3:0]}], 4'd0} + (pm == 2'd1 ? lam1[16:0] : lam4[16:0]);
-        cv2 = {1'd0, i4sad[{2'd2, db[3:0]}], 4'd0} + (pm == 2'd2 ? lam1[16:0] : lam4[16:0]);
-        bm = 2'd2; bc = cv2;
-        if (ok1 && cv1 <= bc) begin bm = 2'd1; bc = cv1; end
-        if (ok0 && cv0 <= bc) begin bm = 2'd0; bc = cv0; end
+        bm = pm == 2'd0 ? dbm[0] : pm == 2'd1 ? dbm[1] : dbm[2];
+        bc = pm == 2'd0 ? dbc[0] : pm == 2'd1 ? dbc[1] : dbc[2];
     end
     // I16 and chroma minima, one mode per cycle (DEC cycles 0..3, mode
     // 3 - db): an available mode replaces the best so far on <=, so the
