@@ -530,6 +530,10 @@ with goal, dependencies, step checklist and exit criteria. Summary:
     note), K = 2, DDR input buffer;
   - deferred as optional: SATD mode decision (Phase 9) and a P_Skip
     bypass of the transform loop (Phase 11 or 9).
+- Phase 6b exit, P frames (2026-12-11, user): **even integer MVs
+  suffice** (odd MVs with bilinear chroma follow, non-blocking); long-
+  sequence conformance (300 frames, IDR 10) **at small sizes only**,
+  1080p as short smoke runs.
 - 1080p60 passthrough (2026-12-11, Phase 2 go/no-go): **viable**, no
   fallback. On the board: 0 symbol errors, eyes 6-9 taps per lane (78 ps
   taps, ~8.6-tap UI) at 1080p60/50 from a PC source

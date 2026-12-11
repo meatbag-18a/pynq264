@@ -340,9 +340,11 @@ fixes in with tests before the rework.
   ±32 × ±16. First even MVs only.
 - [ ] P_16x16 with residual; P_Skip when the skip MV gives an all-zero
   residual; intra-in-P when cheaper; mode decision by cost.
-- [ ] Odd integer MVs with bilinear chroma MC.
-- [ ] Conformance over long sequences (e.g. 300 frames, IDR every 10):
-  decoder == reconstruction for every frame.
+- [ ] Odd integer MVs with bilinear chroma MC. **Does not block the exit**
+  (user, 2026-12-11): the exit is met with even integer MVs.
+- [ ] Conformance over long sequences: **300 frames, IDR every 10, at
+  small sizes** (e.g. 352×288, all QPs); 1080p only as short smoke runs
+  (user, 2026-12-11). Decoder == reconstruction for every frame.
 - [ ] Stretch: half/quarter-pel luma.
 
 ### 8. Throughput and timing closure (≈ 2–4 weeks)
@@ -367,10 +369,12 @@ fixes in with tests before the rework.
 
 ## Exit criteria
 - One core encodes 1080p30 in simulation at ≤ 370 cycles/MB (≥ 100 MHz),
-  one slice per frame, IDR every 10, P frames with P_Skip/P_16x16 and
-  Intra 4×4/16×16.
+  one slice per frame, IDR every 10, P frames with P_Skip/P_16x16 (even
+  integer MVs suffice) and Intra 4×4/16×16.
 - Every stream in the regression decodes in ffmpeg with no warnings, and
   the decoder output equals the encoder reconstruction for every frame.
+  Long sequences (300 frames, IDR 10) at small sizes; 1080p as short
+  smoke runs.
 - **No hang in ≥ 10⁸ macroblocks** of randomised stress with random
   back-pressure. Formal proofs of the scheduler/arbiters pass. All
   `repro.sh` cases report ok.
