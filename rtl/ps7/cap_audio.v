@@ -73,7 +73,8 @@ module cap_audio #(
     input  wire [1:0]  hp_bresp,
     input  wire        hp_bvalid,
     output wire        hp_bready,
-    output wire        irq
+    output wire        irq,
+    input  wire [32:0] pts_now       // current 90 kHz PTS in aclk (pts_sync'd; 0 if none)
 );
     localparam integer MAXW  = BLK + 1;          // words in a maximum-size block
     localparam [31:0]  NEED  = (MAXW + 2) * 8;   // room needed at a header (2 words margin)
@@ -153,7 +154,12 @@ module cap_audio #(
     wire        pq_any  = pq_w != pq_r;
     wire [31:0] pq_end_h = pq_end[pq_r[PQ_AW-1:0]];
     wire [31:3] pq_left  = pq_end_h[31:3] - bdone_w;
-    wire        commit   = pq_any && (pq_left == 0 || pq_left[31]);
+    // commit in two steps (timing: LUTRAM head read -> 29-bit compare -> index BRAM write
+    // missed FCLK0): `commit_q` registers the decision and the entry, the push and pq_r
+    // advance follow a clock later; a decision is not taken while one is in flight, so at
+    // most one entry every two clocks
+    reg          commit_q = 1'b0;
+    wire         commit   = pq_any && (pq_left == 0 || pq_left[31]) && !commit_q;
 
     // ------------------------------------------------------------------ index FIFO
     wire         i_valid;
@@ -167,11 +173,20 @@ module cap_audio #(
     wire [31:3]  c_ee    = pq_end_h[31:3] - berr_e;
     wire         c_err   = berr_pend && c_es != 0 && !c_es[31];
     wire         c_eclr  = commit && berr_pend && !c_ee[31];     // range fully reported
+    reg          c_eclr_q = 1'b0;
+    reg  [127:0] i_din_q;
+    reg  [31:0]  c_end_q;
     wire [127:0] i_din   = {pq_hdr[pq_r[PQ_AW-1:0]],
                             6'd0, c_err, c_fl[8], c_fl[7:0], c_len_b[18:3],
                             c_start & mask};
     wire         i_pop   = r_wr && r_waddr == 6'h0C && i_valid;
-    cap_fifo #(.W(128), .AW(IDX_AW)) ififo (.clk(aclk), .clr(clr), .push(commit), .din(i_din), .full(),
+    always @(posedge aclk) begin
+        commit_q <= commit && !clr;
+        c_eclr_q <= c_eclr && !clr && !(hp_bvalid && hp_bresp != 2'b00);
+        i_din_q  <= i_din;
+        c_end_q  <= pq_end_h;
+    end
+    cap_fifo #(.W(128), .AW(IDX_AW)) ififo (.clk(aclk), .clr(clr), .push(commit_q), .din(i_din_q), .full(),
         .pop(i_pop), .dout(i_dout), .valid(i_valid), .level(i_level));
     assign irq = irq_en && i_valid;
 
@@ -258,7 +273,7 @@ module cap_audio #(
             end
             // reservations: +1 at accept, -1 at pop (res) / commit (pq_res)
             res    <= res + (active && acc && is_hdr && can_accept) - i_pop;
-            pq_res <= pq_res + (active && acc && is_hdr && can_accept) - commit;
+            pq_res <= pq_res + (active && acc && is_hdr && can_accept) - commit_q;
         end
     end
 
@@ -332,9 +347,9 @@ module cap_audio #(
                     berr_sticky <= 1'b1;
                 end
             end
-            if (commit) begin
+            if (commit_q) begin
                 pq_r     <= pq_r + 1'b1;
-                commit_b <= pq_end_h;
+                commit_b <= c_end_q;
                 c_blocks <= c_blocks + 32'd1;
             end
             // failed bursts: report every block that overlaps them (union of the ranges
@@ -342,9 +357,9 @@ module cap_audio #(
             if (hp_bvalid && hp_bresp != 2'b00) begin
                 berr_pend <= 1'b1;
                 berr_e    <= bdone_w + bq[b_p[2:0]];
-                if (!berr_pend || c_eclr)
+                if (!berr_pend || c_eclr_q)
                     berr_s <= bdone_w;
-            end else if (c_eclr)
+            end else if (c_eclr_q)
                 berr_pend <= 1'b0;
         end
     end
@@ -379,6 +394,14 @@ module cap_audio #(
         end
     end
 
+    // ------------------------------------------------------------------ PTS now
+    // reading PTS_LO (0x50) latches bit 32 for the following PTS_HI (0x54) read, so the pair
+    // is one consistent 33-bit value
+    reg pts_hi = 1'b0;
+    always @(posedge aclk)
+        if (r_rd && r_raddr == 6'h14)
+            pts_hi <= pts_now[32];
+
     // ------------------------------------------------------------------ register reads
     always @(*) begin
         case (r_raddr)
@@ -401,6 +424,8 @@ module cap_audio #(
             6'h11: r_rdata = c_axi_err;
             6'h12: r_rdata = alloc_b - rd_ptr;
             6'h13: r_rdata = c_in;
+            6'h14: r_rdata = pts_now[31:0];
+            6'h15: r_rdata = {31'd0, pts_hi};
             default: r_rdata = 32'd0;
         endcase
     end

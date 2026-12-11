@@ -16,6 +16,7 @@ BASE = 0x0A000000
 async def setup(dut, seed, aw_stall=0.3, w_stall=0.3, b_delay=(0, 30), gap=0.3):
     rng = random.Random(seed)
     cocotb.start_soon(Clock(dut.aclk, 10, unit="ns").start())
+    dut.pts_now.value = 0
     dut.aresetn.value = 0
     gp = Gp0Master(dut, dut.aclk, rng=random.Random(seed + 1))
     hp = HpSlave(dut, dut.aclk, rng=random.Random(seed + 2), aw_stall=aw_stall, w_stall=w_stall, b_delay=b_delay)
@@ -62,6 +63,11 @@ async def run_stream(dut, gp, hp, drv, blocks, cons, settle=3000):
         await RisingEdge(dut.aclk)
     stop[0] = True
     await t
+    # the last block stays open until the next header (or a full block): close it
+    await gp.write(CTRL, 0)
+    await wait_until(dut, hp.idle, what="HP idle after disable")
+    for _ in range(200):
+        await RisingEdge(dut.aclk)
     while await cons.take_one():
         pass
 
@@ -85,6 +91,14 @@ async def registers_and_defaults(dut):
     assert await gp.read(STATUS) & ST_ACTIVE
     # aliasing: the 256-byte window repeats
     assert await gp.read(0x100 + MAGIC) == MAGIC_VAL
+    # PTS now: reading the low word latches bit 32 for the high word
+    dut.pts_now.value = (1 << 32) | 0x12345678
+    await RisingEdge(dut.aclk)
+    assert await gp.read(PTS_LO) == 0x12345678
+    dut.pts_now.value = 0x00000042
+    await RisingEdge(dut.aclk)
+    assert await gp.read(PTS_HI) == 1                 # latched with the low word
+    assert await gp.read(PTS_LO) == 0x42 and await gp.read(PTS_HI) == 0
 
 
 @cocotb.test()
@@ -190,7 +204,7 @@ async def full_ring_drops(dut):
     for b in big + more + more2:
         drv.push(b)
     total = sum(len(b) for b in big + more + more2)
-    await wait_until(dut, lambda: drv.sent == total, what="sent 2")
+    await wait_until(dut, drv.empty, what="sent 2")
     await wait_until(dut, hp.idle, what="idle 2")
     for _ in range(200):
         await RisingEdge(dut.aclk)
@@ -202,7 +216,8 @@ async def full_ring_drops(dut):
     last = make_blocks(rng, 2, first_pts=800, lengths=[10])
     for b in last:
         drv.push(b)
-    await wait_until(dut, lambda: drv.sent == total + 22, what="sent 3")
+    await wait_until(dut, drv.empty, what="sent 3")
+    await gp.write(CTRL, 0)                      # the last block stays open until disabled
     await wait_until(dut, hp.idle, what="idle 3")
     for _ in range(200):
         await RisingEdge(dut.aclk)
@@ -243,7 +258,8 @@ async def index_overflow(dut):
     # space again: the next block is flagged with the drops
     nb = make_blocks(rng, 1, first_pts=90000, lengths=[3])
     drv.push(nb[0])
-    await wait_until(dut, lambda: drv.sent == total + 4, what="sent 2")
+    await wait_until(dut, drv.empty, what="sent 2")
+    await gp.write(CTRL, 0)                      # the last block stays open until disabled
     await wait_until(dut, hp.idle, what="idle 2")
     for _ in range(100):
         await RisingEdge(dut.aclk)

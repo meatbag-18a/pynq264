@@ -40,6 +40,8 @@
 #define CAP_AXI_ERR         0x44u   /* RO HP0 write responses that were not OKAY */
 #define CAP_FILL            0x48u   /* RO bytes allocated in the ring and not yet released */
 #define CAP_IN_WORDS        0x4Cu   /* RO stream words taken from the audio FIFO */
+#define CAP_PTS_LO          0x50u   /* RO current 90 kHz PTS [31:0]; the read latches bit 32 */
+#define CAP_PTS_HI          0x54u   /* RO [0] PTS bit 32 as of the last PTS_LO read */
 
 /* CTRL. Defaults after reset: 0x00030000 (disabled, AWCACHE 3, AWPROT 0). */
 #define CAP_CTRL_EN         (1u << 0)   /* capture enable */
@@ -72,7 +74,9 @@
 #define CAP_HDR_IS_HDR      (1u << 31)
 
 /* Sample word in the ring (64-bit, little-endian): [23:0] L, [47:24] R, [58:48] flags
- * (hdmi_island_dec aud_flags: B, V/U/C/parity L, V/U/C/parity R, flat, ECC), [63] 0. */
+ * (hdmi_island_dec aud_flags: [0] B, [1] V L, [2] U L, [3] C L, [4] parity error L,
+ * [5] V R, [6] U R, [7] C R, [8] parity error R, [9] flat, [10] uncorrectable ECC), [63] 0. */
+#define CAP_SMP_FLAGS(w64)  ((unsigned)((w64) >> 48) & 0x7FFu)
 
 #define CAP_MAGIC_VAL       0x56434150u
 #define CAP_IF_VERSION      1u

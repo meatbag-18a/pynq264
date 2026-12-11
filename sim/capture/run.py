@@ -16,6 +16,8 @@ from cocotb_tools.runner import get_runner
 ROOT = Path(__file__).resolve().parents[2]
 RTL = ROOT / "rtl/ps7"
 HERE = Path(__file__).resolve().parent
+HDMI = ROOT / "rtl/hdmi"
+HSIM = ROOT / "sim/hdmi"
 
 
 def rtl(*names):
@@ -29,6 +31,14 @@ BENCHES = {
     "cap_audio_idx16": ("cap_audio", CAP, "test_cap_audio", {"IDX_AW": 4}),
     "hp0_probe": ("hp0_probe_sys", CAP + rtl("hp0_probe_sys.v", "hp0_probe.v", "cap_testsrc.v", "gp0_split.v",
                                              "ps7_regs.v"), "test_hp0_probe", {}),
+    "capture_e2e": ("capture_tb", CAP + [HDMI / n for n in (
+        "hdmi_tx_core.v", "video_timing.v", "test_pattern.v", "hdmi_packet.v", "audio_tone.v", "tmds_encode.v",
+        "tmds_classify.v", "rx_lane_align.v", "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v", "hdmi_rx_core.v",
+        "hdmi_repeater.v", "hdmi_island_dec.v", "hdmi_pkt_ecc.v", "hdmi_pkt_parse.v", "hdmi_audio.v", "aud_cdc.v",
+        "aud_fifo.v", "aud_capture.v", "aud_jtag.v", "pts90k.v", "pts_sync.v", "cdc_hold.v", "sync_bits.v",
+        "xil/xil_ff_rep.v", "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")]
+        + [HERE / "tb/capture_tb.v", HSIM / "tb/serial_line.v"] + sorted((HSIM / "models").glob("*.v")),
+        "test_capture_e2e", {}),
 }
 
 
@@ -39,12 +49,15 @@ def main(names):
         top, srcs, module, params = BENCHES[name]
         build = ROOT / "build/capture/cocotb" / name
         build.mkdir(parents=True, exist_ok=True)
+        for h in HDMI.glob("*.hex"):           # $readmemh paths are relative to the run directory
+            (build / h.name).write_bytes(h.read_bytes())
         runner = get_runner("icarus")
-        runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
+        runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True, includes=[HDMI],
                      parameters=params, timescale=("1ps", "1ps"), build_args=["-DSIM", "-g2012"])
         module = os.environ.get("BENCH_MODULE", module)
         results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,
-                              extra_env={"PYTHONPATH": str(HERE)})
+                              extra_env={"PYTHONPATH": f"{HERE}:{HSIM}",
+                                                                   "EDID_HEX": str(HDMI / "edid.hex")})
         from cocotb_tools.check_results import get_results
         _, n_fail = get_results(results)
         if n_fail:

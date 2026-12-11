@@ -15,9 +15,13 @@ It is proven end to end with audio only, before any video encoder exists.
 retransmission: host-tested; [05-results.md](05-results.md)).
 
 ## Steps
-- [ ] PL: AXI writer → `S_AXI_HP0` → DDR ring buffers, plus an index FIFO
+- [x] PL: AXI writer → `S_AXI_HP0` → DDR ring buffers, plus an index FIFO
   (block address, length, PTS, flags) and an interrupt or poll interface
-  for the PS.
+  for the PS. F1: `rtl/ps7/cap_audio.v`, contract in
+  [docs/capture-interface.md](../capture-interface.md); HP0 and the engine
+  (synthetic audio) proven on the board with `ps7_hp0_probe_top` (753 MB/s);
+  capture top `hdmi_capture_top` built, its board run (`jtag/bringup.sh
+  capture`) still to do.
 - [ ] PS mux framework: descriptor rings for GEM0, building headers only.
   Payload is read by GEM DMA straight from the rings.
   *F2: the framework is in place (`tss.c`/`tsnet.c`: DDR datagram slots,

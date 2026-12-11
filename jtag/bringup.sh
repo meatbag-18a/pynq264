@@ -18,6 +18,11 @@
 #                                   S_AXI_HP0 probe), post_config, then jtag/hp0.tcl: pattern
 #                                   writes to DDR read back over the AHB-AP, and the capture
 #                                   engine with a synthetic audio source; prints HP0 PROBE PASS/FAIL
+#   jtag/bringup.sh capture [SECS] [OUT] [BIT]
+#                                   ps7_init with DDR, load build/hdmi/hdmi_capture_top (Phase 5),
+#                                   post_config, wait for HDMI audio, capture SECS (<= 2, default 2)
+#                                   seconds into DDR, read index + ring over the AHB-AP, then
+#                                   jtag/capture_wav.py: checks and OUT.wav (default build/jtag/cap)
 #
 # openFPGALoader and OpenOCD share FTDI channel A, so they run one after the other. CPU0 is
 # left halted between steps (the PS keeps its clocks and the PL its configuration).
@@ -78,14 +83,33 @@ pump)
 hp0)
 	bit=${2:-build/hdmi/ps7_hp0_probe_top/ps7_hp0_probe_top.bit}
 	[[ -f $bit ]] || { echo "missing $bit: rtl/hdmi/build.sh ps7_hp0_probe_top" >&2; exit 1; }
-	# as `gate`, but ps7_init WITH DDR (the probe writes to DDR at 0x0A000000-0x0A2FFFFF);
+	# as `gate` (pre_config before the PL is reloaded: safe on a live board), but ps7_init WITH DDR (the probe writes to DDR at 0x0A000000-0x0A2FFFFF);
 	# CPU1 parked first (it may run stale code from DDR), CPU0 stays halted throughout
 	"${OCD[@]}" -f jtag/spl.tcl -c "init; cpu1_park; targets zynq.cpu0; halt; ps7_pre_config; ps7_init 0; \
 		echo [format {DDRC operating_mode %d (1 = normal)} [expr {[ps7_rd 0xF8006054] & 7}]]; shutdown"
 	"${OFL[@]}" "$bit"
 	"${OCD[@]}" -f jtag/hp0.tcl -c "init; targets zynq.cpu0; halt; ps7_post_config; hp0_run; shutdown" 2>&1 |
 		grep -a --line-buffered -vE '^(Info|Licensed|For bug|\s+http|Open On)'
+	echo "NOTE: a PS7 design is loaded and the PS is live. To go back to a PL-only bitstream, run"
+	echo "      ps7_pre_config first (or power-cycle); a plain 'jtag/bringup.sh load' now wedges CPU"
+	echo "      debug until a power cycle (docs/board/pynq-z1.md)."
+	;;
+capture)
+	# pre_config (PL fenced and held in reset) before the bitstream load, as `gate`/`hp0`
+	secs=${2:-2}; out=${3:-$J/cap}
+	bit=${4:-build/hdmi/hdmi_capture_top/hdmi_capture_top.bit}
+	[[ -f $bit ]] || { echo "missing $bit: rtl/hdmi/build.sh hdmi_capture_top" >&2; exit 1; }
+	"${OCD[@]}" -f jtag/spl.tcl -c "init; cpu1_park; targets zynq.cpu0; halt; ps7_pre_config; ps7_init 0; \
+		echo [format {DDRC operating_mode %d (1 = normal)} [expr {[ps7_rd 0xF8006054] & 7}]]; shutdown"
+	"${OFL[@]}" "$bit"
+	"${OCD[@]}" -f jtag/capture.tcl -c "init; targets zynq.cpu0; halt; ps7_post_config; cap_run $secs; shutdown" \
+		>"$out.log" 2>&1 || true
+	grep -a -vE '^(Info|Licensed|For bug|\s+http|Open On|IDX|RING)' "$out.log"
+	python3 jtag/capture_wav.py "$out.log" "$out.wav" || true
+	echo "NOTE: a PS7 design is loaded and the PS is live. To go back to a PL-only bitstream, run"
+	echo "      ps7_pre_config first (or power-cycle); a plain 'jtag/bringup.sh load' now wedges CPU"
+	echo "      debug until a power cycle (docs/board/pynq-z1.md)."
 	;;
 *)
-	sed -n '2,23p' "$0"; exit 1 ;;
+	sed -n '2,28p' "$0"; exit 1 ;;
 esac

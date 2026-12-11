@@ -58,10 +58,13 @@ module aud_cdc #(
 	(* ASYNC_REG = "TRUE" *) reg [AW:0] wg2 = 0;
 	reg  [AW:0] rptr_w = 0, wptr_r = 0;
 	reg         brk = 1'b1;
-	// fill level in AW+1 bits (modulo the pointer range): one entry of margin
-	// for the registered rptr_w
+	// fill level in AW+1 bits (modulo the pointer range), and `full` registered
+	// (timing: wptr -> compare -> LUTRAM write enable missed the pixel clock in
+	// hdmi_capture_top): two entries of margin, one for the registered rptr_w,
+	// one for the write that can happen while `full` is being registered
 	wire [AW:0] wused = wptr - rptr_w;
-	wire        full  = wused >= (1 << AW) - 1;
+	wire [AW:0] wused_n = wused + (s_valid && !full && !wrst);
+	reg         full  = 1'b0;
 	wire [AW:0] wnext = wptr + 1'b1;
 	wire [AW:0] rnext = rptr + 1'b1;
 	wire [AW:0] rgap  = wptr_r - rptr;
@@ -73,6 +76,7 @@ module aud_cdc #(
 		rg1 <= rgray;
 		rg2 <= rg1;
 		rptr_w <= g2b(rg2);
+		full   <= wused_n >= (1 << AW) - 1;
 		if (wrst) begin
 			brk   <= 1'b1;
 			wgray <= wptr ^ (wptr >> 1);

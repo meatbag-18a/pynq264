@@ -16,6 +16,11 @@
 // [2] arm capture, [3] with [2]: start at once, not at a block header,
 // [4] FIFO hold on (stop draining), [5] hold off, [6] flush FIFO,
 // [31:16] capture RAM word address for the next scan's readout.
+//
+// CAPTURE_OUT = 1 (Phase 5 capture top): the FIFO's read side is exported instead of
+// feeding aud_capture: clock `clk_rd` (FCLK0), stream m_valid_o/m_data_o/m_ready_i to the
+// capture engine (rtl/ps7/cap_audio.v). No capture RAM then (capture state/count/drained
+// read 0, ctrl bits 2-6 do nothing, the read-side FIFO level in the status reads 0).
 module hdmi_audio #(
 	parameter integer CAP_AW    = 14,     // 16384 x 64 bit capture = 32 RAMB36
 	parameter integer FIFO_AW   = 10,
@@ -23,7 +28,8 @@ module hdmi_audio #(
 	parameter integer PTS_INC   = 9,      // 90 kHz from 125 MHz
 	parameter integer PTS_MOD   = 12500,
 	parameter [32:0]  PTS_INIT  = 33'd0,
-	parameter integer W         = 1536
+	parameter integer W         = 1536,
+	parameter integer CAPTURE_OUT = 0
 ) (
 	// recovered pixel clock domain
 	input  wire        clk_px,
@@ -43,7 +49,13 @@ module hdmi_audio #(
 	input  wire        jupdate,
 	input  wire        jtdi,
 	output wire        jtdo,
-	output wire        aud_seen          // pixel domain: a sample in the last ~0.1 s (LED)
+	output wire        aud_seen,         // pixel domain: a sample in the last ~0.1 s (LED)
+	// CAPTURE_OUT = 1: the audio FIFO's read side (any clock)
+	input  wire        clk_rd,
+	output wire        m_valid_o,
+	output wire [63:0] m_data_o,
+	input  wire        m_ready_i,
+	output wire [32:0] pts_gray_o        // sysclk 90 kHz PTS, Gray code (pts_sync it elsewhere)
 );
 	// ---------------- JTAG ctrl -> pulses in both domains
 	wire [31:0] ctrl;
@@ -84,6 +96,7 @@ module hdmi_audio #(
 	wire [32:0] pts_sys, pts_gray, pts_px;
 	pts90k #(.INC(PTS_INC), .MOD(PTS_MOD), .INIT(PTS_INIT)) ptsc (.clk(clk_sys), .pts(pts_sys), .pts_gray(pts_gray), .tick());
 	pts_sync ptss (.clk(clk_px), .gray(pts_gray), .pts(pts_px));
+	assign pts_gray_o = pts_gray;
 	wire [19:0] khz_sys = (rx_khz > 32'hfffff) ? 20'hfffff : rx_khz[19:0];
 	wire [19:0] khz_px;
 	cdc_hold #(.W(20), .PER_LOG2(HOLD_LOG2)) khz (.aclk(clk_sys), .d(khz_sys), .bclk(clk_px), .q(khz_px));
@@ -163,8 +176,8 @@ module hdmi_audio #(
 		.s_valid(c_valid), .s_l(c_data[23:0]), .s_r(c_data[47:24]), .s_flags(c_data[58:48]),
 		.fs_code(c_data[61:59]), .s_brk(c_data[62]), .pts(pts_sys),
 		.ovf(f_ovf), .blocks(f_blocks), .wlevel(f_wlevel), .wmax(f_wmax),
-		.rclk(clk_sys), .rflush(upd_sys & ctrl[6]), .m_valid(m_valid), .m_data(m_data), .m_ready(m_ready),
-		.rlevel(f_rlevel));
+		.rclk(CAPTURE_OUT ? clk_rd : clk_sys), .rflush(CAPTURE_OUT ? 1'b0 : upd_sys & ctrl[6]),
+		.m_valid(m_valid), .m_data(m_data), .m_ready(m_ready), .rlevel(f_rlevel));
 
 	wire [1:0]        cap_state;
 	wire [CAP_AW:0]   cap_count;
@@ -172,10 +185,23 @@ module hdmi_audio #(
 	wire [31:0]       drained;
 	wire [CAP_AW-1:0] mem_addr;
 	wire [63:0]       mem_q;
-	aud_capture #(.CAP_AW(CAP_AW)) cap (.clk(clk_sys), .arm(upd_sys & ctrl[2]), .imm(ctrl[3]),
-		.hold_on(upd_sys & ctrl[4]), .hold_off(upd_sys & ctrl[5]), .clr(clr_sys),
-		.s_valid(m_valid), .s_data(m_data), .s_ready(m_ready), .state(cap_state), .count(cap_count),
-		.hold(hold), .drained(drained), .rclk(tck), .raddr(mem_addr), .rdata(mem_q));
+	generate if (CAPTURE_OUT) begin : out
+		assign m_valid_o = m_valid;
+		assign m_data_o  = m_data;
+		assign m_ready   = m_ready_i;
+		assign cap_state = 2'd0;
+		assign cap_count = 0;
+		assign hold      = 1'b0;
+		assign drained   = 32'd0;
+		assign mem_q     = 64'd0;
+	end else begin : capram
+		assign m_valid_o = 1'b0;
+		assign m_data_o  = 64'd0;
+		aud_capture #(.CAP_AW(CAP_AW)) cap (.clk(clk_sys), .arm(upd_sys & ctrl[2]), .imm(ctrl[3]),
+			.hold_on(upd_sys & ctrl[4]), .hold_off(upd_sys & ctrl[5]), .clr(clr_sys),
+			.s_valid(m_valid), .s_data(m_data), .s_ready(m_ready), .state(cap_state), .count(cap_count),
+			.hold(hold), .drained(drained), .rclk(tck), .raddr(mem_addr), .rdata(mem_q));
+	end endgenerate
 
 	// ---------------- snapshots
 	localparam integer PX0 = 224;            // first bit of the pixel-domain snapshot
@@ -200,7 +226,7 @@ module hdmi_audio #(
 	assign st_s[135:131] = 5'd0;
 	assign st_s[159:136] = cap_count;        // zero-extended
 	assign st_s[191:160] = drained;
-	assign st_s[207:192] = f_rlevel;
+	assign st_s[207:192] = CAPTURE_OUT ? 16'd0 : f_rlevel;   // (read side in clk_rd then)
 	assign st_s[219:208] = c_skip;           // aud_cdc entries skipped at RX resets
 	assign st_s[PX0-1:220] = 0;
 

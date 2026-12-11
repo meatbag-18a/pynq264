@@ -134,12 +134,15 @@ module edid_proxy #(
 	reg  [7:0] rd = 0;
 	always @(posedge clk) rd <= raw[ra];
 	reg        rwait = 1'b0;
-	// outm: the filtered EDID being built; single port, async read (commit)
+	// outm: the filtered EDID being built; registered read (timing: the commit loop's
+	// LUTRAM read -> checksum/Fletcher adders missed sysclk in hdmi_capture_top), the
+	// commit sets the address one byte ahead
 	reg  [7:0] outm [0:255];
 	reg  [7:0] oa = 0, owd = 0;
 	reg        owe = 1'b0;
 	always @(posedge clk) if (owe) outm[oa] <= owd;
-	wire [7:0] od = outm[oa];
+	reg  [7:0] od = 0;
+	always @(posedge clk) od <= outm[oa];
 	// serve: 2 x 256 bytes, written by the commit, read by edid_i2c
 	reg  [7:0] serve [0:511];
 	reg  [8:0] swa = 0;
@@ -152,7 +155,8 @@ module edid_proxy #(
 	// ---------------- main FSM
 	localparam [4:0] M_IDLE = 0, M_GAP = 1, M_BLK = 2, M_CHK = 3, M_FAIL = 4, M_UNP = 5,
 		M_P0 = 6, M_P0E = 7, M_CH = 8, M_CPRE = 9, M_CPL = 10, M_CEND = 11, M_CAUD = 12, M_CVC = 13,
-		M_CDTD = 14, M_CFILL = 15, M_CFIN = 16, M_B = 17, M_CM0 = 18, M_CM = 19, M_DEC = 20, M_PEND = 21;
+		M_CDTD = 14, M_CFILL = 15, M_CFIN = 16, M_B = 17, M_CM0 = 18, M_CM = 19, M_DEC = 20, M_PEND = 21,
+		M_CM1 = 22;
 	localparam [2:0] K_AUD = 0, K_SVD = 1, K_SPK = 2, K_VS = 3, K_VC = 4;
 	localparam [2:0] SM_COPY = 0, SM_MOVE = 1, SM_BUILTIN = 2, SM_DUMMY = 3, SM_RANGE = 4;
 
@@ -556,12 +560,13 @@ module edid_proxy #(
 				end
 			end
 			// ---- commit into the inactive bank, checksums, Fletcher-32
-			M_CM0: begin oa <= 0; ci <= 0; csum <= 0; h1 <= 0; h2 <= 0; mst <= M_CM; end
+			M_CM0: begin oa <= 0; ci <= 0; csum <= 0; h1 <= 0; h2 <= 0; mst <= M_CM1; end
+			M_CM1: begin oa <= 8'd1; mst <= M_CM; end            // od = outm[0] from the next clock
 			M_CM: begin
 				swe <= 1'b1; swa <= {~bank, ci[7:0]}; swd <= cm_v;
 				csum <= (ci[6:0] == 7'd127) ? 8'd0 : csum + cm_v;
 				h1 <= h1n; h2 <= h2 + h1n;
-				oa <= ci[7:0] + 8'd1; ci <= ci + 9'd1;
+				oa <= ci[7:0] + 8'd2; ci <= ci + 9'd1;               // registered read: one ahead
 				if (ci == 9'd255) begin newhash <= {h2 + h1n, h1n}; res_ok <= 1'b1; mst <= M_DEC; end
 			end
 			M_DEC: begin

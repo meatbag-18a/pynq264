@@ -22,10 +22,16 @@
 //   HDMI OUT's DDC (M17/M18), filters it to what the design supports and
 //   serves it on HDMI IN (edid.hex is the fallback); status in USER1 bits
 //   544-575, ctrl bit 3 = re-read. Sysclk only, outside the TMDS path.
+// CAPTURE = 1 (Phase 5, with AUDIO): PS7 (FCLK0, M_AXI_GP0, S_AXI_HP0, IRQF2P[0]) and the
+//   capture engine (rtl/ps7/cap_audio.v, GP0 0x43C00000; Gate A's ps7_regs at 0x40000000):
+//   the audio FIFO's read side runs on FCLK0 and is written to the DDR ring
+//   (docs/capture-interface.md); hdmi_audio's capture RAM is left out. Only the audio
+//   FIFO's read side connects the capture tap to the PS: the repeater path is unchanged.
 module hdmi_rx_board #(
 	parameter integer PASSTHROUGH = 0,
 	parameter integer AUDIO       = 0,
 	parameter integer EDID_PROXY  = 0,
+	parameter integer CAPTURE     = 0,      // needs AUDIO
 	parameter integer INIT_CLASS  = 0      // RX MMCM class in the bitstream (rx_clock_ctrl)
 ) (
 	input  wire       sysclk,
@@ -144,9 +150,21 @@ module hdmi_rx_board #(
 		wire tck, jsel, jcap, jsh, jupd, jtdi, jtdo;
 		xil_bscan_port #(.CHAIN(2)) jp (.tck(tck), .tdi(jtdi), .sel(jsel), .capture(jcap), .shift(jsh),
 			.update(jupd), .tdo(jtdo));
-		hdmi_audio a (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .tap_isl(tap_isl), .tap_isl_start(tap_isl_start),
+		wire        c_clk, c_valid, c_ready;
+		wire [63:0] c_data;
+		wire [32:0] c_pts_gray;
+		hdmi_audio #(.CAPTURE_OUT(CAPTURE)) a (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .tap_isl(tap_isl),
+			.tap_isl_start(tap_isl_start),
 			.tap_isl_nib(tap_nib), .clk_sys(sysclk), .rx_khz(rx_khz), .tck(tck), .jsel(jsel), .jcapture(jcap),
-			.jshift(jsh), .jupdate(jupd), .jtdi(jtdi), .jtdo(jtdo), .aud_seen());
+			.jshift(jsh), .jupdate(jupd), .jtdi(jtdi), .jtdo(jtdo), .aud_seen(),
+			.clk_rd(c_clk), .m_valid_o(c_valid), .m_data_o(c_data), .m_ready_i(c_ready), .pts_gray_o(c_pts_gray));
+		if (CAPTURE) begin : cap
+			ps7_capture pc (.aclk(c_clk), .s_valid(c_valid), .s_data(c_data), .s_ready(c_ready),
+				.pts_gray(c_pts_gray), .btn(btn));
+		end else begin : nocap
+			assign c_clk   = 1'b0;
+			assign c_ready = 1'b0;
+		end
 	end endgenerate
 
 	// ---------------- transmit
