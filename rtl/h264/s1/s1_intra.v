@@ -474,8 +474,11 @@ module s1_intra #(
         end else if (s_v) begin
             nres <= nres + 1'b1;
             if (!t_win[2] && t_loc < 3'd3)
+                // index = {t_loc, blk_of(k5, t_win)}, written out: Verilator
+                // 5.032 fails (V3Delayed internal error) on a function call
+                // in the index of a non-blocking write inside a loop
                 for (k5 = 0; k5 < 4; k5 = k5 + 1)
-                    i4sad[{t_loc[1:0], blk_of(k5, t_win[1:0])}] <= s_grp[12*k5 +: 12];
+                    i4sad[{t_loc[1:0], t_win[1], k5[1], t_win[0], k5[0]}] <= s_grp[12*k5 +: 12];
             else
                 acc[t_ai] <= acc[t_ai] + s_tot;
         end
