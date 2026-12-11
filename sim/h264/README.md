@@ -8,6 +8,13 @@
 | `s2_broken.py` | self-test of that bench: builds deliberately broken S2 variants (`S2_BROKEN_*` defines) and checks each one fails |
 | `models/xform.py` | S2 reference model: forward 4x4, quantiser, dequant 8.5.10-8.5.12, inverse, recon, I16 luma DC and chroma DC paths |
 | `models/check_xform.py` | cross-check of `models/xform.py`: its levels coded by `models/bitstream.py`, decoded by ffmpeg, == its recon and `models/recon.py`'s |
+| `models/bitstream.py` | S3 reference model: slice header, MB layer (skip runs, mb_type, Intra4x4 mode prediction, CBP, mvd from the MV predictor, P_Skip decision), residual with nC, EP, NAL (CAVLC from `sim/hardh264/cocotb/cavlc_model.py`) |
+| `models/recon.py`, `models/check_streams.py` | decoder-side recon of the same MB records; `check_streams.py` builds random streams and checks ffmpeg decodes them silently and pixel-equal to `recon.py` |
+| `models/gen_cavlc_tables.py` | writes `rtl/h264/h264_cavlc_tables.vh` from the CAVLC model's tables |
+| `test_cavlc.py` | bench `run.py cavlc`: `h264_cavlc` (K = 2) vs the CAVLC model, 100k adversarial blocks (`CAVLC_BLOCKS`), corners incl. ±2063 at every suffixLength, cycles/block |
+| `test_packer.py` | bench `run.py packer`: `h264_pack_arb` + `h264_packer` vs bit writer + `ebsp`, EP corners, syntax-order and free arbitration, throughput |
+| `test_s3.py` | bench `run.py s3`: whole S3 (slice header, MB writer, coefficient feeder, CAVLC, arbiter, packer) on `check_streams.py` pictures, slice NALs byte-exact vs `models/bitstream.py` |
+| `run_variant.py` | runs a bench with toplevel parameters overridden, e.g. `run_variant.py cavlc BUG=1`: deliberately broken variants must fail |
 | `mbstats.py` | Per-MB statistics of a Baseline CAVLC stream (MB bits, header bits, every CAVLC syntax element's length per block): input of the cycle model |
 
 ## Cycle model

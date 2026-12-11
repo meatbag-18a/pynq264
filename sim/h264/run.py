@@ -27,6 +27,9 @@ BENCHES = {
     "cavlc": ("h264_cavlc", CHECKERS + [RTL / "h264_cavlc.v"], "test_cavlc", {}),
     "packer": ("packer_tb", CHECKERS + [RTL / "h264_pack_arb.v", RTL / "h264_packer.v", HERE / "tb/packer_tb.v"],
                "test_packer", {}),
+    "s3": ("s3_tb", CHECKERS + [RTL / n for n in ("h264_slicehdr.v", "h264_mbwriter.v", "h264_coef_feed.v",
+                                                  "h264_cavlc.v", "h264_pack_arb.v", "h264_packer.v")]
+           + [HERE / "tb/s3_tb.v"], "test_s3", {}),
     "s2_xform": ("s2_xform", CHECKERS + sorted((RTL / "s2").glob("s2_*.v")), "test_s2_xform", {}),
     "s2_ipred": ("ipred_tb", CHECKERS + sorted((RTL / "s2").glob("s2_*.v")) + [HERE / "tb/ipred_tb.v"],
                  "test_s2_ipred", {}),
