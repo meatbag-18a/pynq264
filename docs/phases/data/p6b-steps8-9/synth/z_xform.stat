@@ -1,0 +1,34 @@
+
+10. Printing statistics.
+
+=== s2_xform ===
+
+        +----------Local Count, excluding submodules.
+        | 
+    11466 wires
+    22447 wire bits
+      298 public wires
+     3838 public wire bits
+       21 ports
+      295 port bits
+    10464 cells
+       10   $scopeinfo
+        1   BUFG
+      791   CARRY4
+        8   DSP48E1
+     3076   FDRE
+        5   FDSE
+       82   IBUF
+       32   INV
+     2342   LUT2
+     1230   LUT3
+      434   LUT4
+     1473   LUT5
+      626   LUT6
+        6   MUXF7
+        3   MUXF8
+      213   OBUF
+       74   RAM32M
+       44   RAM64M
+       14   SRL16E
+

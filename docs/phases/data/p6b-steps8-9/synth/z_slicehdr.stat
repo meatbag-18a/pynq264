@@ -1,0 +1,26 @@
+
+3. Printing statistics.
+
+=== h264_slicehdr ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      240 wires
+      464 wire bits
+       25 public wires
+      117 public wire bits
+       16 ports
+       76 port bits
+      221 cells
+        1   BUFG
+       15   CARRY4
+       34   FDRE
+       33   IBUF
+       10   INV
+       33   LUT2
+       11   LUT3
+       15   LUT4
+       19   LUT5
+        7   LUT6
+       43   OBUF
+

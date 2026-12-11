@@ -1,0 +1,31 @@
+
+3. Printing statistics.
+
+=== h264_mbwriter ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     2339 wires
+     5353 wire bits
+      134 public wires
+     1346 public wire bits
+       36 ports
+      347 port bits
+     2655 cells
+        1   BUFG
+      113   CARRY4
+      757   FDRE
+       14   FDSE
+      252   IBUF
+       82   INV
+      365   LUT2
+      149   LUT3
+      241   LUT4
+      339   LUT5
+      181   LUT6
+        6   MUXF7
+        3   MUXF8
+       95   OBUF
+       56   RAM128X1S
+        1   RAM64M
+

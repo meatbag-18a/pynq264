@@ -13,3 +13,11 @@ anywhere in the repo after `source pynq/env.sh`. Output goes to
 Other tops: `s2_ipred TAG s2/s2_ipred.v`, and s2_xform with every
 `s2/s2_*.v` except `s2_ipred.v`. `DEFS=-DFOO` passes defines to
 `read_verilog`.
+
+More environment options:
+- `RSS_MAX_KB` raises the RSS cap. The steps 8–9 per-block runs kept the
+  default; a whole-core run would use 2000000, with ≥ 3 GB available.
+- `HIER=1` keeps the hierarchy, giving one `stat` per module plus the
+  `-top` totals; no `ltp`.
+- `LIBS="f1.v f2.v"` reads those files as black boxes. This is how the
+  `h264_core` glue was measured.

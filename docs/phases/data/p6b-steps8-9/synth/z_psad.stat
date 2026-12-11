@@ -1,0 +1,26 @@
+
+3. Printing statistics.
+
+=== s1_sad64 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     5049 wires
+     8682 wire bits
+       16 public wires
+     1829 public wire bits
+       10 ports
+     1106 port bits
+     3853 cells
+        1   BUFG
+      384   CARRY4
+      786   FDRE
+     1035   IBUF
+     1154   LUT2
+       54   LUT3
+       21   LUT4
+       75   LUT5
+      264   LUT6
+       71   OBUF
+        8   SRL16E
+

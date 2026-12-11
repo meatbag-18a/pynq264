@@ -1,0 +1,28 @@
+
+3. Printing statistics.
+
+=== h264_coef_feed ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      279 wires
+      509 wire bits
+       26 public wires
+      226 public wire bits
+       19 ports
+      199 port bits
+      287 cells
+        1   BUFG
+        5   CARRY4
+       33   FDRE
+       83   IBUF
+        6   INV
+        7   LUT2
+        2   LUT3
+        5   LUT4
+        5   LUT5
+        5   LUT6
+      116   OBUF
+       12   RAM32M
+        7   SRL16E
+

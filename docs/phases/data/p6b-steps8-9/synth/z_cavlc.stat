@@ -1,0 +1,30 @@
+
+3. Printing statistics.
+
+=== h264_cavlc ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     3104 wires
+     8652 wire bits
+      207 public wires
+     1878 public wire bits
+       13 ports
+      148 port bits
+     4468 cells
+        1   BUFG
+      121   CARRY4
+     1563   FDRE
+       12   FDSE
+       75   IBUF
+       70   INV
+      614   LUT2
+      429   LUT3
+      408   LUT4
+      759   LUT5
+      322   LUT6
+        5   MUXF7
+        2   MUXF8
+       73   OBUF
+       14   RAM32M
+

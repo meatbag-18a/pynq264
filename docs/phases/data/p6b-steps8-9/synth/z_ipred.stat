@@ -1,0 +1,31 @@
+
+3. Printing statistics.
+
+=== s2_ipred ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     6267 wires
+    14302 wire bits
+      248 public wires
+     3040 public wire bits
+       47 ports
+      753 port bits
+     6819 cells
+        1   BUFG
+      287   CARRY4
+     2173   FDRE
+       25   FDSE
+      423   IBUF
+       26   INV
+      816   LUT2
+      509   LUT3
+      814   LUT4
+      677   LUT5
+      516   LUT6
+        8   MUXF7
+        3   MUXF8
+      330   OBUF
+      210   RAM32M
+        1   RAMB18E1
+
