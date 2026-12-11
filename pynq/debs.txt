@@ -52,6 +52,10 @@ libnewlib-arm-none-eabi=4.5.0.20241231-1
 gcc-arm-linux-gnueabihf=4:14.2.0-1
 device-tree-compiler=1.7.2-2+b1
 u-boot-tools=2025.01-3+deb13u1
+# SD image (make sdimage): partition table, FAT32, file copy without mounting
+fdisk=2.41.5-0+deb13u1
+dosfstools=4.2-1.2
+mtools=4.0.48-1
 
 # --- U-Boot build dependencies ---
 bc=1.07.1-4

@@ -112,9 +112,10 @@ uptime 10 s, ticks 10xxx, spurious IRQs 0
 
 `serialsh.py watch` only listens; to try the echo, use any terminal program on /dev/ttyUSB1.
 
-## From SD (later, Phase 0 §4)
+## From SD (Phase 0 §4)
 
-Not done yet. Plan: `boot.bin` (SPL, with the vendored ps7_init) + `u-boot.img` as a FIT
-holding pump.bin (load/entry 0x04000000, as the U-Boot image) and `mirror.bit` (fpga image),
-so the SPL loads the PL and jumps to pump with no U-Boot proper. Fallback: U-Boot proper with
-the `fatload ... go 0x04000000` sequence above as its `bootcmd`.
+`make sdimage` builds `build/sdimage/sd.img` and the loose `boot.bin` + `u-boot.img`:
+`u-boot.img` is a FIT with pump.bin as the U-Boot firmware (load = entry = 0x04000000) and the
+PL bitstream as an `fpga` loadable, so the SPL configures the PL and jumps to pump with no
+U-Boot proper. Card writing, expected output and the U-Boot-proper fallback:
+[boot/README.md](../../boot/README.md). Not yet run on the board.

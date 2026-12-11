@@ -9,6 +9,10 @@ CONFIG_OF_LIST="zynq-pynq-z1"
 #   `usb start` fails with "ULPI request timed out" (found on the board 2026-12-09).
 # - Load the PL from the SD boot partition (mirror.bit) if present; U-Boot's zynqpl driver
 #   enables the PS-PL level shifters afterwards. A missing file only skips it. 0x10000000 is
-#   clear of U-Boot and the bare-metal application. Booting sw/pump itself is Phase 0 §4/§5.
+#   clear of U-Boot and the bare-metal application.
+# The SD boot (make sdimage, boot/README.md) doesn't run U-Boot proper: the SPL loads u-boot.img
+# (CONFIG_SPL_FS_LOAD_PAYLOAD_NAME, FAT partition 1) as a FIT of sw/pump + the bitstream
+# (boot/pump-fpga.its; CONFIG_SPL_LOAD_FIT, CONFIG_SPL_FPGA) and jumps to pump. PREBOOT only
+# matters on the JTAG route (jtag/bringup.sh spl) or with U-Boot's own u-boot.img on the card.
 CONFIG_USE_PREBOOT=y
 CONFIG_PREBOOT="gpio clear 46; gpio input 46; if load mmc 0:1 0x10000000 mirror.bit; then fpga loadb 0 0x10000000 ${filesize}; fi"

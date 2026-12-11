@@ -1,0 +1,34 @@
+/*
+ * u-boot.img for the SPL-only SD boot without a PL bitstream (`make sdimage BIT=`): sw/pump as
+ * the "U-Boot" firmware at 0x04000000. See boot/pump-fpga.its for the version with the PL.
+ */
+/dts-v1/;
+
+/ {
+	description = "fpga-video-mirror: sw/pump (SPL-only boot, PL not configured)";
+	#address-cells = <1>;
+
+	images {
+		pump {
+			description = "sw/pump bare-metal application";
+			data = /incbin/("pump.bin");
+			type = "firmware";
+			arch = "arm";
+			os = "u-boot";
+			compression = "none";
+			load = <0x04000000>;
+			entry = <0x04000000>;
+			hash-1 {
+				algo = "crc32";
+			};
+		};
+	};
+
+	configurations {
+		default = "conf-1";
+		conf-1 {
+			description = "zynq-pynq-z1";
+			firmware = "pump";
+		};
+	};
+};

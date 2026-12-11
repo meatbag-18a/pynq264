@@ -1,0 +1,56 @@
+/*
+ * u-boot.img for the SPL-only SD boot (Phase 0 §4, boot/README.md): sw/pump as the "U-Boot"
+ * firmware plus the PL bitstream as an `fpga` loadable. Built by tools/build-sdimage.sh in a
+ * staging directory holding pump.bin and mirror.bin (tools/bit2bin.py: headerless,
+ * byte-swapped; zynqpl rejects a .bit header). boot/pump.its is the same without the PL.
+ *
+ * SPL (common/spl/spl_fit.c, v2026.10): picks conf-1 (description = board name, else default),
+ * loads `firmware` to 0x04000000, then each `loadables` entry; an image of type "fpga" goes to
+ * its load address and through fpga_load() -> zynq_load() (PCAP). It jumps to `entry` after
+ * ps7_post_config() (level shifters on). The FPGA load must have a `load` address (no
+ * buffer otherwise), above 1 MB (zynqpl), clear of pump and of the SPL's malloc area
+ * (0x200000-0x2200000): 0x10000000 = CONFIG_SPL_LOAD_FIT_ADDRESS.
+ */
+/dts-v1/;
+
+/ {
+	description = "fpga-video-mirror: sw/pump + PL bitstream (SPL-only boot)";
+	#address-cells = <1>;
+
+	images {
+		pump {
+			description = "sw/pump bare-metal application";
+			data = /incbin/("pump.bin");
+			type = "firmware";
+			arch = "arm";
+			os = "u-boot";
+			compression = "none";
+			load = <0x04000000>;
+			entry = <0x04000000>;
+			hash-1 {
+				algo = "crc32";
+			};
+		};
+		fpga {
+			description = "PL bitstream (mirror.bit, headerless, byte-swapped)";
+			data = /incbin/("mirror.bin");
+			type = "fpga";
+			arch = "arm";
+			compression = "none";
+			load = <0x10000000>;
+			compatible = "u-boot,fpga-legacy";
+			hash-1 {
+				algo = "crc32";
+			};
+		};
+	};
+
+	configurations {
+		default = "conf-1";
+		conf-1 {
+			description = "zynq-pynq-z1";
+			firmware = "pump";
+			loadables = "fpga";
+		};
+	};
+};

@@ -123,3 +123,42 @@ BSP; `arm-none-eabi-gcc` 14.2 with `-Wall -Wextra`, warning-free.
   `jtag/bringup.sh pump spl` (through U-Boot SPL), with `tools/serialsh.py watch` on
   /dev/ttyUSB1. Expected output and pass criteria: the README. **Not run yet.**
 
+## SD boot image, SPL-only (2026-12-10, built and checked offline; not yet booted)
+
+`make sdimage [BIT=file.bit]` ([boot/README.md](../../boot/README.md)) builds U-Boot and pump,
+then `tools/build-sdimage.sh` (no root, no mounts: sfdisk, mkfs.fat, mtools, all pinned in
+`pynq/debs.txt`):
+
+- `build/sdimage/boot/boot.bin`: U-Boot's `spl/boot.bin` (Zynq boot header + SPL, 128304 B).
+- `build/sdimage/boot/u-boot.img`: FIT (`mkimage -E`) from `boot/pump-fpga.its`: `pump`
+  (firmware, os u-boot, load = entry = 0x04000000, 9848 B) + `fpga` (load 0x10000000,
+  4045564 B: `tools/bit2bin.py` output, headerless and byte-swapped). `BIT=` uses
+  `boot/pump.its` (pump only). Default BIT is the stand-in
+  `build/hdmi/ps7_gate_top/ps7_gate_top.bit` (PS7 + GP0; LD3/LD2 blink) until `mirror.bit`
+  exists.
+- `build/sdimage/sd.img`: 65 MiB, MBR (id 0x4d495252), partition 1 at sector 2048, 64 MiB,
+  type 0x0c, bootable, FAT32 label `BOOT` (`mkfs.fat --invariant`), holding the two files.
+
+**Boot path: SPL-only**, as PLAN.md §6 asks. The pinned v2026.10 already has everything on
+(`CONFIG_SPL_LOAD_FIT`, `CONFIG_SPL_FPGA`, `CONFIG_SPL_FS_FAT`, `CONFIG_ARCH_EARLY_INIT_R`
+registering the xc7z020 in the SPL), so no `uboot.fragment` changes were needed; the SPL
+expects `u-boot.img` (`CONFIG_SPL_FS_LOAD_PAYLOAD_NAME`) on FAT partition 1. Findings from the
+source (details in boot/README.md):
+
+| Point | Finding (file in `pynq/src/u-boot`) |
+|---|---|
+| FPGA in the FIT | `spl_load_simple_fit()` handles an `fpga` image either via the configuration's `fpga` property (deprecated, warns) or as a `loadables` entry (used here); it must have a `load` address; `fpga_load()` → `zynq_load()` (`common/spl/spl_fit.c`) |
+| Bitstream format | `zynq_load()` rejects a `.bit` header ("Bitstream is not validated yet"): the data must begin with the dummy/bus-width/sync words, either byte order, above 1 MB (`drivers/fpga/zynqpl.c`). Hence `bit2bin.py` (byte-swapped like bootgen, so no in-place swap) |
+| Hashes | not checked by the SPL (`CONFIG_SPL_FIT_SIGNATURE` off); crc32 nodes verified with `dumpimage` |
+| os = u-boot | the SPL copies its DTB to just after pump.bin (inside pump's BSS, cleared by pump): harmless |
+| Caches | SPL D-cache off (`CONFIG_SPL_SYS_DCACHE_OFF`): pump's "clean in DDR" entry contract holds |
+| Before the jump | `ps7_post_config()` (level shifters) in `spl_board_prepare_for_boot()` |
+| boot.bin header | width 0xAA995566, `XNLX`, offset 0x8c0, load/exec 0, checksum OK; the length field (0x1f530) is the whole file incl. header, 0x8c0 more than the SPL data: upstream `tools/zynqimage.c` behaviour, booted this way in audio-mechanic; under the 192 KB OCM limit |
+
+Offline checks (in the script output): boot header and checksum; `dumpimage -l` of the FIT,
+pump and bitstream extracted back with `dumpimage -p` and compared byte for byte; `fdisk -l`
+(one 64M W95 FAT32 (LBA) partition, bootable); `mdir` and `fsck.fat -n` of the partition;
+`boot.bin` copied back out of `sd.img` and compared.
+
+Card writing (user only) and the boot test: boot/README.md. **Hardware pending.**
+

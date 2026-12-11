@@ -15,8 +15,9 @@ HDMI needs, before any real RTL is written.
 spike's bitstream side is done; board facts, PS7/GP0, DDR and U-Boot over
 JTAG were proven on this board by the sibling project audio-mechanic and
 their files copied here (2026-12-10, [board notes](../board/pynq-z1.md));
-SD boot and networking are open; the `sw/pump` bare-metal skeleton builds
-but has not run on the board yet. Phases 1-3 load
+the SD boot image (SPL-only: SPL → PL → `sw/pump`) builds (`make sdimage`)
+but has not booted on the board yet; networking is open; the `sw/pump`
+bare-metal skeleton builds but has not run on the board yet. Phases 1-3 load
 bitstreams over JTAG and need no boot chain
 ([00-results.md](00-results.md)).
 
@@ -103,10 +104,20 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
     (126 KB) + proper from the pinned v2026.10. The same files booted to a
     `Zynq>` prompt over JTAG with U-Boot 2026.01 there; v2026.10 is not yet
     run on the board (`jtag/bringup.sh spl`).
-- [ ] SD card layout: FAT partition with `boot.bin` (SPL) + `u-boot.img`
+- [x] SD card layout: FAT partition with `boot.bin` (SPL) + `u-boot.img`
   or a FIT image holding the bitstream and the bare-metal ELF.
+  - 2026-12-10: `make sdimage` → `build/sdimage/sd.img` (MBR, 64 MiB FAT32)
+    and loose `build/sdimage/boot/{boot.bin,u-boot.img}`; `u-boot.img` is a
+    FIT of `pump.bin` (raw binary, not the ELF) + the bitstream
+    (`boot/pump-fpga.its`, [boot/README.md](../../boot/README.md),
+    [00-results.md](00-results.md)). Checked offline only.
 - [ ] SPL/U-Boot loads the bitstream (PCAP), then `go`/jumps to the
   bare-metal app. The goal is an SPL-only path if practical.
+  - [x] SPL-only path chosen and built: the SPL loads the FIT's `fpga`
+    loadable through zynqpl (PCAP) and jumps to pump at 0x04000000; code
+    paths read in v2026.10 (boot/README.md).
+  - [ ] **Hardware pending:** write the card, JP4 → SD, see `FPGA image
+    loaded from FIT` and the pump banner on UART0, LD2/LD3 blinking.
 - [ ] DDR memtest from U-Boot (`mtest`) across all 512 MB, plus a long soak
   run.
   - [x] All 512 MB, bare metal (`sw/memtest`, `jtag/bringup.sh ddr`): one

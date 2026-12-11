@@ -7,13 +7,17 @@
 #   make pump       bare-metal application sw/pump -> build/pump/pump.{elf,bin} (jtag/bringup.sh pump)
 #   make pump-test  host-side unit test of sw/pump's printf and clock/baud arithmetic
 #   make uboot      U-Boot SPL + proper from pynq/src/u-boot (jtag/bringup.sh spl)
+#   make sdimage    SD boot (SPL-only, boot/README.md): build/sdimage/sd.img (MBR + 64 MiB FAT32)
+#                   and build/sdimage/boot/{boot.bin,u-boot.img}; u-boot.img is a FIT of pump.bin
+#                   + the PL bitstream BIT (default: the ps7_gate_top stand-in; BIT= for none).
+#                   Builds uboot and pump, not the bitstream. Writing a card: boot/README.md.
 #   make ps7tcl     build/jtag/ps7_init.tcl from the vendored ps7_init
 # hdmi_rx_top (Phase 2 DVI re-encode) misses timing since the DRP change and is not in `bits`
 # (docs/phases/02-results.md); build it by name.
 TOPS = hdmi_tx_top hdmi_tx_720p_top \
        hdmi_passthrough_top ps7_gate_top spike_top
 
-.PHONY: sim bits $(TOPS) hdmi_rx_top memtest pump pump-test uboot ps7tcl FORCE
+.PHONY: sim bits $(TOPS) hdmi_rx_top memtest pump pump-test uboot sdimage ps7tcl FORCE
 sim:
 	sim/hdmi/run.py
 bits: $(TOPS)
@@ -23,6 +27,11 @@ uboot:
 	tools/build-uboot.sh
 ps7tcl:
 	python3 tools/ps7_init_tcl.py
+
+# Stand-in until the real mirror.bit exists (PL designs for the SD path must instantiate PS7).
+BIT ?= build/hdmi/ps7_gate_top/ps7_gate_top.bit
+sdimage: uboot pump
+	tools/build-sdimage.sh $(BIT)
 
 # Bare-metal DDR test, loaded into OCM over JTAG. DDR starts at address 0: without
 # -fno-delete-null-pointer-checks GCC turns accesses to it into a trap. (From audio-mechanic.)
