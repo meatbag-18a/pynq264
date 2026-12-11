@@ -6,7 +6,7 @@
 //   PASSTHROUGH = 1 (Phase 3): symbol-level repeater, HDMI IN -> HDMI OUT
 //     bit-exact (data islands included); the decoded capture tap feeds
 //     only a frame CRC / island counter for the status register.
-// Status and control over JTAG (BSCANE2 USER1, 512 bits; see
+// Status and control over JTAG (BSCANE2 USER1, 576 bits; see
 // sw/jtag/hdmi_status.py for the field map), LEDs, buttons.
 //   LED0 RX clock MMCM locked   LED1 all three lanes locked
 //   LED2 deskew locked          LED3 on = no symbol errors in the last
@@ -17,7 +17,7 @@
 //   BTN2 drop source HPD for 200 ms (source re-reads the EDID)
 module hdmi_rx_board #(
 	parameter integer PASSTHROUGH = 0,
-	parameter integer P720        = 0
+	parameter integer INIT_CLASS  = 0      // RX MMCM class in the bitstream (rx_clock_ctrl)
 ) (
 	input  wire       sysclk,
 	input  wire       hdmi_in_clk_p, hdmi_in_clk_n,
@@ -35,57 +35,48 @@ module hdmi_rx_board #(
 	// ---------------- system clock domain (125 MHz)
 	wire c200_u, c200, l200;
 	xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(1), .MULT_F(8.0), .DIV0_F(5.0), .DIV1(8), .DIV2(8))
-		msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(), .clk2(), .locked(l200));
+		msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(), .clk2(), .locked(l200),
+			.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
 	xil_bufg b200 (.i(c200_u), .o(c200));
 	wire idc_rdy;
 	xil_idelayctrl idc (.refclk(c200), .rst(~l200), .rdy(idc_rdy));
 
 	// ---------------- receive PHY + recovered clocks
 	wire rx5, rx1, rx_locked;
-	reg  mmcm_rst = 1'b1;
 	wire rx_rst;
 	wire [2:0]  dly_ld;
 	wire [14:0] dly_tap;
 	wire [9:0]  raw0, raw1, raw2;
-	hdmi_rx_phy #(.P720(P720)) rxp (.clk_p(hdmi_in_clk_p), .clk_n(hdmi_in_clk_n), .d_p(hdmi_in_data_p),
-		.d_n(hdmi_in_data_n), .mmcm_rst(mmcm_rst), .clk_x5(rx5), .clk_x1(rx1), .locked(rx_locked),
+	wire        tclk_tog, mmcm_rst;
+	wire [6:0]  drp_addr;
+	wire [15:0] drp_di, drp_do;
+	wire        drp_en, drp_we, drp_rdy;
+	hdmi_rx_phy #(.INIT_CLASS(INIT_CLASS)) rxp (.clk_p(hdmi_in_clk_p), .clk_n(hdmi_in_clk_n),
+		.d_p(hdmi_in_data_p), .d_n(hdmi_in_data_n), .mmcm_rst(mmcm_rst), .clk_x5(rx5), .clk_x1(rx1),
+		.locked(rx_locked), .tclk_tog(tclk_tog), .dclk(sysclk), .den(drp_en), .dwe(drp_we),
+		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .drdy(drp_rdy),
 		.rst(rx_rst), .dly_ld(dly_ld), .dly_tap(dly_tap), .raw0(raw0), .raw1(raw1), .raw2(raw2));
 	reset_sync rrs (.clk(rx1), .arst(~rx_locked | ~idc_rdy), .rst(rx_rst));
 
-	// MMCM watchdog: while unlocked, pulse its reset (1 us every 10 ms) so
-	// it re-acquires after the TMDS clock stops and returns.
-	wire rx_locked_s;
-	sync_bits sl (.clk(sysclk), .d(rx_locked), .q(rx_locked_s));
-	reg [20:0] wd = 0;
-	always @(posedge sysclk) begin
-		wd <= (wd == 21'd1249999) ? 21'd0 : wd + 21'd1;
-		mmcm_rst <= !rx_locked_s && (wd < 21'd125);
-	end
-
-	// TMDS clock frequency: rx1/16 toggles counted over 1 ms of sysclk
-	reg [3:0] rdiv = 0;
-	always @(posedge rx1) rdiv <= rdiv + 4'd1;
-	wire rdiv_s;
-	sync_bits sd (.clk(sysclk), .d(rdiv[3]), .q(rdiv_s));
-	reg rdiv_d = 0;
-	reg [16:0] ms = 0;
-	reg [15:0] edges = 0;
-	reg [31:0] rx_khz = 0;
-	always @(posedge sysclk) begin
-		rdiv_d <= rdiv_s;
-		ms <= (ms == 17'd124999) ? 17'd0 : ms + 17'd1;
-		if (ms == 0) begin
-			rx_khz <= {13'd0, edges, 3'd0};      // 2 edges per 16 clocks
-			edges  <= 0;
-		end else if (rdiv_s != rdiv_d)
-			edges <= edges + 16'd1;
-	end
+	// RX clock supervisor: measures the raw TMDS clock, reprograms the MMCM over the DRP for
+	// its pixel-clock class (15-240 MHz), and resets it until it locks.
+	wire [31:0] rx_khz;
+	wire [1:0]  rx_cls;
+	wire        rx_cls_valid, rx_locked_s, drp_error;
+	wire [7:0]  reprograms, mmcm_relocks;
+	reg  [3:0]  sys_rst_cnt = 0;
+	always @(posedge sysclk) if (sys_rst_cnt != 4'hf) sys_rst_cnt <= sys_rst_cnt + 4'd1;
+	rx_clock_ctrl #(.INIT_CLASS(INIT_CLASS)) clkctl (.clk(sysclk), .rst(sys_rst_cnt != 4'hf),
+		.tclk_tog(tclk_tog), .locked_async(rx_locked), .mmcm_rst(mmcm_rst),
+		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .den(drp_en), .dwe(drp_we), .drdy(drp_rdy),
+		.tmds_khz(rx_khz), .cls(rx_cls), .cls_valid(rx_cls_valid), .locked(rx_locked_s),
+		.reprograms(reprograms), .relocks(mmcm_relocks), .drp_error(drp_error));
 
 	// ---------------- JTAG control (TCK domain -> pulses)
-	wire [511:0] status;
-	wire [511:0] jctrl;
+	wire [575:0] status;
+	wire [575:0] jctrl;
 	wire         jtog;
-	xil_bscan #(.CHAIN(1), .W(512)) js (.status(status), .ctrl(jctrl), .ctrl_toggle(jtog));
+	xil_bscan #(.CHAIN(1), .W(576)) js (.status(status), .ctrl(jctrl), .ctrl_toggle(jtog));
 	wire jtog_rx, jtog_sys;
 	sync_bits sj1 (.clk(rx1), .d(jtog), .q(jtog_rx));
 	sync_bits sj2 (.clk(sysclk), .d(jtog), .q(jtog_sys));
@@ -177,7 +168,7 @@ module hdmi_rx_board #(
 	end
 	assign hdmi_in_hpd = hpd_out;
 
-	// ---------------- status register (512 bits, LSB first; field map in
+	// ---------------- status register (576 bits, LSB first; field map in
 	// sw/jtag/hdmi_status.py). Multi-bit values from the recovered clock
 	// domain are copied into a snapshot every 2^20 clocks; JTAG captures
 	// asynchronously, so the reader reads twice and compares. Single-bit
@@ -191,8 +182,11 @@ module hdmi_rx_board #(
 			         err_disp, err_inv, relocks, 7'd0, delays, scans, 4'd0, offsets, 1'd0, eye_start,
 			         1'd0, eye_len, 96'd0};
 	end
-	wire [7:0] flags = {interlaced, hpd_out, sink_hpd, tap_hdmi, s_valid, idc_rdy, rx_locked, 1'b1};
-	assign status = {snap[511:96], rx_khz, edid_reads, 3'd0, h_pol, v_pol, lane_locked, flags,
+	wire [7:0] flags = {interlaced, hpd_out, sink_hpd, tap_hdmi, s_valid, idc_rdy, rx_locked, rx_cls_valid};
+	// bits 53-55: {drp_error, rx clock class[1:0]}; 512-543: RX clock supervisor counters.
+	assign status = {32'd0, 16'd0, mmcm_relocks, reprograms,
+	                 snap[511:96], rx_khz, edid_reads,
+	                 drp_error, rx_cls, h_pol, v_pol, lane_locked, flags,
 	                 PASSTHROUGH ? 8'd3 : 8'd2, 32'h48444D49};
 
 	// ---------------- LEDs

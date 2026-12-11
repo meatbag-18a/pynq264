@@ -12,13 +12,14 @@ path, which later phases attach as a tap.
 ## Steps
 - [x] Repeater: deskewed RX symbols → TX `OSERDESE2`, clocked from the
   recovered pixel clock, a few clocks of latency, no frame buffer.
-- [ ] Clean behaviour on loss of lock or a mode change: blank the TX
+- [x] Clean behaviour on loss of lock or a mode change: blank the TX
   (or show a defined "no signal" state), re-lock, resume without a reboot.
   - [x] Loss of lock / source unplugged: blanking control tokens, RX
     MMCM watchdog, automatic re-scan and re-lock (simulated).
-  - [ ] Mode changes across pixel-clock classes: each bitstream's RX
-    MMCM covers one class (120-240 MHz or 60-120 MHz); switching needs
-    MMCM DRP reprogramming from the measured TMDS clock.
+  - [x] Mode changes across pixel-clock classes: the RX MMCM is
+    reprogrammed over the DRP from the measured TMDS clock, 15-240 MHz in
+    four classes, one bitstream (`rx_clock_ctrl`, `mmcm_drp`; simulated,
+    DRP values checked against the bitstream writer).
 - [x] HPD handling: source unplug/replug, sink (monitor) unplug/replug.
   (Sink HPD changes pulse the source HPD low for 200 ms.)
 - [ ] Optional: proxy the downstream monitor's EDID (filtered to the

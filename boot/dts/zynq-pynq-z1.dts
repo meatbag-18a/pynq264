@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Digilent PYNQ-Z1 (XC7Z020-1CLG400C), for U-Boot (SPL and proper; this project runs no Linux).
+ * Copied from audio-mechanic/pynq/boot/dts/xilinx/zynq-pynq-z1.dts (90e130a), written there
+ * from the board schematic rev C.0 and booted on this board; based on zynq-zybo.dts. The CAN
+ * node of that project is dropped.
+ *
+ *   PS_CLK 50 MHz (IC21). DDR3 512 MB (IS43TR16256A, 16-bit). Console UART0 on MIO 14/15.
+ *   SD0 on MIO 40-45, card detect MIO 47 (low = card present; the vendored ps7_init routes the
+ *   controller's own CD input to EMIO, so the GPIO is used instead).
+ *   USB0 host: TUSB1210 ULPI PHY on MIO 28-39, reset MIO 46 active low; VBUS is switched by the
+ *   PHY's CPEN pin (ULPI DrvVbus), over-current flag on MIO 11.
+ *   GEM0 RGMII on MIO 16-27 with an RTL8211E: left disabled until its PHY address is checked on
+ *   hardware (Phase 0 §5; the bare-metal sw/pump drives GEM0 itself).
+ */
+/dts-v1/;
+#include "zynq-7000.dtsi"
+
+/ {
+	model = "Digilent PYNQ-Z1";
+	compatible = "digilent,pynq-z1", "xlnx,zynq-7000";
+
+	aliases {
+		serial0 = &uart0;
+		spi0 = &qspi;
+		mmc0 = &sdhci0;
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x20000000>;
+	};
+
+	chosen {
+		bootargs = "";
+		stdout-path = "serial0:115200n8";
+	};
+
+	usb_phy0: phy0 {
+		#phy-cells = <0>;
+		compatible = "usb-nop-xceiv";
+		reset-gpios = <&gpio0 46 1>;	/* MIO 46, active low */
+	};
+};
+
+&clkc {
+	ps-clk-frequency = <50000000>;
+	/* FCLK0 (100 MHz) clocks the PL side of M_AXI_GP0: a PL register access without it hangs
+	 * the CPU. Kept for any OS-level user of this DT. */
+	fclk-enable = <0x1>;
+};
+
+&qspi {
+	bootph-all;
+	status = "okay";
+};
+
+&sdhci0 {
+	bootph-all;
+	status = "okay";
+	cd-gpios = <&gpio0 47 1>;	/* MIO 47, active low */
+};
+
+&uart0 {
+	bootph-all;
+	status = "okay";
+};
+
+&usb0 {
+	status = "okay";
+	dr_mode = "host";
+	/*
+	 * Mainline ChipIdea (Linux 6.18) looks the legacy USB PHY up through "phys"; with only
+	 * "usb-phy" it falls back to "any registered USB2 PHY", finds none when it probes before
+	 * the usb-nop-xceiv driver, and fails silently (-ENXIO): no USB after boot. "phys" makes it
+	 * defer until the PHY exists (found on the board 2026-12-09). "usb-phy" stays for older
+	 * kernels. U-Boot's ehci-zynq ignores both.
+	 */
+	phys = <&usb_phy0>;
+	usb-phy = <&usb_phy0>;
+};

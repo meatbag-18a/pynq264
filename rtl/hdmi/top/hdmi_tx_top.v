@@ -14,11 +14,13 @@ module hdmi_tx_top #(
 );
 	wire c135_u, c135, l1, x5_u, x1_u, x5, x1, l2;
 	xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(5), .MULT_F(27.0), .DIV0_F(5.0), .DIV1(5), .DIV2(5))
-		m1 (.clkin(sysclk), .rst(1'b0), .clk0(c135_u), .clk1(), .clk2(), .locked(l1));
+		m1 (.clkin(sysclk), .rst(1'b0), .clk0(c135_u), .clk1(), .clk2(), .locked(l1),
+			.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
 	xil_bufg b1 (.i(c135_u), .o(c135));
 	xil_mmcm #(.CLKIN_PERIOD(7.407), .DIVCLK(2), .MULT_F(11.0),
 	           .DIV0_F(P720 ? 2.0 : 1.0), .DIV1(P720 ? 10 : 5), .DIV2(5))
-		m2 (.clkin(c135), .rst(~l1), .clk0(x5_u), .clk1(x1_u), .clk2(), .locked(l2));
+		m2 (.clkin(c135), .rst(~l1), .clk0(x5_u), .clk1(x1_u), .clk2(), .locked(l2),
+			.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
 	xil_bufg b2 (.i(x5_u), .o(x5));
 	xil_bufg b3 (.i(x1_u), .o(x1));
 

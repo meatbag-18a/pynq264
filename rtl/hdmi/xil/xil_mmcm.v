@@ -2,6 +2,7 @@
 // put each through xil_bufg). Fvco = Fin * MULT_F / DIVCLK must be
 // 600..1200 MHz on a -1 part; Fout_n = Fvco / DIVn. Only CLKOUT0 may be
 // fractional. rst is asynchronous and must be pulsed after CLKIN returns.
+// The DRP port (dclk domain) reconfigures it at run time (mmcm_drp.v); tie den/dwe low if unused.
 module xil_mmcm #(
 	parameter real    CLKIN_PERIOD = 8.0,
 	parameter integer DIVCLK       = 1,
@@ -15,7 +16,14 @@ module xil_mmcm #(
 	output wire clk0,
 	output wire clk1,
 	output wire clk2,
-	output wire locked
+	output wire locked,
+	input  wire        dclk,
+	input  wire        den,
+	input  wire        dwe,
+	input  wire [6:0]  daddr,
+	input  wire [15:0] di,
+	output wire [15:0] dout,
+	output wire        drdy
 );
 	wire fb;
 	MMCME2_ADV #(
@@ -34,7 +42,7 @@ module xil_mmcm #(
 		.CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
 		.LOCKED(locked), .CLKINSTOPPED(), .CLKFBSTOPPED(),
 		.PWRDWN(1'b0), .RST(rst),
-		.DADDR(7'd0), .DCLK(1'b0), .DEN(1'b0), .DI(16'd0), .DO(), .DRDY(), .DWE(1'b0),
+		.DADDR(daddr), .DCLK(dclk), .DEN(den), .DI(di), .DO(dout), .DRDY(drdy), .DWE(dwe),
 		.PSCLK(1'b0), .PSEN(1'b0), .PSINCDEC(1'b0), .PSDONE()
 	);
 endmodule

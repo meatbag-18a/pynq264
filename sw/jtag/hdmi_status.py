@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Read (and poke) the HDMI designs' status register over JTAG.
 
-The Phase 2/3 bitstreams (rtl/hdmi/top/hdmi_rx_board.v) put a 512-bit
+The Phase 2/3 bitstreams (rtl/hdmi/top/hdmi_rx_board.v) put a 576-bit
 register on BSCANE2 USER1. This script runs OpenOCD with pynq_z1.cfg,
-scans IR=USER1 (0x02) and a 512-bit DR, and decodes the fields. No Linux,
+scans IR=USER1 (0x02) and a 576-bit DR, and decodes the fields. No Linux,
 no PS software. The board's USB/JTAG port must be attached and the
-bitstream loaded (openFPGALoader -b pynq_z1 <file>.bit).
+bitstream loaded (openFPGALoader -c digilent <file>.bit).
 
     sw/jtag/hdmi_status.py               # one reading
     sw/jtag/hdmi_status.py --watch 5     # every 5 s
@@ -27,14 +27,14 @@ import time
 from pathlib import Path
 
 CFG = Path(__file__).resolve().parent / "pynq_z1.cfg"
-W = 512
+W = 576
 
 # name: (lsb, width)   -- must match the assign to `status` in hdmi_rx_board.v
 FIELDS = {
     "magic": (0, 32), "design": (32, 8),
-    "flag_one": (40, 1), "rx_mmcm_locked": (41, 1), "idelayctrl_rdy": (42, 1), "deskew_locked": (43, 1),
+    "rx_class_valid": (40, 1), "rx_mmcm_locked": (41, 1), "idelayctrl_rdy": (42, 1), "deskew_locked": (43, 1),
     "hdmi_mode": (44, 1), "sink_hpd_pin": (45, 1), "source_hpd_out": (46, 1), "interlaced": (47, 1),
-    "lane_locked": (48, 3), "v_pol": (51, 1), "h_pol": (52, 1),
+    "lane_locked": (48, 3), "v_pol": (51, 1), "h_pol": (52, 1), "rx_class": (53, 2), "drp_error": (55, 1),
     "edid_reads": (56, 8), "rx_clock_khz": (64, 32),
     "eye_len0": (96, 5), "eye_len1": (101, 5), "eye_len2": (106, 5),
     "eye_start0": (112, 5), "eye_start1": (117, 5), "eye_start2": (122, 5),
@@ -45,7 +45,9 @@ FIELDS = {
     "err_disp0": (288, 32), "err_disp1": (320, 32), "err_disp2": (352, 32),
     "h_total": (384, 13), "h_active": (400, 13), "v_total": (416, 12), "v_active": (432, 12),
     "frames": (448, 16), "islands_per_frame": (464, 16), "frame_crc": (480, 32),
+    "mmcm_reprograms": (512, 8), "mmcm_relocks": (520, 8),
 }
+CLASSES = ["120-240 MHz (x5)", "60-120 MHz (x10)", "30-60 MHz (x20)", "15-30 MHz (x40)"]
 DESIGNS = {2: "Phase 2 (receive + DVI re-encode)", 3: "Phase 3 (passthrough repeater)"}
 
 
@@ -87,8 +89,11 @@ def show(f):
         print(f"no HDMI design found (magic {f['magic']:08x}); is the Phase 2/3 bitstream loaded?")
         return
     print(f"design:      {DESIGNS.get(f['design'], f['design'])}")
-    print(f"rx clock:    {f['rx_clock_khz'] / 1000:.3f} MHz   MMCM {'locked' if f['rx_mmcm_locked'] else 'UNLOCKED'}"
-          f"   IDELAYCTRL {'ready' if f['idelayctrl_rdy'] else 'NOT READY'}")
+    print(f"rx clock:    {f['rx_clock_khz'] / 1000:.3f} MHz (raw TMDS clock)   MMCM class "
+          f"{CLASSES[f['rx_class']]}{'' if f['rx_class_valid'] else ' (not configured/locked)'}"
+          f"   {'locked' if f['rx_mmcm_locked'] else 'UNLOCKED'}")
+    print(f"             reprograms {f['mmcm_reprograms']}   lock-loss resets {f['mmcm_relocks']}"
+          f"   DRP {'ERROR' if f['drp_error'] else 'ok'}   IDELAYCTRL {'ready' if f['idelayctrl_rdy'] else 'NOT READY'}")
     print(f"lanes:       locked {f['lane_locked']:03b} (lane 2..0)   deskew {'locked' if f['deskew_locked'] else 'no'}"
           f"   delays {f['deskew_d0']},{f['deskew_d1']},{f['deskew_d2']}   relocks {f['deskew_relocks']}")
     for i in range(3):

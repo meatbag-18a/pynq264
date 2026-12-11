@@ -1,0 +1,14 @@
+# Applied on top of xilinx_zynq_virt_defconfig by tools/build-uboot.sh, which also sets
+# CONFIG_XILINX_PS_INIT_FILE to the vendored ps7_init (absolute path).
+# From audio-mechanic/pynq/boot/uboot.fragment (90e130a), proven on this board.
+CONFIG_DEFAULT_DEVICE_TREE="zynq-pynq-z1"
+CONFIG_OF_LIST="zynq-pynq-z1"
+# PREBOOT:
+# - The TUSB1210 USB PHY leaves power-on reset before the controller drives its ULPI pins, and
+#   U-Boot's ehci-zynq never pulses the PHY reset (MIO 46, active low): without the pulse,
+#   `usb start` fails with "ULPI request timed out" (found on the board 2026-12-09).
+# - Load the PL from the SD boot partition (mirror.bit) if present; U-Boot's zynqpl driver
+#   enables the PS-PL level shifters afterwards. A missing file only skips it. 0x10000000 is
+#   clear of U-Boot and the bare-metal application. Booting sw/pump itself is Phase 0 §4/§5.
+CONFIG_USE_PREBOOT=y
+CONFIG_PREBOOT="gpio clear 46; gpio input 46; if load mmc 0:1 0x10000000 mirror.bit; then fpga loadb 0 0x10000000 ${filesize}; fi"

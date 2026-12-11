@@ -1,9 +1,10 @@
 // HDMI receive PHY: TMDS clock IBUFDS -> MMCM (x5 serial / x1 pixel clock)
 // -> BUFGs; three data lanes IBUFDS_DIFF_OUT -> IDELAYE2 -> ISERDESE2 1:10.
-// 1080p class (P720 = 0): 120..240 MHz in (VCO = 5 x Fin). 720p / 1080p30
-// class (P720 = 1): 60..120 MHz in (VCO = 10 x Fin).
+// The MMCM's static configuration is class INIT_CLASS (0: 120..240 MHz in, VCO = 5 x Fin);
+// rx_clock_ctrl reprograms it over the DRP for 15..240 MHz. tclk_tog toggles every 8 raw
+// TMDS clock cycles (BUFG'd copy of the input clock), for frequency measurement.
 module hdmi_rx_phy #(
-	parameter integer P720 = 0
+	parameter integer INIT_CLASS = 0
 ) (
 	input  wire        clk_p, clk_n,
 	input  wire [2:0]  d_p, d_n,
@@ -11,6 +12,14 @@ module hdmi_rx_phy #(
 	output wire        clk_x5,
 	output wire        clk_x1,
 	output wire        locked,
+	output reg         tclk_tog,
+	input  wire        dclk,
+	input  wire        den,
+	input  wire        dwe,
+	input  wire [6:0]  daddr,
+	input  wire [15:0] di,
+	output wire [15:0] dout,
+	output wire        drdy,
 	input  wire        rst,            // clk_x1 domain, for the ISERDESes
 	input  wire [2:0]  dly_ld,
 	input  wire [14:0] dly_tap,
@@ -18,9 +27,20 @@ module hdmi_rx_phy #(
 );
 	wire tclk, x5_u, x1_u;
 	xil_tmds_ibuf ibc (.i_p(clk_p), .i_n(clk_n), .o(tclk));
-	xil_mmcm #(.CLKIN_PERIOD(P720 ? 13.468 : 6.734), .DIVCLK(1), .MULT_F(P720 ? 10.0 : 5.0),
-	           .DIV0_F(P720 ? 2.0 : 1.0), .DIV1(P720 ? 10 : 5), .DIV2(5))
-		mm (.clkin(tclk), .rst(mmcm_rst), .clk0(x5_u), .clk1(x1_u), .clk2(), .locked(locked));
+	localparam integer M = 5 << INIT_CLASS;     // 5, 10, 20, 40
+	xil_mmcm #(.CLKIN_PERIOD(6.734 * (1 << INIT_CLASS)), .DIVCLK(1), .MULT_F(M),
+	           .DIV0_F(1 << INIT_CLASS), .DIV1(M), .DIV2(5))
+		mm (.clkin(tclk), .rst(mmcm_rst), .clk0(x5_u), .clk1(x1_u), .clk2(), .locked(locked),
+		    .dclk(dclk), .den(den), .dwe(dwe), .daddr(daddr), .di(di), .dout(dout), .drdy(drdy));
+	wire tclk_g;
+	xil_bufg bt (.i(tclk), .o(tclk_g));
+	reg [2:0] tdiv = 0;
+	initial tclk_tog = 0;
+	always @(posedge tclk_g) begin
+		tdiv <= tdiv + 3'd1;
+		if (tdiv == 3'd7)
+			tclk_tog <= ~tclk_tog;
+	end
 	xil_bufg b5 (.i(x5_u), .o(clk_x5));
 	xil_bufg b1 (.i(x1_u), .o(clk_x1));
 

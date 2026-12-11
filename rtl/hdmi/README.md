@@ -19,15 +19,19 @@ yosys reads with `-sv`). Xilinx primitives only in `xil/`.
 | `rx_decode.v` | Period detection (preambles, guard bands), pixels, TERC4 nibbles, invalid/disparity strobes |
 | `rx_mode_detect.v` | H/V totals and active sizes, polarities, interlace |
 | `hdmi_rx_core.v` | 3 aligners + deskew + decode + mode detect + error counters |
-| `hdmi_rx_phy.v` | TMDS clock -> MMCM (x5/x1), 3 x IDELAYE2 + ISERDESE2 1:10 |
+| `hdmi_rx_phy.v` | TMDS clock -> MMCM (x5/x1, DRP-reprogrammable), 3 x IDELAYE2 + ISERDESE2 1:10, raw-clock /16 toggle |
+| `rx_clock_ctrl.v` | RX clock supervisor: measures the TMDS clock, picks the MMCM class (15-240 MHz in 4 classes), reprograms, resets until locked |
+| `mmcm_drp.v` | XAPP888 DRP sequencer (read-modify-write of `mmcm_drp.vh` under MMCM reset) |
 | `hdmi_repeater.v` | Phase 3 symbol-level repeater (blanking control tokens until locked) |
 | `edid_i2c.v` | DDC slave, 256-byte EDID from `edid.hex` |
 | `frame_crc.v` | Capture-tap consumer: CRC-32 of each frame's pixels, islands per frame |
-| `gen_tables.py` | Writes `tone_1k.hex` and `edid.hex` |
+| `gen_tables.py` | Writes `tone_1k.hex`, `edid.hex`, `tmds_tables.vh` (valid-code ROMs) and `mmcm_drp.vh` (DRP values per class) |
 | `xil/` | Thin wrappers: OSERDESE2/ISERDESE2 pairs, IDELAYE2, IDELAYCTRL, MMCME2_ADV, BUFG, IBUFDS(_DIFF_OUT), OBUFDS, IOBUF, BSCANE2 |
-| `top/` | Board tops: `hdmi_tx_top` (+`_720p`), `hdmi_rx_top` (+`_720p`), `hdmi_passthrough_top` (+`_720p`), all built on `hdmi_rx_board.v` for RX |
+| `top/` | Board tops: `hdmi_tx_top` (+`_720p`), `hdmi_rx_top`, `hdmi_passthrough_top` (both on `hdmi_rx_board.v`, 15-240 MHz input) |
 | `spike/spike_top.v` | Phase 0 primitive spike (P&R/bitstream check of every primitive used) |
-| `build.sh` | yosys -> nextpnr-xilinx -> fasm2frames -> xc7frames2bit; `build/hdmi/<top>/<top>.bit` |
+| `spike/mmcm_probe_top.v` | MMCMs in RX classes C/D, for `sim/hdmi/check_mmcm_drp.py` |
+| `../ps7/` | PS7 + M_AXI_GP0 register block (`ps7_gp0.v`, `ps7_regs.v`) and `top/ps7_gate_top.v` (from audio-mechanic; `jtag/bringup.sh gate`) |
+| `build.sh` | yosys -> nextpnr-xilinx -> fasm2frames -> xc7frames2bit; `build/hdmi/<top>/<top>.bit` (also builds `rtl/ps7` tops; `make bits` builds all) |
 
 Pins: `constraints/pynq_z1_hdmi.xdc`. Benches: `sim/hdmi/` (`sim/hdmi/run.py`).
 JTAG status/control of the RX designs: `sw/jtag/hdmi_status.py`.

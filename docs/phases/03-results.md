@@ -24,15 +24,17 @@ repeater path.
 
 ## Synthesis and P&R (XC7Z020-1, openXC7)
 
-Seed 1, final RTL (2026-12-10). The recovered-clock domain is constrained
-at 148.5 MHz from the HDMI IN `create_clock` (6.734 ns) in both variants
-(the 720p variant is therefore timed conservatively at 1080p60 rates).
-Every top builds a `.bit` (`build/hdmi/<top>/<top>.bit`).
+Seed 1, with the DRP clock supervisor (2026-12-10). One bitstream for
+15-240 MHz input; the recovered-clock domain is constrained at 148.5 MHz
+(the highest class's rate) from the HDMI IN `create_clock` (6.734 ns).
+`build/hdmi/hdmi_passthrough_top/hdmi_passthrough_top.bit`.
 
-| Top | Recovered pixel clock Fmax | sysclk (EDID/HPD) | JTAG TCK | LUT | FF | MMCM |
-|---|---|---|---|---|---|---|
-| `hdmi_passthrough_top` | **150.9 MHz, PASS** (148.5) | 161.6 MHz, PASS (125) | 445 MHz (12) | 6861 | 4029 | 2 |
-| `hdmi_passthrough_720p_top` | 161.2 MHz, PASS | 169.8 MHz, PASS | 533 MHz | 6861 | 4029 | 2 |
+| Top | Recovered pixel clock | sysclk (EDID/HPD/DRP supervisor) | raw TMDS clock counter | LUT | FF | MMCM | BUFG |
+|---|---|---|---|---|---|---|---|
+| `hdmi_passthrough_top` | **168.4 MHz, PASS** (148.5) | 149.5 MHz, PASS (125) | 611.6 MHz, PASS (148.5) | 7315 | 4244 | 2 | 6 |
+
+(Before the DRP change: 150.9 MHz, 6861 LUT, with a separate 720p-class
+bitstream.)
 
 The repeater path itself is short (deskew delay-line mux -> register ->
 OSERDES); the critical paths are in the aligners' scan logic and the
@@ -44,7 +46,7 @@ Equipment: as Phase 2, plus a monitor/TV with speakers and a way to play a
 known audio signal on the source (e.g. a 1 kHz sine file). No HDCP
 content.
 
-1. `openFPGALoader -b pynq_z1 build/hdmi/hdmi_passthrough_top/hdmi_passthrough_top.bit`;
+1. `openFPGALoader -c digilent build/hdmi/hdmi_passthrough_top/hdmi_passthrough_top.bit`;
    source -> HDMI IN at 1920x1080 @ 60 Hz, HDMI OUT -> monitor.
 2. The monitor shows the source's picture, and its info screen reports
    what the source sends (1920x1080 @ 60, with the source's own InfoFrames,
@@ -64,10 +66,11 @@ content.
      (`source_hpd_out` blinks in `--watch 0.1` output), re-reads the EDID
      and resumes; the picture returns.
    - BTN2: forced 200 ms HPD drop, same result.
-7. Resolution changes at the source: 1080p60 <-> 1080p50 (same bitstream,
-   same pixel-clock class) must recover by itself. 720p60 / 1080p30 need
-   `hdmi_passthrough_720p_top.bit` (load it and repeat steps 1-6); a
-   single bitstream for both classes needs the MMCM DRP follow-up.
+7. Resolution changes at the source, all with the same bitstream:
+   1080p60 -> 1080p50 -> 720p60 -> 1080p30 -> 640x480p60 -> 1080p60. Each
+   must recover by itself: the RX clock supervisor reprograms the MMCM when
+   the pixel-clock class changes (`hdmi_status.py`: MMCM class,
+   `reprograms`), the lanes re-scan, the monitor follows.
 8. Record everything below.
 
 ## Hardware results

@@ -44,6 +44,9 @@ BENCHES = {
                                     "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
                  + [HERE / "tb/repeater_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_repeater", {}),
     "edid_i2c": ("edid_i2c", rtl("edid_i2c.v"), "test_edid", {"SIM_FILTER": 1}),
+    "rx_clock_ctrl": ("rx_clock_ctrl_tb", rtl("rx_clock_ctrl.v", "mmcm_drp.v") + [HERE / "tb/rx_clock_ctrl_tb.v"],
+                      "test_rx_clock_ctrl", {}),
+    "ps7_regs": ("ps7_regs", [ROOT / "rtl/ps7/ps7_regs.v"], "test_ps7_regs", {}),
 }
 
 
@@ -59,7 +62,7 @@ def main(names):
         runner = get_runner("icarus")
         runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
                      includes=[RTL], parameters=params, timescale=("1ps", "1ps"),
-                     build_args=["-DSIM"])
+                     build_args=["-DSIM", "-g2012"])
         import os
         module = os.environ.get("BENCH_MODULE", module)
         results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,

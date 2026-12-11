@@ -18,8 +18,8 @@ for these benches; no Vivado unisims are used.
 
 | Top | Pixel clock | Fmax (pixel domain) | LUT | FF | DSP | BRAM | MMCM |
 |---|---|---|---|---|---|---|---|
-| `hdmi_tx_top` (1080p60) | 148.5 MHz (constraint 148.52, derived) | **162.7 MHz, PASS** | 1170 | 504 | 1 | 0 | 2 |
-| `hdmi_tx_720p_top` | 74.25 MHz | 174.9 MHz, PASS | 1180 | 541 | 1 | 0 | 2 |
+| `hdmi_tx_top` (1080p60) | 148.5 MHz (constraint 148.52, derived) | **160.2 MHz, PASS** | 1170 | 504 | 1 | 0 | 2 |
+| `hdmi_tx_720p_top` | 74.25 MHz | 158.0 MHz, PASS | 1180 | 541 | 1 | 0 | 2 |
 
 Serial clock: 742.5 MHz (371.25 at 720p) on a BUFG, OSERDESE2 DDR 10:1
 (5:1 per clock edge). Clocking: sysclk 125 MHz -> MMCM (/5 x27 /5) 135 MHz
@@ -42,7 +42,7 @@ HDMI monitor or TV, an HDMI cable.
 3. Cable the board's **HDMI OUT** port to the monitor. Turn the monitor's
    volume **down** first: the tone is -12 dBFS.
 4. 720p60 first:
-   `openFPGALoader -b pynq_z1 build/hdmi/hdmi_tx_720p_top/hdmi_tx_720p_top.bit`
+   `openFPGALoader -c digilent build/hdmi/hdmi_tx_720p_top/hdmi_tx_720p_top.bit`
    - LED3 blinks at ~1 Hz: the 125 MHz sysclk runs with the PS
      unconfigured (Phase 0 §3 blinky question).
    - LED1 on: both MMCMs locked. LED0 blinks at 1 Hz from the pixel clock.
@@ -52,7 +52,7 @@ HDMI monitor or TV, an HDMI cable.
    - Monitor: colour bars (top 2/3), grey ramp (bottom), a white box moving
      smoothly left to right. Its info menu should show 1280x720 @ 60 Hz.
      A 1 kHz tone on the monitor's speakers.
-5. 1080p60: `openFPGALoader -b pynq_z1 build/hdmi/hdmi_tx_top/hdmi_tx_top.bit`.
+5. 1080p60: `openFPGALoader -c digilent build/hdmi/hdmi_tx_top/hdmi_tx_top.bit`.
    Check the same, with 1920x1080 @ 60 Hz, RGB, full range if the
    monitor shows them. This is the 742.5 MHz OSERDES test.
 6. Leave it running for at least an hour. Look for sparkles, dropouts,

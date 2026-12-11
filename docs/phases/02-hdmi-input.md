@@ -8,8 +8,10 @@ real board.
 
 **Depends on:** Phase 0 (ISERDES/IDELAY/MMCM spike). Phase 1 helps: its TX
 can feed IN over a loopback cable as a known source.
-**Status:** in progress. RTL, cocotb benches and bitstreams done
-(2026-12-10); the hardware run (the go/no-go itself) is pending. See
+**Status:** in progress. RTL and cocotb benches done (2026-12-10). The
+Phase 2 DVI re-encode bitstream misses timing since the DRP change and is
+not pursued (user decision); the go/no-go runs on the Phase 3 bitstream,
+which has the same receiver. The hardware run is pending. See
 [02-results.md](02-results.md).
 
 ## Steps
@@ -19,6 +21,8 @@ can feed IN over a loopback cable as a known source.
   - Hot-plug detect (HPD) control.
 - [x] Clock recovery: MMCM locked to the TMDS clock (×1 pixel, ×5 bit
   clock), lock and frequency detection.
+  - One bitstream for 15-240 MHz pixel clocks: the MMCM is reprogrammed
+    over the DRP per pixel-clock class (`rx_clock_ctrl`, 2026-12-10).
 - [x] Per-lane `ISERDESE2` 1:10 + `IDELAYE2`; `IDELAYCTRL` reference clock.
 - [x] Eye-centring calibration: sweep the IDELAY taps, find the error-free
   window on control tokens, centre in it, re-centre periodically or on

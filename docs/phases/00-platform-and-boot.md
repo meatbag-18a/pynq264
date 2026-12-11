@@ -12,7 +12,10 @@ HDMI needs, before any real RTL is written.
 
 **Depends on:** nothing. This is the first phase.
 **Status:** in progress. The toolchain (§1) is built; the primitive
-spike's bitstream side is done; everything else is open. Phases 1-3 load
+spike's bitstream side is done; board facts, PS7/GP0, DDR and U-Boot over
+JTAG were proven on this board by the sibling project audio-mechanic and
+their files copied here (2026-12-10, [board notes](../board/pynq-z1.md));
+SD boot and networking are open. Phases 1-3 load
 bitstreams over JTAG and need no boot chain
 ([00-results.md](00-results.md)).
 
@@ -37,7 +40,8 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   - `nextpnr-xilinx --help`;
   - `fasm2frames --help`;
   - `openFPGALoader --detect` with the board attached (should show the ARM
-    DAP + xc7z020).
+    DAP + xc7z020). **Use `-c digilent`**: `-b pynq_z1` reads an empty chain
+    (measured on this board in audio-mechanic, [board notes](../board/pynq-z1.md)).
 
 ## 2. Board facts to verify (PYNQ-Z1 schematic, UG585)
 - [ ] HDMI IN and OUT TMDS pins, banks, and the HPD/DDC/CEC pins. The
@@ -48,19 +52,31 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   address, and PHY reset GPIO.
 - [ ] Whether a factory MAC address is stored in the QSPI flash's OTP area.
   Otherwise derive a locally administered MAC from the device DNA.
-- [ ] UART0 on MIO 14/15 (matches the vendored ps7_init, which enables
-  UART0).
-- [ ] SD0 card-detect/write-protect: the vendored ps7_init sets
+- [x] UART0 on MIO 14/15 (matches the vendored ps7_init, which enables
+  UART0). Schematic-checked, and U-Boot's console ran there (audio-mechanic,
+  2026-12-09; [board notes](../board/pynq-z1.md)).
+- [x] SD0 card-detect/write-protect: the vendored ps7_init sets
   `SDIO0_CD_SEL = 56` and `SDIO0_WP_SEL = 55`. Check these are right for the Z1 (possibly inherited from
   another board, per the upstream warning).
-- [ ] DDR3 part and timing parameters vs the `ps7_ddr_init_data_3_0` table.
+  - **Wrong:** card detect is MIO 47, active low. The device tree
+    (`boot/dts/zynq-pynq-z1.dts`) uses `cd-gpios` on MIO 47; ps7_init stays
+    unchanged (audio-mechanic schematic check, booted from SD there).
+- [x] DDR3 part and timing parameters vs the `ps7_ddr_init_data_3_0` table.
+  IS43TR16256A-125KBL; geometry matches, timings within limits at DDR3-1050
+  (audio-mechanic; see the memtest below).
 
 ## 3. FPGA flow bring-up
-- [ ] Blinky (LEDs, 125 MHz PL clock from the Ethernet PHY's CLK125 or the
+- [x] Blinky (LEDs, 125 MHz PL clock from the Ethernet PHY's CLK125 or the
   board oscillator; check which feeds the PL) via openXC7 → loaded over
   JTAG with openFPGALoader.
-- [ ] Blinky with `PS7` instantiated and `FCLKCLK[0]` used as the clock
+  - audio-mechanic, same board and flow, 2026-12-09: the 125 MHz clock on
+    H16 runs with the PS unconfigured (JTAG boot), LEDs count.
+- [x] Blinky with `PS7` instantiated and `FCLKCLK[0]` used as the clock
   (needed for safe PCAP loading later).
+  - audio-mechanic's Gate A on this board: ps7_init over JTAG, FCLK0 =
+    100.00 MHz, register access over M_AXI_GP0. Copied here as
+    `rtl/ps7/` + `ps7_gate_top` (builds, cocotb bench passes) and
+    `jtag/bringup.sh gate`; not yet re-run from this repo.
 - [ ] **Primitive spike:**
   - `MMCME2_ADV` generating 148.5 / 742.5 MHz;
   - `OSERDESE2` 10:1 (master/slave) driving a `TMDS_33` output;
@@ -78,15 +94,23 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   of Phase 6.)
 
 ## 4. Boot chain
-- [ ] U-Boot (pinned `pynq/src/u-boot`, v2026.10) `xilinx_zynq_virt_defconfig`, PYNQ device
+- [x] U-Boot (pinned `pynq/src/u-boot`, v2026.10) `xilinx_zynq_virt_defconfig`, PYNQ device
   tree (from the flokli/pynq patch set, rebased), and SPL with the vendored
   `ps7_init_gpl.c`.
+  - Done with audio-mechanic's device tree (written from the schematic) and
+    config fragment instead of the flokli patch set: `make uboot` builds SPL
+    (126 KB) + proper from the pinned v2026.10. The same files booted to a
+    `Zynq>` prompt over JTAG with U-Boot 2026.01 there; v2026.10 is not yet
+    run on the board (`jtag/bringup.sh spl`).
 - [ ] SD card layout: FAT partition with `boot.bin` (SPL) + `u-boot.img`
   or a FIT image holding the bitstream and the bare-metal ELF.
 - [ ] SPL/U-Boot loads the bitstream (PCAP), then `go`/jumps to the
   bare-metal app. The goal is an SPL-only path if practical.
 - [ ] DDR memtest from U-Boot (`mtest`) across all 512 MB, plus a long soak
   run.
+  - [x] All 512 MB, bare metal (`sw/memtest`, `jtag/bringup.sh ddr`): one
+    pass, 0 errors in audio-mechanic on this board (2026-12-09).
+  - [ ] Long soak run (`jtag/bringup.sh ddr 20`).
 
 ## 5. Bare-metal networking
 - [ ] UART "hello" from `sw/pump/` (startup code, MMU/caches, GIC; no

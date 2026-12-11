@@ -5,14 +5,18 @@ hardware (see the procedures in `01-results.md`).
 
 ## Getting a bitstream onto the board without Linux (2026-12-10)
 
-**JTAG, with openFPGALoader (pinned: Debian `openfpgaloader=0.13.1-1`).**
-It has a `pynq_z1` board entry (FT2232 channel A, the on-board USB/JTAG on
-the PROG/UART micro-USB port). With the boot-mode jumper **JP4 on JTAG**,
-the BootROM waits for JTAG and the PL is configured directly:
+**JTAG, with openFPGALoader (pinned: Debian `openfpgaloader=0.13.1-1`)**, on
+the PROG/UART micro-USB port (FT2232H "Digilent Adept USB Device",
+`0403:6010`, JTAG on channel A). With the boot-mode jumper **JP4 on JTAG**
+the BootROM waits for JTAG and the PL is configured directly. Measured on
+this board in the sibling project audio-mechanic (2026-12-09,
+`docs/board/pynq-z1.md`): the cable needs **`-c digilent`** (Digilent HS1
+layout, ADBUS7 enables the JTAG buffer); openFPGALoader's own
+`-b pynq_z1` entry sees an empty chain.
 
 ```bash
-openFPGALoader --detect                       # expect xc7z020 + the ARM DAP
-openFPGALoader -b pynq_z1 build/hdmi/<top>/<top>.bit
+openFPGALoader -c digilent --detect           # xc7z020 (idcode 0x3727093) + the ARM DAP
+openFPGALoader -c digilent build/hdmi/<top>/<top>.bit
 ```
 
 This needs nothing from the rest of Phase 0: no U-Boot, no ps7_init, no
@@ -71,3 +75,30 @@ fasm2frames + xc7frames2bit produce a `.bit`.
 Timing is reported per clock domain by nextpnr; the 742.5 MHz domains
 have no fabric paths (only OSERDES/ISERDES CLK pins). Per-design numbers
 are in `01-results.md` - `03-results.md`.
+
+## Boot chain and PS/PL files from audio-mechanic (2026-12-10)
+
+The sibling project audio-mechanic brought this board up over JTAG on
+2026-12-09: ps7_init over JTAG, Gate A (PS7 + M_AXI_GP0 registers, FCLK0 =
+100.00 MHz), a full 512 MB DDR test with 0 errors, and U-Boot SPL + proper to a
+`Zynq>` prompt. Its files are copied here, adapted (sources named in each
+file; facts and traps in [docs/board/pynq-z1.md](../board/pynq-z1.md)):
+
+| Here | What | Checked in this repo |
+|---|---|---|
+| `jtag/pynq-z1.cfg`, `jtag/bringup.sh`, `jtag/regs.tcl`, `jtag/ddr.tcl`, `jtag/spl.tcl` | OpenOCD/openFPGALoader flow: scan, load, gate, ddr, spl | scripts only |
+| `tools/ps7_init_tcl.py` | vendored ps7_init tables -> OpenOCD Tcl | generates `build/jtag/ps7_init.tcl` |
+| `rtl/ps7/ps7_gp0.v`, `rtl/ps7/ps7_regs.v`, `rtl/ps7/top/ps7_gate_top.v` | PS7 + GP0 register block, Gate A design | cocotb bench passes; builds (FCLK0 domain 348 MHz at 100) |
+| `sw/memtest/` | bare-metal DDR test (OCM) | `make memtest` builds (1.9 KB) |
+| `boot/dts/zynq-pynq-z1.dts`, `boot/uboot.fragment`, `tools/build-uboot.sh` | U-Boot SPL + proper; PREBOOT loads `mirror.bit` from SD | `make uboot` builds from the pinned v2026.10 (SPL 126 KB, proper 1.06 MB) |
+| `tools/serialsh.py` | UART0 console tool (`watch`) | - |
+
+Board steps (JP4 = JTAG, USB on PROG/UART; not yet run from this repo):
+
+```bash
+jtag/bringup.sh scan          # xc7z020 + ARM DAP
+make ps7_gate_top && jtag/bringup.sh gate     # GATE PASS, FCLK0 ~100.00 MHz; LD2/LD3 blink
+make memtest && jtag/bringup.sh ddr 1         # MEMTEST PASS (~6 min per pass)
+python3 tools/serialsh.py watch 40 &          # console on /dev/ttyUSB1
+make uboot && jtag/bringup.sh spl             # SPL banner, then U-Boot v2026.10, Zynq> prompt
+```

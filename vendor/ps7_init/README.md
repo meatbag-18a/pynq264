@@ -33,3 +33,17 @@ that Vivado generates.
 - Sanity checks done so far: DDR bus width is set to 16-bit
   (`reg_ddrc_data_bus_width = 1`), and GEM0 and UART0 are enabled. Both match
   the PYNQ boards.
+
+## Checked against the PYNQ-Z1 schematic (rev C.0, 2026-12-09)
+
+From the sibling project audio-mechanic (`pynq/vendor/ps7_init/README.md`, same file,
+identical checksum), where it was also run on this board (ps7_init over JTAG, U-Boot SPL,
+a full 512 MB memory test with 0 errors; `docs/board/pynq-z1.md`):
+
+- MIO table: all functions and I/O standards match (QSPI 1-6, UART0 14/15, GEM0 16-27, USB
+  ULPI 28-39, SD0 40-45, MDIO 52/53, GPIO for ETH reset/int 9/10, USB OC 11, PHY reset 46).
+- **Wrong for the Z1:** `SD0_WP_CD_SEL.CD_SEL = 56` (EMIO). Card detect is on MIO 47 (active
+  low). Left unchanged here on purpose; the device tree (`boot/dts/zynq-pynq-z1.dts`) uses
+  the GPIO instead.
+- DDR geometry matches the IS43TR16256A-125KBL (15 row bits, 8 banks, 16-bit bus, 512 MB);
+  timings are within its DDR3-1600 limits at the configured DDR3-1050.
