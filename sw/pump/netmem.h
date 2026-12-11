@@ -24,4 +24,18 @@
 #define PATTERN_BASE    0x00400000u   /* test-stream payload source, 1 MB */
 #define PATTERN_BYTES   0x00100000u
 
+/* Stream datagram buffers (tsnet.c): one slot per sent datagram, holding its 7 TS packets
+ * (1316 bytes, CPU-built, cleaned to DDR); the GEM sends a header buffer plus a descriptor
+ * pointing at the slot, and rtx re-sends from the slot. The slots are the retransmission
+ * window: 49152 - DGRAM_GUARD datagrams = 2.1 s at 240 Mb/s of TS (mode A's maximum),
+ * 0.56 s at 900 Mb/s (README "Retransmission window"). */
+#define DGRAM_BASE      0x06000000u
+#define DGRAM_STRIDE    1344u         /* 1316 rounded up to 32-byte cache lines */
+#define DGRAM_SLOTS     49152u        /* 63 MB, up to 0x09F00000 */
+#define DGRAM_GUARD     1024u         /* newest slots not offered for re-sending */
+
+/* Audio ring written by the PL (or the synthetic source), docs/capture-interface.md */
+#define AUD_RING_BASE   0x0A000000u
+#define AUD_RING_BYTES  0x00100000u   /* 1 MiB: ~1.4 s of 48 kHz blocks */
+
 #endif

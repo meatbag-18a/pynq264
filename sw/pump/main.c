@@ -13,6 +13,8 @@
 #include "mac.h"
 #include "phy.h"
 #include "stream.h"
+#include "capture.h"
+#include "tsnet.h"
 #include "timer.h"
 #include "uart.h"
 #include "util.h"
@@ -101,7 +103,7 @@ static void rx_frame(void *ctx, const uint8_t *frame, unsigned len)
 
 static int udp_rx(void *ctx, const struct net_udp_meta *m, const uint8_t *data, unsigned len)
 {
-	static char reply[512];
+	static char reply[1400];
 	(void)ctx;
 	if (m->dst_ip != netif.ip)
 		return 0;                       /* no broadcast services */
@@ -119,22 +121,36 @@ static int udp_rx(void *ctx, const struct net_udp_meta *m, const uint8_t *data, 
 	return 0;
 }
 
-static const char *ctrl_start(void *ctx, uint32_t ip, uint16_t port, const uint8_t mac[6])
+static const char *ctrl_start(void *ctx, uint32_t ip, const uint8_t mac[6],
+                              const struct ctrl_cfg *cfg)
 {
 	(void)ctx;
 	if (!phy.link.up)
 		return "link-down";
 	if (stream_active() && stream_origin() == ORIGIN_UART)
 		return "busy uart-test";
-	struct stream_cfg cfg = { ip, port, mac, 0, 0, UDP_MAX_PAYLOAD, ORIGIN_CTRL };
-	stream_start(&cfg);
-	return 0;
+	if (cfg->format == CFG_FMT_TEST) {      /* Phase 0 throughput test stream (tput.h) */
+		tsnet_stop("restarted as test stream");
+		struct stream_cfg sc = { ip, cfg->port, mac, 0, 0, UDP_MAX_PAYLOAD, ORIGIN_CTRL };
+		stream_start(&sc);
+		return 0;
+	}
+	if (stream_active())
+		stream_stop("restarted as ts stream");
+	return tsnet_start(ip, mac, cfg);
 }
 
 static void ctrl_stop(void *ctx, const char *why)
 {
 	(void)ctx;
 	stream_stop(why);
+	tsnet_stop(why);
+}
+
+static int32_t ctrl_nack(void *ctx, uint32_t first, uint32_t count, uint32_t *expired)
+{
+	(void)ctx;
+	return tsnet_nack(first, count, expired);
 }
 
 static unsigned ctrl_status(void *ctx, char *buf, unsigned cap)
@@ -149,7 +165,13 @@ static unsigned ctrl_status(void *ctx, char *buf, unsigned cap)
 	                     U(gem_c.rx_frames), U(gem_c.tx_frames));
 	if (n < 0 || (unsigned)n >= cap)
 		return cap - 1;
-	return (unsigned)n + stream_status(buf + n, cap - (unsigned)n);
+	unsigned k = (unsigned)n;
+	k += stream_active() ? stream_status(buf + k, cap - k) : tsnet_status(buf + k, cap - k);
+	if (k + 2 < cap) {
+		buf[k++] = ' ';
+		k += capture_status(buf + k, cap - k);
+	}
+	return k;
 }
 
 void net_bringup(int hw_reset)
@@ -198,7 +220,7 @@ void net_summary(void)
 	       phy.link.up ? "up" : "down", phy.link.mbps, phy.link.full ? "FD" : "HD",
 	       U(gem_c.rx_frames), U(c->rx_arp), U(c->rx_icmp_echo), U(c->rx_udp), U(drops),
 	       U(gem_c.tx_frames), U(c->tx_fail), U(gem_c.hw_rx_fcs), U(gem_c.hw_rx_resource),
-	       U(gem_c.hw_rx_overrun), stream_active() ? ", streaming" : "");
+	       U(gem_c.hw_rx_overrun), stream_active() || tsnet_active() ? ", streaming" : "");
 }
 
 static void net_start(void)
@@ -217,7 +239,7 @@ static void net_start(void)
 	netif.tx = net_tx;
 	netif.udp_rx = udp_rx;
 	netif.udp_csum_hw = (uint8_t)gem_tx_csum();
-	static const struct ctrl_ops ops = { 0, ctrl_start, ctrl_stop, ctrl_status };
+	static const struct ctrl_ops ops = { 0, ctrl_start, ctrl_stop, ctrl_status, ctrl_nack };
 	ctrl_init(&ctl, &ops);
 	stream_init();
 	printf("  IP %s/24, control UDP %u, stream to the requester's port (default %u)\n",
@@ -276,6 +298,7 @@ int main(void)
 		gem_rx_poll(rx_frame, 0, 32);
 		gem_tx_reclaim();
 		stream_poll();
+		tsnet_poll();
 		uint32_t t = ticks;
 		if ((int32_t)(t - next_ms) < 0)
 			continue;

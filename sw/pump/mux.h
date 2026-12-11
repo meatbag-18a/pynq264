@@ -1,0 +1,90 @@
+/* MPEG-TS multiplexer for the stream (docs/protocol.md "MPEG-TS"): one program, PAT + PMT
+ * every 100 ms, SMPTE 302M audio on PID_AUDIO (one PES per audio block, PTS = the block's PL
+ * PTS), PCR on the audio PID, and null packets that pad the output to a constant TS rate.
+ * Video (Phase 7) gets PID_VIDEO.
+ *
+ * Timing: packet k of a stream has the time t0 + k * 1504 / rate (90 kHz units, exact
+ * rational accumulation), where t0 is the 90 kHz capture clock (the PL's PTS counter) when
+ * the stream started. The caller sends a datagram once its first packet's time has passed,
+ * so the stream leaves at exactly `rate` on average. PCR = packet time - delay (base only,
+ * extension 0): the delay is the receiver's buffering headroom; audio blocks reach pump
+ * ~4 ms after their PTS, so PTS - PCR at sending is about delay - 4 ms. A PCR goes into an
+ * audio packet when >= 20 ms have passed since the last one, or into an adaptation-only
+ * packet when >= 30 ms have passed and no audio packet is due (so the interval stays well
+ * under the 40 ms limit, also without audio).
+ * Pure: the audio comes from a source callback; host-tested. */
+#ifndef PUMP_MUX_H
+#define PUMP_MUX_H
+#include <stdint.h>
+#include "s302m.h"
+#include "ts.h"
+
+#define MUX_MAX_SAMPLES 256u    /* per PES; the PL's blocks have <= 192 */
+#define PES_MAX         (PES_HDR_LEN + S302M_HDR + MUX_MAX_SAMPLES * S302M_PAIR)
+#define MUX_PSI_90      9000u   /* PAT/PMT every 100 ms */
+#define MUX_PCR_90      1800u   /* PCR in an audio packet after 20 ms */
+#define MUX_PCR_MAX_90  2700u   /* adaptation-only PCR packet after 30 ms */
+#define TS_PKT_BITS     (TS_PKT * 8u)
+
+/* One audio block as the capture path delivers it: index fields and the sample words
+ * (headers excluded), in up to two spans (the ring wraps). */
+struct aud_block {
+	uint64_t pts;
+	uint8_t fs_code, seq, disc;
+	uint16_t dropped;
+	const uint64_t *w[2];
+	uint32_t n[2];
+};
+
+struct mux_src {
+	void *ctx;
+	/* 1: the next block is in *b and stays valid until release(); 0: none ready */
+	int (*get)(void *ctx, struct aud_block *b);
+	void (*release)(void *ctx);
+};
+
+struct mux_counters {
+	uint32_t blocks, samples, skipped_fs, truncated, disc, seq_gaps, dropped_samples;
+	uint32_t late;                 /* blocks whose PTS was already behind the PCR */
+	int32_t min_lead90;            /* smallest PTS - PCR seen (90 kHz) */
+	uint32_t rate_changes;
+	uint64_t pkts, null_pkts, aud_pkts, psi_pkts, pcr_pkts, pcrs;
+};
+
+struct mux {
+	struct mux_src src;
+	uint32_t rate;                 /* TS bits/s */
+	uint32_t delay90;
+	uint64_t t0;                   /* 90 kHz time of packet 0 (33-bit) */
+	uint64_t t;                    /* time of the next packet relative to t0 */
+	uint32_t q, r, acc;            /* per-packet step = q + r / rate */
+	uint8_t cc_pat, cc_pmt, cc_aud;
+	uint8_t pmt_ver;
+	uint32_t aud_hz;               /* rate in the PMT (PMAI descriptor) */
+	int psi;                       /* 0 none due, 1 PAT next, 2 PMT next */
+	uint64_t next_psi;
+	int pcr_valid;
+	uint64_t last_pcr_t;
+	int have_seq;
+	uint8_t last_seq;
+	uint32_t pes_len, pes_off;
+	uint8_t pes[PES_MAX];
+	struct mux_counters c;
+};
+
+/* rate: TS bits/s (> 0); delay_ms: PCR behind the capture clock; t0: capture clock now */
+void mux_init(struct mux *m, const struct mux_src *src, uint32_t rate, uint32_t delay_ms,
+              uint64_t t0);
+/* 90 kHz capture-clock time of the next packet (33-bit) */
+uint64_t mux_next_time(const struct mux *m);
+/* Fill one datagram payload: TS_PER_DGRAM packets */
+void mux_datagram(struct mux *m, uint8_t *out);
+/* PES for one block (header + AES3 header + packed samples); returns its length */
+unsigned mux_pes(uint8_t *pes, const struct aud_block *b, unsigned *samples);
+/* (a - b) on the 33-bit clock, as a signed number */
+static inline int64_t pts_diff(uint64_t a, uint64_t b)
+{
+	return (int64_t)(((a - b) & PTS_MASK) << 31) >> 31;
+}
+
+#endif

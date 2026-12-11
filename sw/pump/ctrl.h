@@ -2,11 +2,13 @@
  * datagram back to the sender's address and port. Pure: the actions are callbacks, so the host
  * test drives it directly.
  *
- *   status          -> "ok status key=value ..."
- *   start [port]    -> stream to the sender's IP at `port` (default 5004): "ok start a.b.c.d:port"
- *   stop            -> "ok stop"
- *   keepalive       -> "ok keepalive" (from the streaming peer), else "err idle"/"err not-owner"
- *   help            -> "ok help ..."
+ *   status                    -> "ok status key=value ..."
+ *   set key=value ...         -> "ok set key=value ..." (settings for the next start)
+ *   start [port] [format]     -> stream to the sender's IP: "ok start a.b.c.d:port format"
+ *   stop                      -> "ok stop"
+ *   keepalive                 -> "ok keepalive" (from the streaming peer), else "err idle"/"err not-owner"
+ *   nack first [count] ...    -> rtx mode: re-send datagrams, "ok nack queued=N expired=M"
+ *   help                      -> "ok help ..."
  * The stream stops when nothing has come from the peer's IP for CTRL_TIMEOUT_MS. */
 #ifndef PUMP_CTRL_H
 #define PUMP_CTRL_H
@@ -17,24 +19,55 @@
 #define STREAM_PORT_DEFAULT 5004
 #define CTRL_TIMEOUT_MS     5000u   /* clients send a keepalive every 1 s */
 #define CTRL_MAX_CMD        256
+#define CTRL_NACK_RANGES    16      /* ranges per nack request */
+
+/* stream format (= enum stream_fmt in tss.h) */
+#define CFG_FMT_TS          0
+#define CFG_FMT_RTX         1
+#define CFG_FMT_TEST        2
+#define CFG_SRC_SYNTH       0
+#define CFG_SRC_PL          1
+
+#define TS_RATE_MIN         3500000u    /* audio needs ~3.04 Mb/s of TS at 48 kHz */
+#define TS_RATE_MAX         900000000u
+#define TS_RATE_DEFAULT     4000000u
+#define RTX_MBPS_DEFAULT    300u
+#define DELAY_MS_DEFAULT    100u
+
+struct ctrl_cfg {
+	uint16_t port;              /* default stream port */
+	uint8_t format;             /* default format */
+	uint8_t source;             /* audio: synthetic or PL capture */
+	uint32_t ts_rate;           /* TS bits/s (constant, null-padded) */
+	uint32_t rtx_mbps;          /* retransmission rate limit */
+	uint32_t delay_ms;          /* PCR behind the capture clock */
+	uint32_t synth_fs;          /* synthetic source sample rate */
+};
 
 struct ctrl_ops {
 	void *ctx;
-	/* NULL if streaming started, else a short reason ("link-down", ...) */
-	const char *(*start)(void *ctx, uint32_t ip, uint16_t port, const uint8_t mac[6]);
+	/* NULL if streaming started, else a short reason ("link-down", ...). cfg->port and
+	 * cfg->format are this start's. */
+	const char *(*start)(void *ctx, uint32_t ip, const uint8_t mac[6],
+	                     const struct ctrl_cfg *cfg);
 	void (*stop)(void *ctx, const char *why);
 	/* "key=value ..." into buf; returns the length */
 	unsigned (*status)(void *ctx, char *buf, unsigned cap);
+	/* rtx: queue re-sends of [first, first + count); returns the number queued, adds
+	 * datagrams outside the window to *expired; -1 if the stream is not in rtx mode. */
+	int32_t (*nack)(void *ctx, uint32_t first, uint32_t count, uint32_t *expired);
 };
 
 struct ctrl {
 	struct ctrl_ops ops;
+	struct ctrl_cfg cfg;
 	int streaming;
+	uint8_t stream_format;
 	uint32_t peer_ip;
 	uint16_t peer_port;         /* stream destination port */
 	uint32_t last_ms;           /* last datagram from peer_ip */
 	uint32_t timeout_ms;
-	uint32_t n_req, n_err, n_timeouts;
+	uint32_t n_req, n_err, n_timeouts, n_nack;
 };
 
 void ctrl_init(struct ctrl *c, const struct ctrl_ops *ops);
@@ -45,5 +78,8 @@ unsigned ctrl_request(struct ctrl *c, const struct net_udp_meta *m, const uint8_
 int ctrl_poll(struct ctrl *c, uint32_t now_ms);
 /* The stream ended some other way (UART `stop`, link loss): forget the peer. */
 void ctrl_stream_ended(struct ctrl *c);
+const char *ctrl_format_name(unsigned f);
+/* The settings as "key=value ..." (status); returns the length */
+unsigned ctrl_cfg_str(const struct ctrl_cfg *cfg, char *buf, unsigned cap);
 
 #endif

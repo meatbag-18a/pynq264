@@ -9,8 +9,14 @@ DDR; [docs/protocol.md](../../docs/protocol.md)). The network code is written an
 ```bash
 source pynq/env.sh
 make pump          # build/pump/pump.elf, pump.bin, pump.map
-make pump-test     # host-side unit test: printf vs libc, clocks vs ps7_init, packets vs Python
+make pump-test     # host tests: printf vs libc, clocks vs ps7_init, packets vs Python, TS/302M vs
+                   # a Python model and ffmpeg, rtx, UDP loopback of both stream formats
 ```
+
+Phase 5 (F2/F3) added the MPEG-TS stream: SMPTE 302M audio, constant-rate TS with PCR, plain
+`ts` and retransmission `rtx` formats, `set`/`nack` on the control port, and a synthetic
+audio source; "MPEG-TS stream" below. Host-tested; board procedure
+`tools/p5_board_test.sh`.
 
 ## Files
 
@@ -33,11 +39,24 @@ make pump-test     # host-side unit test: printf vs libc, clocks vs ps7_init, pa
 | `mii.c/.h` | Clause-22 and RTL8211E register decoding, delay register encoding. Pure. |
 | `mac.c/.h` | MAC address: QSPI flash OTP (read-only RDID/OTPR), else derived, else fixed. |
 | `inet.c/.h` | Ethernet/ARP/IPv4/ICMP echo/UDP: parsing, replies, header builders, checksums, ARP cache, drop counters. Pure (frames out through a callback). |
-| `ctrl.c/.h` | Control protocol on UDP 5000 (`status`, `start [port]`, `stop`, `keepalive`, 5 s timeout). Pure. |
-| `stream.c/.h`, `tput.h` | The UDP stream: header buffer + DDR payload descriptor per datagram, rate cap, per-second report; test-datagram layout. |
+| `ctrl.c/.h` | Control protocol on UDP 5000 (`status`, `set`, `start [port] [format]`, `stop`, `keepalive`, `nack`, 5 s timeout); the settings. Pure. |
+| `stream.c/.h`, `tput.h` | The Phase 0 test stream (`tput`, `start test`): header buffer + DDR payload descriptor per datagram, rate cap, per-second report; test-datagram layout. |
+| `ts.c/.h` | MPEG-TS packets: CRC-32, PAT, PMT (302M stream, PMAI rate descriptor), PES header, PCR/PTS fields, packetization with stuffing, null and PCR-only packets. Pure. |
+| `s302m.c/.h` | SMPTE 302M packing of the audio FIFO's sample words (24-bit, V/U/C/F). Pure. |
+| `mux.c/.h` | The TS multiplexer: PSI/PCR scheduling, one PES per audio block, constant-rate packet clock, null padding, counters. Pure. |
+| `rtx.c/.h` | rtx header, window (sequence → DDR slot), NACK range queue, re-send rate limit. Pure. |
+| `tss.c/.h` | Stream engine: mux → DDR slots → send (prefix + slot), re-sends; hardware behind callbacks. Pure. |
+| `synth.c/.h` | Synthetic audio source writing the PL's ring format and index (gen_pcm_test.py's PCM). Pure. |
+| `capture.c/.h` | Audio source backends: PL capture engine (`capture_regs.h`, F1) or synthetic; cache invalidation, release, PL PTS clock tracking. Host-built with `PUMP_HOST` (synthetic only). |
+| `capture_regs.h` | PL capture engine register map (owned by F1, docs/capture-interface.md). |
+| `tsnet.c/.h` | The MPEG-TS stream on GEM0: slots in DDR, GEM descriptors, control-port glue, status. |
 | `util.c/.h` | Byte order, mem/str helpers, number/IP/MAC parsing and formatting, MAC derivation. Pure. |
 | `libc.c` | `memcpy`/`memset`/`memcmp` for code GCC generates (target only). |
 | `test/host_test.c`, `test/net_test.c`, `test/gen_vectors.py` | `make pump-test`: the pure files above on the host, packets compared byte for byte with replies built independently in Python. |
+| `test/ts_test.c`, `test/ts_model.py` | TS/PES/PCR/302M bytes vs an independent Python model (itself checked against ffmpeg's s302m encoder), mux, rtx, synthetic source. |
+| `test/pumphost.c` | The stream side built for the host: `file` (TS to a file, simulated clock) and `udp` (control port + stream over sockets, injected loss). |
+| `test/check_ts.py` | TS checker from the specs: structure, CC, PSI CRC, PCR interval and constant rate, PTS − PCR, 302M decode vs the synthetic PCM, ffprobe/ffmpeg decode. |
+| `test/loopback.sh` | pumphost + `tools/pumpctl.py` over UDP loopback: rtx with 1-2 % loss must deliver 100 %; ts with loss decodes with gaps. |
 
 Flags: `-mcpu=cortex-a9 -marm -mfpu=neon -mfloat-abi=hard -O2 -ffreestanding -nostdlib
 -fno-builtin -fno-delete-null-pointer-checks` (DDR starts at address 0), `-lgcc` for division
@@ -85,7 +104,10 @@ write back) whatever L1/L2 state it finds.
 | 0x00400000-0x004FFFFF | Test-stream pattern, 1 MB (written once, cleaned to DDR). |
 | 0x00500000-0x03FFFFFF | DDR, free. |
 | **0x04000000-0x04FFFFFF** | **pump**: `.text` (vectors first), `.rodata`, `.data`, `.bss`, MMU table (`.ttb`, 16 KB aligned), stacks (SVC 64 KB, IRQ 1 KB, FIQ 1 KB, ABT 2 KB, UND 2 KB). ~100 KB used now. |
-| 0x05000000-0x0FFFFFFF | DDR, free. |
+| 0x05000000-0x05FFFFFF | DDR, free. |
+| 0x06000000-0x09EFFFFF | Stream datagram slots: 49152 × 1344 B (1316 B of TS each, cleaned before the GEM reads them); the rtx window (`netmem.h`). |
+| 0x0A000000-0x0A0FFFFF | Audio ring, 1 MiB: written by the PL over S_AXI_HP0 (invalidated before reading) or by the synthetic source (cleaned after writing). |
+| 0x0A100000-0x0FFFFFFF | DDR, free. |
 | 0x10000000-0x1FFFFFFF | DDR. 0x10000000 is U-Boot's FIT / bitstream staging area (`CONFIG_SPL_LOAD_FIT_ADDRESS`, PREBOOT `mirror.bit`); free once pump runs. PL capture rings go here later. |
 | 0x40000000-0xBFFFFFFF | PL (M_AXI_GP0/GP1): strongly ordered, execute-never. **Not touched** by pump yet (never before ps7_init + post_config with the PL loaded: `docs/board/pynq-z1.md`). |
 | 0xE0000000-0xE02FFFFF | IOP (UART0 0xE0000000, GEM0 0xE000B000, SD0 0xE0100000, ...): device, XN. |
@@ -201,6 +223,73 @@ Design choices (Phase 0 §5, B3/B4):
   (5 min); senders on the subnet are learned from their IP frames. Control on UDP 5000 and
   UDP echo on port 7 ([docs/protocol.md](../../docs/protocol.md)).
 
+### MPEG-TS stream (Phase 5, F2/F3)
+
+`start [port] [ts|rtx]` on the control port (docs/protocol.md) starts the audio-only MPEG-TS
+stream; `tsnet.c` runs it from the main loop:
+
+- **Source** (`capture.c`): `set source=synth` (default) or `pl`. The synthetic source
+  (`synth.c`) writes the audio ring at 0x0A000000 in exactly the PL's format (header word +
+  192 sample words per 4 ms block, wrapping) and keeps an index like the PL's, so everything
+  after the ring is the same code for both. The PL backend follows
+  docs/capture-interface.md (start: reset, ring base/size, enable; per block: index head,
+  invalidate the block's lines, read, `RD_PTR += 8 × length`, pop). It is only selected on
+  request, and only after checking that the PL is configured and the level shifters are on,
+  because GP0 accesses to a design without the engine hang the CPU. The PL has no "current
+  PTS" register, so the 90 kHz capture clock for the PL source is the ARM timer plus an
+  offset locked to the blocks' PTS (each block is seen just after its last sample: the
+  offset follows the largest lower bound, leaking 1 tick/s for crystal drift); the stream
+  starts once the first block has set it (or after 200 ms without audio).
+- **Mux** (`mux.c`): PAT/PMT every 100 ms, one PES per block with the PL PTS, SMPTE 302M
+  packing (`s302m.c`), PCR ≤ ~30 ms apart, null packets to the constant `ts_rate`; PCR =
+  packet time − `delay_ms` on the capture clock.
+- **Zero-copy:** the CPU builds each datagram's 7 TS packets into a DDR slot (0x06000000,
+  49152 × 1344 B), cleans it, and queues two GEM descriptors: the slot's own header buffer
+  (Eth + IPv4 + UDP [+ 16-byte rtx header]) and the slot. For **audio the CPU does write the
+  payload**: 302M packing changes every sample byte (bit reversal, V/U/C/F interleave), so the
+  ring words can't go out as they are; at ~3 Mb/s of TS that is a few % of the CPU. Re-sends
+  are zero-copy from the slot. **Video (Phase 7)** will be zero-copy from the PL's rings: the
+  CPU writes only the 4-byte TS headers (+ adaptation fields, PES headers) and the GEM
+  gathers 184-byte payload pieces straight from the encoder's ring; that needs more
+  descriptors per datagram than `GEM_MAX_SEG` (6) today, or a PL-side TS packetizer, to be
+  decided in Phase 7. The slots then hold the CPU-built parts and the rtx index keeps
+  (sequence → descriptors).
+- **rtx** (`rtx.c`): the slots are the retransmission window, 48128 datagrams (2.1 s at
+  240 Mb/s of TS); NACKed ranges queue (64 ranges) and go out after the due first sends,
+  rate-limited to `rtx_mbps`.
+- **Timing:** each `tsnet_poll` sends the datagrams whose time has come (up to 64, as the
+  TX ring allows), then re-sends. Scheduling lag shows as `behind_ms`.
+
+#### Retransmission window
+
+| TS rate | window (48128 datagrams) |
+|---|---|
+| 4 Mb/s (audio only) | 127 s |
+| 240 Mb/s (mode A max) | 2.1 s |
+| 900 Mb/s | 0.56 s |
+
+Mode B near line rate would want a larger window (more slots: DDR is plentiful) or a
+receiver that NACKs within ~0.3 s; revisit in Phase 8.
+
+#### On the board (`tools/p5_board_test.sh`)
+
+From the PC wired to the board (192.168.1.10/24 there, UDP 5004 open inbound), JTAG boot
+mode, no bitstream needed: `tools/p5_board_test.sh` builds and loads pump
+(`jtag/bringup.sh pump`), logs the UART, waits for the link, and records with the synthetic
+source: `ts` and `rtx` at 48 kHz (20 s each), `rtx` with 1 % of datagrams dropped on purpose
+by the receiver (exercises NACK and re-send on the real GEM), `rtx` at 44.1 kHz and 40 Mb/s
+with 2 % dropped, and the keepalive timeout. Each recording is checked by
+`sw/pump/test/check_ts.py --ffmpeg` (ffprobe sees s302m; the decode is bit-exact against
+the synthetic PCM) and decoded to a WAV for listening (white noise at −24 dBFS). Results in
+`build/p5board/` (`summary.txt`, `*.pc.log`, `*.check.txt`, `uart.log`). By hand:
+
+```bash
+python3 tools/pumpctl.py set source=synth synth_fs=48000 ts_rate=4000000
+python3 tools/pumpctl.py run --format rtx --seconds 20 --out rec.ts      # --drop 0.01 to test rtx
+ffprobe -show_streams rec.ts; ffmpeg -i rec.ts -c:a pcm_s24le rec.wav
+python3 sw/pump/test/check_ts.py rec.ts --rate 4000000 --ffmpeg
+```
+
 ### UART commands
 
 `screen /dev/ttyUSB1 115200` (exit: Ctrl-a k y), then type `help`:
@@ -214,7 +303,8 @@ Design choices (Phase 0 §5, B3/B4):
 | `an` | restart autonegotiation |
 | `phyreset` | PHY hardware reset, scan, configure (applies the last `delay` choice after the reset) |
 | `tput <ip> [port] [s] [mbps] [len]` | stream test datagrams to ip:port (default 5004) for s seconds (10; 0 = until `stop`), optionally capped at mbps of UDP payload, len bytes each (1472) |
-| `stop` | stop the stream |
+| `stop` | stop the stream (test or TS) |
+| `ts` | TS stream counters (as `status`) and the audio source's |
 | `csum [on\|off]` | GEM TX checksum offload |
 | `mac` | MAC source, QSPI JEDEC ID, OTP bytes |
 

@@ -113,11 +113,11 @@ def main():
     v["ipv6"] = eth(BOARD_MAC, PC_MAC, 0x86DD, b"\x60" + b"\0" * 39)
     v["tcp_syn"] = eth(BOARD_MAC, PC_MAC, 0x0800, ipv4(PC_IP, BOARD_IP, 6, b"\0" * 20, 0x77))
 
-    # control port: "start 6000\n" from 192.168.1.10:40000 -> "ok start 192.168.1.10:6000"
+    # control port: "start 6000\n" from 192.168.1.10:40000 -> "ok start 192.168.1.10:6000 ts"
     v["ctl_start"] = eth(BOARD_MAC, PC_MAC, 0x0800,
                          ipv4(PC_IP, BOARD_IP, 17, udp(PC_IP, BOARD_IP, 40000, 5000, b"start 6000\n"),
                               0x88))
-    msg = b"ok start 192.168.1.10:6000"
+    msg = b"ok start 192.168.1.10:6000 ts"
     v["ctl_start_rep_sw"] = eth(PC_MAC, BOARD_MAC, 0x0800,
                                 ipv4(BOARD_IP, PC_IP, 17, udp(BOARD_IP, PC_IP, 5000, 40000, msg),
                                      0x0201))

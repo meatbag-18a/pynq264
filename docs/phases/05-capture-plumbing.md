@@ -11,7 +11,8 @@ share:
 It is proven end to end with audio only, before any video encoder exists.
 
 **Depends on:** Phase 0 (bare-metal GEM/UDP) and Phase 4 (audio + PTS).
-**Status:** not started.
+**Status:** in progress (F1 PL capture engine, F2/F3 PS mux, control and
+retransmission: host-tested; [05-results.md](05-results.md)).
 
 ## Steps
 - [ ] PL: AXI writer → `S_AXI_HP0` → DDR ring buffers, plus an index FIFO
@@ -19,18 +20,31 @@ It is proven end to end with audio only, before any video encoder exists.
   for the PS.
 - [ ] PS mux framework: descriptor rings for GEM0, building headers only.
   Payload is read by GEM DMA straight from the rings.
-- [ ] MPEG-TS muxer:
+  *F2: the framework is in place (`tss.c`/`tsnet.c`: DDR datagram slots,
+  header buffer + slot descriptor per datagram, re-sends zero-copy from the
+  slots), but for audio the CPU packs the 302M payload into the slots (302M
+  rewrites every sample byte). Video zero-copy from the rings is Phase 7
+  (sw/pump/README.md "MPEG-TS stream"). Host-tested; not yet run on the board.*
+- [x] MPEG-TS muxer (F2, `sw/pump/{ts,s302m,mux}.c`; host-tested bit-exact
+  against a Python model and ffmpeg, `make pump-test`; board run:
+  `tools/p5_board_test.sh`, pending):
   - PAT/PMT, PES, PCR derived from the 90 kHz PTS;
   - audio as SMPTE 302M LPCM;
   - null-packet padding (needed later for CBR).
-- [ ] UDP control port 5000: `status`, `set`, `start` (stream to the
-  requester's IP:port, default 5004), `stop`, keepalive/timeout.
+- [x] UDP control port 5000: `status`, `set`, `start` (stream to the
+  requester's IP:port, default 5004), `stop`, keepalive/timeout (F3,
+  `ctrl.c`; plus `nack` and the `ts`/`rtx` formats; host-tested, board run
+  pending).
+- [x] Both stream formats (plain `ts`, `rtx` with NACK retransmission from
+  DDR; F3, `rtx.c`/`tss.c`; loopback with 1-2 % loss delivers 100 %).
+- [x] Synthetic audio source in pump (`synth.c`, PL ring format) for
+  testing without the capture bitstream.
 - [x] Network defaults: 192.168.1.254/24; MAC = the board's factory MAC
   from the QSPI OTP (found on this board: 00:18:3e:…), else a fixed
   locally administered one (PLAN.md §13, 2026-12-11). Done in Phase 0's
   `sw/pump/mac.c`.
-- [ ] `docs/protocol.md`: the control protocol (plus the mode B framing,
-  to be filled in during Phase 8).
+- [x] `docs/protocol.md`: the control protocol, both stream formats, the TS
+  layout (F3; the mode B framing is filled in during Phase 8).
 - [ ] `mirrorctl` v1 (Rust, built on the recording PC): `status`, `set`,
   `start`/`stop` with keepalive, and `record` driving ffmpeg (audio → FLAC
   in MKV).

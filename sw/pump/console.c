@@ -4,6 +4,7 @@
 #include "gem.h"
 #include "phy.h"
 #include "stream.h"
+#include "tsnet.h"
 #include "timer.h"
 #include "uart.h"
 #include "util.h"
@@ -24,7 +25,8 @@ static void help(void)
 	       "  an                       restart autonegotiation\n"
 	       "  phyreset                 PHY hardware reset (MIO 9), scan, configure\n"
 	       "  tput <ip> [port] [s] [mbps] [len]  UDP test stream (5004, 10 s, no cap, 1472)\n"
-	       "  stop                     stop the stream\n"
+	       "  stop                     stop the stream (test or TS)\n"
+	       "  ts                       TS stream, rtx and audio source counters\n"
 	       "  csum [on|off]            GEM TX IP/UDP checksum offload\n"
 	       "  mac                      MAC source and the QSPI OTP bytes read\n");
 }
@@ -125,6 +127,9 @@ static void cmd_tput(const char *a)
 	}
 	if (stream_active() && stream_origin() == ORIGIN_CTRL)
 		printf("(replacing the stream started on the control port)\n");
+	if (tsnet_active())
+		printf("(replacing the TS stream started on the control port)\n");
+	tsnet_stop("UART tput");
 	struct stream_cfg cfg = { ip, (uint16_t)port, 0, sec, mbps, ln, ORIGIN_UART };
 	stream_start(&cfg);
 }
@@ -215,10 +220,12 @@ static void run(char *l)
 	else if (word_is(s, "tput"))
 		cmd_tput(a);
 	else if (word_is(s, "stop")) {
-		if (stream_active())
-			stream_stop("UART stop");
-		else
+		if (!stream_active() && !tsnet_active())
 			printf("no stream\n");
+		stream_stop("UART stop");
+		tsnet_stop("UART stop");
+	} else if (word_is(s, "ts")) {
+		tsnet_report();
 	} else if (word_is(s, "csum")) {
 		const char *v = skip_ws(a);
 		if (word_is(v, "on") || word_is(v, "off")) {

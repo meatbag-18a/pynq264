@@ -72,7 +72,8 @@ static uint16_t st_port;
 static char stop_why[64];
 static const char *start_err;
 
-static const char *s_start(void *ctx, uint32_t ip, uint16_t port, const uint8_t mac[6])
+static int st_fmt;
+static const char *s_start(void *ctx, uint32_t ip, const uint8_t mac[6], const struct ctrl_cfg *cfg)
 {
 	(void)ctx;
 	(void)mac;
@@ -80,8 +81,22 @@ static const char *s_start(void *ctx, uint32_t ip, uint16_t port, const uint8_t 
 		return start_err;
 	started++;
 	st_ip = ip;
-	st_port = port;
+	st_port = cfg->port;
+	st_fmt = cfg->format;
 	return 0;
+}
+static uint32_t nack_first, nack_count, nack_calls;
+static int32_t s_nack(void *ctx, uint32_t first, uint32_t count, uint32_t *expired)
+{
+	(void)ctx;
+	nack_first = first;
+	nack_count = count;
+	nack_calls++;
+	if (count > 100) {              /* pretend only 100 are in the window */
+		*expired += count - 100;
+		return 100;
+	}
+	return (int32_t)count;
 }
 static void s_stop(void *ctx, const char *why)
 {
@@ -135,12 +150,12 @@ static const char *req(uint32_t ip, const char *cmd)
 
 static void ctrl_tests(void)
 {
-	static const struct ctrl_ops ops = { 0, s_start, s_stop, s_status };
+	static const struct ctrl_ops ops = { 0, s_start, s_stop, s_status, s_nack };
 	ctrl_init(&ctl, &ops);
 	started = stopped = 0;
 	now = 1000;
-	REPLY(PC_IP, "status", "ok status link=up");
-	REPLY(PC_IP, "status\r\n", "ok status link=up");
+	REPLY(PC_IP, "status", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=100 synth_fs=48000");
+	REPLY(PC_IP, "status\r\n", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=100 synth_fs=48000");
 	REPLY(PC_IP, "keepalive", "err idle");
 	REPLY(PC_IP, "stop", "ok stop idle");
 	REPLY(PC_IP, "bogus", "err unknown-command");
@@ -152,11 +167,11 @@ static void ctrl_tests(void)
 	REPLY(PC_IP, "start", "err link-down");
 	start_err = 0;
 	EQU("no start yet", 0, started);
-	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004");
+	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004 ts");
 	EQU("started", 1, started);
 	EQU("start ip", PC_IP, st_ip);
 	EQU("start default port", 5004, st_port);
-	REPLY(PC_IP, "start 6000", "ok start 192.168.1.10:6000");
+	REPLY(PC_IP, "start 6000", "ok start 192.168.1.10:6000 ts");
 	EQU("restart port", 6000, st_port);
 	REPLY(PC_IP + 1, "keepalive", "err not-owner");
 	now += 4000;
@@ -169,20 +184,73 @@ static void ctrl_tests(void)
 	CHECK("timeout reason", strcmp(stop_why, "keepalive timeout") == 0);
 	EQU("timeouts counted", 1, ctl.n_timeouts);
 	REPLY(PC_IP, "keepalive", "err idle");
-	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004");
+	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004 ts");
 	now += 3000;
-	REPLY(PC_IP, "status", "ok status link=up");       /* any request from the peer counts */
+	REPLY(PC_IP, "status", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=100 synth_fs=48000"); /* any request from the peer counts */
 	now += 3000;
 	EQU("status kept it alive", 0, ctrl_poll(&ctl, now));
 	REPLY(PC_IP, "stop", "ok stop");
 	EQU("stopped by command", 2, stopped);
 	EQU("idle after stop", 0, ctrl_poll(&ctl, now + 100000));
-	REPLY(PC_IP, "help", "ok help status | start [port] | stop | keepalive");
+	REPLY(PC_IP, "help", "ok help status | set key=value ... | start [port] [ts|rtx|test] | stop | keepalive | nack first [count] ...");
 	/* timer wrap-around */
 	now = 0xFFFFF000u;
-	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004");
+	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004 ts");
 	now += 0x2000;                                      /* 8 s later, wrapped */
 	EQU("timeout across the 32-bit wrap", 1, ctrl_poll(&ctl, now));
+
+	/* Phase 5: set, start formats, nack */
+	ctrl_init(&ctl, &ops);
+	now = 1000;
+	REPLY(PC_IP, "set", "err bad-request");
+	REPLY(PC_IP, "set bogus=1", "err bad-key");
+	REPLY(PC_IP, "set port", "err bad-request");
+	REPLY(PC_IP, "set port=0", "err bad-value port");
+	REPLY(PC_IP, "set format=mp4", "err bad-value format");
+	REPLY(PC_IP, "set ts_rate=1000", "err bad-value ts_rate");
+	REPLY(PC_IP, "set ts_rate=900000001", "err bad-value ts_rate");
+	REPLY(PC_IP, "set synth_fs=96000", "err bad-value synth_fs");
+	REPLY(PC_IP, "set port=6000 ts_rate=x", "err bad-value ts_rate");
+	EQU("set is all or nothing", 5004, ctl.cfg.port);
+	REPLY(PC_IP, "set port=6000 format=rtx ts_rate=20000000 rtx_mbps=100 delay_ms=250 "
+	      "synth_fs=44100 source=pl",
+	      "ok set port=6000 format=rtx source=pl ts_rate=20000000 rtx_mbps=100 delay_ms=250 "
+	      "synth_fs=44100");
+	REPLY(PC_IP, "set source=synth", "ok set port=6000 format=rtx source=synth ts_rate=20000000 "
+	      "rtx_mbps=100 delay_ms=250 synth_fs=44100");
+	REPLY(PC_IP, "nack 5", "err idle");
+	REPLY(PC_IP, "start", "ok start 192.168.1.10:6000 rtx");
+	EQU("start uses set format", CFG_FMT_RTX, st_fmt);
+	REPLY(PC_IP, "start 7000 ts", "ok start 192.168.1.10:7000 ts");
+	EQU("start format arg", CFG_FMT_TS, st_fmt);
+	EQU("start port arg", 7000, st_port);
+	EQU("start args don't change the settings", 6000, ctl.cfg.port);
+	REPLY(PC_IP, "nack 5", "err not-rtx");
+	REPLY(PC_IP, "start test", "ok start 192.168.1.10:6000 test");
+	REPLY(PC_IP, "start rtx", "ok start 192.168.1.10:6000 rtx");
+	REPLY(PC_IP, "start ts 7000", "err bad-port");
+	REPLY(PC_IP, "start rtx rtx", "err bad-format");
+	REPLY(PC_IP, "start 7000 mp4", "err bad-format");
+	REPLY(PC_IP, "start 7000 rtx", "ok start 192.168.1.10:7000 rtx");
+	REPLY(PC_IP + 1, "nack 5", "err not-owner");
+	nack_calls = 0;
+	REPLY(PC_IP, "nack 5", "ok nack queued=1 expired=0");
+	EQU("nack first", 5, nack_first);
+	EQU("nack default count", 1, nack_count);
+	REPLY(PC_IP, "nack 4294967295 3", "ok nack queued=3 expired=0");
+	EQU("nack 32-bit first", 0xFFFFFFFFu, nack_first);
+	REPLY(PC_IP, "nack 10 2 20 500 30 0", "ok nack queued=102 expired=400");
+	EQU("nack ranges (count 0 skipped)", 4, nack_calls);
+	REPLY(PC_IP, "nack 10 2 20", "err bad-request");
+	REPLY(PC_IP, "nack x", "err bad-request");
+	REPLY(PC_IP, "nack", "err bad-request");
+	REPLY(PC_IP, "nack 1 1 2 1 3 1 4 1 5 1 6 1 7 1 8 1 9 1 10 1 11 1 12 1 13 1 14 1 15 1 16 1 17 1",
+	      "err bad-request");
+	now += 4900;
+	REPLY(PC_IP, "nack 1", "ok nack queued=1 expired=0");
+	now += 4900;
+	EQU("a nack counts as keepalive", 0, ctrl_poll(&ctl, now));
+	REPLY(PC_IP, "stop", "ok stop");
 }
 
 static void inet_tests(void)
@@ -196,7 +264,7 @@ static void inet_tests(void)
 	nt.tx = cap_tx;
 	nt.udp_rx = udp_rx;
 	nt.udp_csum_hw = 0;
-	static const struct ctrl_ops ops = { 0, s_start, s_stop, s_status };
+	static const struct ctrl_ops ops = { 0, s_start, s_stop, s_status, s_nack };
 	ctrl_init(&ctl, &ops);
 	now = 5000;
 

@@ -9,6 +9,7 @@
 
 int fails, checks;
 void net_tests(void);
+void ts_tests(void);
 
 #define FMT(...) do {                                                          \
 	char want[256], got[256];                                                  \
@@ -90,6 +91,7 @@ int main(void)
 	}
 
 	net_tests();
+	ts_tests();
 
 	printf("pump host test: %d checks, %d failures\n", checks, fails);
 	return fails != 0;

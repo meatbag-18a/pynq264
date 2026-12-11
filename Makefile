@@ -5,7 +5,8 @@
 #   make <top>      one of them, e.g. make hdmi_passthrough_top
 #   make memtest    bare-metal DDR test for CPU0 (jtag/bringup.sh ddr)
 #   make pump       bare-metal application sw/pump -> build/pump/pump.{elf,bin} (jtag/bringup.sh pump)
-#   make pump-test  host-side unit test of sw/pump's pure code: printf, clocks, network logic
+#   make pump-test  host-side tests of sw/pump: printf, clocks, network logic, TS/302M mux (vs a
+#                   Python model and ffmpeg), rtx window/NACKs, UDP loopback with injected loss
 #   make uboot      U-Boot SPL + proper from pynq/src/u-boot (jtag/bringup.sh spl)
 #   make sdimage    SD boot (SPL-only, boot/README.md): build/sdimage/sd.img (MBR + 64 MiB FAT32)
 #                   and build/sdimage/boot/{boot.bin,u-boot.img}; u-boot.img is a FIT of pump.bin
@@ -62,11 +63,27 @@ build/pump/pump.bin: build/pump/pump.elf
 	arm-none-eabi-objcopy -O binary $< $@
 	@arm-none-eabi-size $<
 	@ls -l $@
-PUMP_PURE = sw/pump/fmt.c sw/pump/clk.c sw/pump/util.c sw/pump/inet.c sw/pump/mii.c sw/pump/ctrl.c
+PUMP_PURE = sw/pump/fmt.c sw/pump/clk.c sw/pump/util.c sw/pump/inet.c sw/pump/mii.c sw/pump/ctrl.c \
+	sw/pump/ts.c sw/pump/s302m.c sw/pump/mux.c sw/pump/rtx.c sw/pump/tss.c sw/pump/synth.c \
+	sw/pump/capture.c
+PUMP_HOST_CC = cc -std=c11 -O2 -Wall -Wextra -Werror -DPUMP_HOST -Isw/pump -Ibuild/pump
+# Unit tests, then the host build of the stream side (pumphost): TS files checked by
+# check_ts.py (and ffmpeg if installed), and the UDP loopback test of both formats with
+# injected loss (test/loopback.sh).
 pump-test:
 	@mkdir -p build/pump
 	python3 sw/pump/test/gen_vectors.py build/pump/vectors.h
-	cc -std=c11 -O2 -Wall -Wextra -Werror -Isw/pump -Ibuild/pump -o build/pump/host_test \
-		sw/pump/test/host_test.c sw/pump/test/net_test.c $(PUMP_PURE)
+	python3 sw/pump/test/ts_model.py --ffmpeg-check build/pump/ts_vectors.h
+	$(PUMP_HOST_CC) -o build/pump/host_test sw/pump/test/host_test.c sw/pump/test/net_test.c \
+		sw/pump/test/ts_test.c $(PUMP_PURE)
 	build/pump/host_test
+	$(PUMP_HOST_CC) -o build/pump/pumphost sw/pump/test/pumphost.c $(PUMP_PURE)
+	build/pump/pumphost file build/pump/t48.ts --seconds 10 --fs 48000
+	python3 sw/pump/test/check_ts.py build/pump/t48.ts --rate 4000000 --min-seconds 9.9 --ffmpeg
+	build/pump/pumphost file build/pump/t44.ts --seconds 5 --fs 44100 --rate 20000000 \
+		--start90 8589800000
+	python3 sw/pump/test/check_ts.py build/pump/t44.ts --rate 20000000 --min-seconds 4.9 --ffmpeg
+	build/pump/pumphost file build/pump/t32.ts --seconds 5 --fs 32000 --rate 3500000 --delay 40
+	python3 sw/pump/test/check_ts.py build/pump/t32.ts --rate 3500000 --min-seconds 4.9 --ffmpeg
+	sw/pump/test/loopback.sh build/pump
 FORCE:
