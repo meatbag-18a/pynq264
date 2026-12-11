@@ -13,6 +13,7 @@
 | `stress.py` | Randomised stress run of the Verilator model: random sizes, content, per-frame QP 0–51, input gaps/stalls; every frame must finish and be conformant. Failures kept in `build/h264/stress/<run>/fail/` |
 | `cocotb/` | Block-level cocotb tests of fork entities under GHDL (`cocotb/run.py [bench]`). `cavlc`: `h264cavlc` vs the independent reference model `cavlc_model.py`: the HH-1 sequence, isolated blocks, randomised back-to-back/gapped stress (`CAVLC_BLOCKS`, `CAVLC_SEED`); `dctransform0`/`dctransform1`: `h264dctransform` with `TOGETHER` 0/1 vs the 2x2 Hadamard model, READYO/burst protocol, two 2x2s in flight, reset (`DCT_SETS`, `DCT_SEED`) |
 | `run.py` | Clip → padded YUV → encode at several QPs → SPS/PPS + slices → ffmpeg conformance (decode with no warnings; unfiltered decode == encoder reconstruction) → PSNR/SSIM, bitrate, CLK2/MB; optional x264 Baseline curves |
+| `regress.py` | Regression runner: corpus + synthetic sources, QPs 0–51, seeded plan; conformance (no ffmpeg output, decode == reconstruction every frame, tb exit 0, frame counts) is a hard failure. Quick mode (minutes) / full mode (hours). Profiles `old`/`new`, A/B of two models, fault injection. Results in `build/h264/regress/<name>/` |
 
 ```bash
 source pynq/env.sh
@@ -25,3 +26,33 @@ sim/hardh264/stress.py --mbs 10000000         # stress run (~4 h on 2 cores)
 
 Outputs go to `build/h264/runs/<name>/` (`results.json`, `hh_qpNN/stream.264`).
 Results and findings: `docs/phases/06-results.md`.
+
+## Regression (`regress.py`)
+
+```bash
+sim/hardh264/regress.py --quick                  # every change: 54 cases, all 52 QPs, ~2-5 min
+sim/hardh264/regress.py --full --plan-only       # full plan + estimate (8 sources x 52 QPs x 10 frames 1080p, ~16 h)
+sim/hardh264/regress.py --full                   # start it yourself
+sim/hardh264/regress.py --quick --ab build/h264/vl/tb.prev   # A/B: streams, recon, FRAME lines must be equal
+sim/hardh264/regress.py --qp 0,51 --clips noisy,csgo --max-cases 2   # subsets (also --only REGEX)
+```
+
+- The plan (seeded by `--seed`) and its estimated time (620k CLK2/s,
+  900 CLK2/MB, on a free machine) are printed first. Encodes run under
+  `nice -n 19`, one at a time unless `-j N`.
+- Per case: `tb` exit 0 (3 = watchdog), one FRAME line and one slice per
+  frame, header + slices decode with `ffmpeg -v error -xerror` printing
+  nothing, and every decoded frame equals the reconstruction byte for byte.
+  Failing cases are kept in `fail/<case>/` with `in.yuv`, the outputs and
+  `repro.sh`; the exit code is 1.
+- `--profile old` (default): intra core, all IDR, recon check decoded with
+  `-skip_loop_filter all` (PSNR from the normal decode). `--profile new`:
+  header from `h264hdr.py W H --num-ref-frames 1 --deblocking-off` (flags
+  to be added with the new core, Phase 6b R1), plain decode,
+  `TB_IDR_INTERVAL=10`, 3 frames per quick case, 30 per full case.
+  Override with `--hdr-cmd 'CMD {w} {h}'`, `--decode-flags`,
+  `--idr-interval`, `--frames`.
+- Model interface: the `tb.cpp` CLI; sequence control via the environment
+  (`TB_IDR_INTERVAL`, plus `TB_SEED`, `TB_GAP_MAX` via `--gap-max`).
+- `--inject-fault byte|recon|hang|dropframe|extra` damages each case's
+  result to show the checks fire (every kind must report FAIL).
