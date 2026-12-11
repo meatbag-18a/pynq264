@@ -8,11 +8,12 @@
 // dcY.
 //
 // Unit (one set at a time):
-//   take set -> forward 4x4 Hadamard, (v + 1) >> 1 (4 cycles, two butterflies)
+//   take set -> forward 4x4 Hadamard, (v + 1) >> 1 (8 cycles, one butterfly;
+//      A2, 2026-12-11: was two butterflies with indexed operands, 4 cycles)
 //   -> Q transaction: 4 rows into the quantiser (M_LQ, blk 24); the level
 //      rows also go to the coefficient output (needs 4 credits, the arbiter
 //      checks that)
-//   -> collect the 4 level rows -> inverse Hadamard f = H c H (4 cycles)
+//   -> collect the 4 level rows -> inverse Hadamard f = H c H (8 cycles)
 //   -> D transaction (only when the previous dcY has been used up): 4 rows
 //      through the quantiser in pass-through mode and the luma DC dequant
 //      (M_LD) -> dcY regs (raster by block position x + 4y), dcy_valid.
@@ -103,47 +104,45 @@ module s2_ldc (
     assign req_q = st == S_RQ;
     assign p_we  = gnt && (st == S_RQ || st == S_RD);
     assign p_done = p_we && row == 2'd3;
-    assign p_x = {h[4*row+3][17:0], h[4*row+2][17:0], h[4*row+1][17:0], h[4*row][17:0]};
+    assign p_x = {h[3][17:0], h[2][17:0], h[1][17:0], h[0][17:0]};      // row 0 (rows rotate)
     assign p_tag = {st == S_RQ ? M_LQ : M_LD, 5'd24, row, u_m6, u_q6, u_inter, 1'b0, u_gen};
 
-    // two 4-point butterflies, used twice per pass (columns, then rows)
-    reg  [1:0] hc;                  // 0 or 2: first of the two columns/rows
+    // One 4-point butterfly on fixed operands: column 0 (column pass) or
+    // row 0 (row pass) of h (element x + 4y at h[x + 4y]). Each pass is 4
+    // cycles: the matrix shifts one column left (column pass) or one row up
+    // (row pass) per cycle and the butterfly's output enters as the last
+    // column / row, so after 4 cycles every vector is transformed and back
+    // in place. The Q / D transactions send row 0 and rotate the rows; the
+    // quantiser's level rows (in row order) shift in as row 3.
+    reg  [1:0] hc;                  // step of the pass
+    wire       hcol = st == S_H1 || st == S_I1;
     wire       hrow = st == S_H2 || st == S_I2;
     wire       rnd = st == S_H2;    // encoder forward: (v + 1) >> 1 after the row pass
-    reg  [31:0] ix;                 // butterfly b, input k: index of h at ix[4(4b + k) +: 4]
-    reg  [159:0] ov;                // outputs, same order, 20 bit each
-    reg  signed [19:0] s01, s23, d01, d23, o;
-    integer bf, k2;
-    always @* begin
-        for (bf = 0; bf < 2; bf = bf + 1) begin
-            for (k2 = 0; k2 < 4; k2 = k2 + 1)
-                ix[4*(4*bf + k2) +: 4] = hrow ? 4*(hc + bf) + k2 : 4*k2 + hc + bf;
-            s01 = h[ix[4*(4*bf) +: 4]] + h[ix[4*(4*bf + 1) +: 4]];
-            s23 = h[ix[4*(4*bf + 2) +: 4]] + h[ix[4*(4*bf + 3) +: 4]];
-            d01 = h[ix[4*(4*bf) +: 4]] - h[ix[4*(4*bf + 1) +: 4]];
-            d23 = h[ix[4*(4*bf + 2) +: 4]] - h[ix[4*(4*bf + 3) +: 4]];
-            for (k2 = 0; k2 < 4; k2 = k2 + 1) begin
-                o = k2 == 0 ? s01 + s23 : k2 == 1 ? s01 - s23 : k2 == 2 ? d01 - d23 : d01 + d23;
-                ov[20*(4*bf + k2) +: 20] = rnd ? (o + 20'sd1) >>> 1 : o;
-            end
-        end
-    end
+    wire signed [19:0] b0 = h[0];
+    wire signed [19:0] b1 = hrow ? h[1] : h[4];
+    wire signed [19:0] b2 = hrow ? h[2] : h[8];
+    wire signed [19:0] b3 = hrow ? h[3] : h[12];
+    wire signed [19:0] s01 = b0 + b1, s23 = b2 + b3, d01 = b0 - b1, d23 = b2 - b3;
+    wire signed [19:0] o0 = s01 + s23, o1 = s01 - s23, o2 = d01 - d23, o3 = d01 + d23;
+    wire signed [19:0] ov [0:3];
+    assign ov[0] = rnd ? (o0 + 20'sd1) >>> 1 : o0;
+    assign ov[1] = rnd ? (o1 + 20'sd1) >>> 1 : o1;
+    assign ov[2] = rnd ? (o2 + 20'sd1) >>> 1 : o2;
+    assign ov[3] = rnd ? (o3 + 20'sd1) >>> 1 : o3;
+    wire       qe_row = st == S_WL && qe_v && qe_tag[19:17] == M_LQ;
     always @(posedge clk) begin
         if (rst) begin
             st <= S_IDLE; clr_tog <= 1'b0; dcy_set_tog <= 1'b0; dcy_gen <= 1'b0; row <= 2'd0; hc <= 2'd0;
         end else case (st)
             S_IDLE:
                 if (coll_full) begin
-                    for (i2 = 0; i2 < 16; i2 = i2 + 1) h[i2] <= c[i2];
                     clr_tog <= ~clr_tog;
                     u_m6 <= set_m6; u_q6 <= set_q6; u_inter <= set_inter; u_gen <= set_gen;
                     st <= S_H1;
                 end
             S_H1, S_H2, S_I1, S_I2: begin   // H m H, H rows 1 1 1 1 / 1 1 -1 -1 / 1 -1 -1 1 / 1 -1 1 -1
-                for (j2 = 0; j2 < 8; j2 = j2 + 1)
-                    h[ix[4*j2 +: 4]] <= $signed(ov[20*j2 +: 20]);
-                hc <= hc + 2'd2;
-                if (hc == 2'd2)
+                hc <= hc + 2'd1;
+                if (hc == 2'd3)
                     st <= st == S_H1 ? S_H2 : st == S_H2 ? S_RQ : st == S_I1 ? S_I2 : S_RD;
             end
             S_RQ, S_RD:
@@ -152,11 +151,7 @@ module s2_ldc (
                     if (row == 2'd3) st <= st == S_RQ ? S_WL : S_WD;
                 end
             S_WL:
-                if (qe_v && qe_tag[19:17] == M_LQ) begin
-                    for (j2 = 0; j2 < 4; j2 = j2 + 1)
-                        h[4*qe_tag[11:10] + j2] <= {{2{qe_val[18*j2 + 17]}}, qe_val[18*j2 +: 18]};
-                    if (qe_tag[11:10] == 2'd3) st <= S_I1;
-                end
+                if (qe_row && qe_tag[11:10] == 2'd3) st <= S_I1;
             S_WD:
                 if (dq_v && dq_tag[19:17] == M_LD) begin
                     for (j2 = 0; j2 < 4; j2 = j2 + 1)
@@ -169,5 +164,21 @@ module s2_ldc (
                 end
             default: st <= S_IDLE;
         endcase
+        // the matrix
+        if (st == S_IDLE && coll_full)
+            for (i2 = 0; i2 < 16; i2 = i2 + 1) h[i2] <= c[i2];
+        else if (hcol)
+            for (i2 = 0; i2 < 16; i2 = i2 + 1)
+                h[i2] <= i2 % 4 == 3 ? ov[i2 / 4] : h[(i2 + 1) % 16];
+        else if (hrow || p_we || qe_row)
+            for (i2 = 0; i2 < 16; i2 = i2 + 1)
+                if (i2 < 12)
+                    h[i2] <= h[i2 + 4];
+                else if (hrow)
+                    h[i2] <= ov[i2 - 12];
+                else if (p_we)
+                    h[i2] <= h[i2 - 12];
+                else
+                    h[i2] <= {{2{qe_val[18*(i2 - 12) + 17]}}, qe_val[18*(i2 - 12) +: 18]};
     end
 endmodule

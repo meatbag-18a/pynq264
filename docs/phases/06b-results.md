@@ -1736,3 +1736,75 @@ QP 12) **2/2**, the six 1080p frames conformant (ffmpeg silent, decode
 == recon). The final `s1_intra` (explicit row enables, recurrence fix)
 was re-checked with `intra`, `core`, the `PM` variant and the Verilator
 runs of the A1 + A2 build below.
+
+### A2: 4-wide luma DC Hadamard (`s2_ldc`)
+
+- **Was:** two 4-point butterflies whose 8 operands were picked from the
+  16 matrix registers by index (16:1 muxes), 4 cycles per 2-D Hadamard.
+- **Now:** one butterfly on fixed operands, column 0 (column pass) or
+  row 0 (row pass). The matrix shifts one column left / one row up per
+  cycle and the butterfly output enters as the last column / row, so
+  each pass is 4 cycles and every vector ends up in place: **8 cycles
+  per Hadamard** (+4), twice per I16 set (forward, inverse): **+8 cycles
+  of I16 DC latency**. The Q / D transactions send row 0 and rotate the
+  rows; the level rows from the quantiser (in row order) shift in as
+  row 3. Same arithmetic, bit-exact.
+
+**Headroom check first (the user's condition):**
+- Bench: `s2_ipred` I16 **125.6 → 133.7** cycles/MB (steady), I4x4
+  112.7 unchanged; `s2_xform` I16 wavefront order 136.6 → 145.3, random
+  order 177.2 → 180.9; I4x4 and P unchanged; **L = 18 unchanged** (15 in
+  `s2_xform`). `intra` bench, I16-heavy: S1 records every 135.3 → 143.1
+  cycles.
+- 1080p, Verilator (`build/h264/vl_core_area`), every frame
+  conformant, bytes identical to the step-8/9 data:
+
+| frames (steps 8–9 data) | before | A1 + A2 |
+|---|---|---|
+| the four closest to 204 (vhs_old_town QP 4, I / P) | 194.4 / 195.5 | 194.4 / 195.5 |
+| noisy QP 4 (already over 204, ~670 Mb/s) | 205.8 / 206.7 | 205.8 / 206.7 |
+| vhs_old_town QP 12, noisy QP 12, crowd_run QP 4 (I / P) | 171.4 / 172.1, 180.0 / 181.0, 169.6 / 168.1 | unchanged |
+| noisy QP 20 (I / P) | 145.2 / 146.0 | 145.3 / 146.0 |
+| crowd_run QP 12, old_town QP 12 (I / P) | 135.6 / 133.6, 135.3 / 132.5 | 136.1 / 134.1, 137.8 / 135.0 |
+| all-intra QP 38, 3 frames: crowd_run, old_town, minecraft (worst frame) | 126.8, 126.5, 135.1 | 129.9, 130.9, 138.7 |
+| all-intra QP 20 (worst frame) | 121.3, 122.2, 125.3 | 122.3, 125.4, 127.5 |
+| static (graphics frame 0) QP 26, I | 125.3 | 133.2 |
+| frame 0 QP 12 / 28: crowd_run, old_town, minecraft | 135.6 / 122.7, 135.3 / 122.2, 131.1 / 127.8 | 136.1 / 124.4, 137.8 / 125.8, 133.0 / 130.5 |
+
+- **No frame crosses 204.** The frames near 204 are bitstream-bound
+  (S3) and do not move; I16-rich frames gain 1–8 cycles/MB, the worst
+  at ≤ 1,100 bits/MB is now 138.7 (was 135.1). The steps-8/9 statement
+  "≤ 204 up to ~2,400 bits/MB" stands.
+
+**Area:** `s2_ldc` alone 1,276 → **809** logic LUT (−467), FF 937 →
+936, depth 14 → 12. `s2_xform` (flat, with `s2_ldc`) 6,105 → **5,473**
+logic LUT (−632, more than the unit alone: the old index muxes also
+cost logic at the boundary), FF 3,081 → 3,080, LUT-RAM 486 unchanged,
+depth 48 unchanged (the `s2_quant` path).
+
+**Verification (A2):** cocotb `s2_xform` 6/6, `s2_ipred` 5/5, `intra`
+4/4, `core` 8/8, `p_s1` 2/2; `s2_broken.py` 5/5 variants caught. On
+the final RTL (A1 commit + A2, built from a clean snapshot: the working
+tree also held another task's uncommitted `h264_cavlc.v` / `s2_inv.v`
+edits), Verilator `build/h264/vl_core_area`: `regress.py --quick
+--profile new` **54/54**, 300-frame small-size runs **2/2**, 1080p frame
+0 runs and the headroom frames above conformant (ffmpeg silent, decode
+== recon) with the cycles in the table. The `intra` and `core` benches
+were re-run on the final `s1_intra` (4/4, 8/8; `S1_BROKEN_PM` caught).
+
+### A1 + A2: the core (per-block sums, as in step 8)
+
+| | logic LUT | LUT-RAM (LUT-eq) | LUT + LUT-RAM | FF | BRAM36 | DSP |
+|---|---:|---:|---:|---:|---:|---:|
+| step 8 | 27,904 | 3,012 | 30,916 (58.1 %) | 20,625 | 48 | 25 |
+| A1 + A2 (+ the `s1_intra` recurrence fix) | **27,450** (51.6 %) | **1,692** | **29,142** (54.8 %) | 21,009 | **55.5** | 25 |
+| Δ | −454 | −1,320 | **−1,774** | +384 | +7.5 | 0 |
+
+Without the recurrence fix (A1 + A2 alone): 27,194 + 1,692 = 28,886
+(−2,030).
+
+Still over the ~50 % target in yosys LUTs; the P&R LUT-site count
+decides (step 8 item stays open). L = 18; cycles/MB unchanged except
+I16 MBs (+8 in S2). Depth proxy: `s2_ldc` 14 → 12 (the 16:1 operand
+muxes of P&R family 3 are gone), `s1_intra` 21 → 17, `s2_ipred` 14,
+`p_s1` 13, `s2_xform` 48 (unchanged, `s2_quant`).

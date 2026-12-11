@@ -1,0 +1,303 @@
+
+10. Printing statistics.
+
+=== $paramod$0e7f43ebf0259fe0c21616be972c5fd207daf8d0\s2_fifo ===
+
+        +----------Local Count, excluding submodules.
+        | 
+       95 wires
+      269 wire bits
+       10 public wires
+      174 public wire bits
+        8 ports
+      164 port bits
+       47 cells
+        6   CARRY4
+       14   FDRE
+        2   INV
+        7   LUT2
+        3   LUT3
+        1   LUT4
+        1   LUT5
+       13   RAM32M
+
+=== $paramod$29a6ec16d1afa1735849caa078f7068fb8d2bdf0\s2_fifo ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      100 wires
+      280 wire bits
+       10 public wires
+      180 public wire bits
+        8 ports
+      170 port bits
+       48 cells
+        6   CARRY4
+       14   FDRE
+        2   INV
+        7   LUT2
+        3   LUT3
+        1   LUT4
+        1   LUT5
+       14   RAM32M
+
+=== $paramod$2d6e0cacc1566947d43eb3522230f2a6f87ccfaf\s2_fifo ===
+
+        +----------Local Count, excluding submodules.
+        | 
+       91 wires
+      366 wire bits
+       10 public wires
+      280 public wire bits
+        8 ports
+      274 port bits
+       43 cells
+        3   CARRY4
+        8   FDRE
+        2   INV
+        5   LUT2
+        1   LUT3
+        1   LUT4
+       23   RAM32M
+
+=== $paramod\s2_cdc\DCBLK=5'11001 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      529 wires
+     1504 wire bits
+       49 public wires
+      651 public wire bits
+       27 ports
+      405 port bits
+      543 cells
+       30   CARRY4
+      248   FDRE
+        3   INV
+       82   LUT2
+       25   LUT3
+       17   LUT4
+      106   LUT5
+       32   LUT6
+
+=== $paramod\s2_cdc\DCBLK=5'11010 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      529 wires
+     1504 wire bits
+       49 public wires
+      651 public wire bits
+       27 ports
+      405 port bits
+      543 cells
+       30   CARRY4
+      248   FDRE
+        3   INV
+       82   LUT2
+       25   LUT3
+       17   LUT4
+      106   LUT5
+       32   LUT6
+
+=== s2_fwd ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     1997 wires
+     3442 wire bits
+       63 public wires
+      818 public wire bits
+       21 ports
+      237 port bits
+     1579 cells
+      170   CARRY4
+      493   FDRE
+        1   FDSE
+        4   INV
+      411   LUT2
+      235   LUT3
+       50   LUT4
+      172   LUT5
+       43   LUT6
+        1 submodules
+        1   $paramod$29a6ec16d1afa1735849caa078f7068fb8d2bdf0\s2_fifo
+
+=== s2_inv ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     4252 wires
+     7473 wire bits
+       78 public wires
+     1554 public wire bits
+       27 ports
+      775 port bits
+     3055 cells
+      344   CARRY4
+      753   FDRE
+        7   INV
+        4   LUT1
+     1036   LUT2
+      241   LUT3
+      151   LUT4
+      213   LUT5
+      227   LUT6
+        8   MUXF7
+        3   MUXF8
+       24   RAM32M
+       44   RAM64M
+
+=== s2_ldc ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     1243 wires
+     3663 wire bits
+       92 public wires
+     1586 public wire bits
+       27 ports
+      647 port bits
+     1836 cells
+       61   CARRY4
+      936   FDRE
+        2   INV
+      141   LUT2
+      155   LUT3
+       68   LUT4
+      398   LUT5
+       47   LUT6
+       19   MUXF7
+        9   MUXF8
+
+=== s2_qarb ===
+
+        +----------Local Count, excluding submodules.
+        | 
+       17 wires
+       50 wire bits
+        8 public wires
+       23 public wire bits
+        7 ports
+       19 port bits
+       18 cells
+        5   FDRE
+        4   LUT2
+        5   LUT3
+        2   LUT5
+        2   LUT6
+
+=== s2_quant ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     1299 wires
+     3554 wire bits
+       47 public wires
+      711 public wire bits
+       13 ports
+      295 port bits
+     1412 cells
+       72   CARRY4
+        8   DSP48E1
+      307   FDRE
+        2   FDSE
+       54   INV
+      132   LUT2
+      353   LUT3
+       67   LUT4
+      280   LUT5
+      122   LUT6
+       15   SRL16E
+
+=== s2_xform ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      565 wires
+     2851 wire bits
+       97 public wires
+     1938 public wire bits
+       21 ports
+      295 port bits
+      684 cells
+        1   BUFG
+       11   CARRY4
+       64   FDRE
+       82   IBUF
+       15   INV
+       46   LUT2
+       57   LUT3
+       29   LUT4
+      165   LUT5
+        1   LUT6
+      213   OBUF
+        9 submodules
+        1   $paramod$0e7f43ebf0259fe0c21616be972c5fd207daf8d0\s2_fifo
+        1   $paramod$2d6e0cacc1566947d43eb3522230f2a6f87ccfaf\s2_fifo
+        1   $paramod\s2_cdc\DCBLK=5'11001
+        1   $paramod\s2_cdc\DCBLK=5'11010
+        1   s2_fwd
+        1   s2_inv
+        1   s2_ldc
+        1   s2_qarb
+        1   s2_quant
+
+=== design hierarchy ===
+
+        +----------Count including submodules.
+        | 
+     9808 s2_xform
+       47 $paramod$0e7f43ebf0259fe0c21616be972c5fd207daf8d0\s2_fifo
+       43 $paramod$2d6e0cacc1566947d43eb3522230f2a6f87ccfaf\s2_fifo
+      543 $paramod\s2_cdc\DCBLK=5'11001
+      543 $paramod\s2_cdc\DCBLK=5'11010
+     1579 s2_fwd
+       48   $paramod$29a6ec16d1afa1735849caa078f7068fb8d2bdf0\s2_fifo
+     3055 s2_inv
+     1836 s2_ldc
+       18 s2_qarb
+     1412 s2_quant
+
+        +----------Count including submodules.
+        | 
+    10717 wires
+    24956 wire bits
+      513 public wires
+     8566 public wire bits
+      194 ports
+     3686 port bits
+        - memories
+        - memory bits
+        - processes
+     9808 cells
+        1   BUFG
+      733   CARRY4
+        8   DSP48E1
+     3090   FDRE
+        3   FDSE
+       82   IBUF
+       94   INV
+        4   LUT1
+     1953   LUT2
+     1103   LUT3
+      402   LUT4
+     1444   LUT5
+      506   LUT6
+       27   MUXF7
+       12   MUXF8
+      213   OBUF
+       74   RAM32M
+       44   RAM64M
+       15   SRL16E
+        9 submodules
+        1   $paramod$0e7f43ebf0259fe0c21616be972c5fd207daf8d0\s2_fifo
+        1   $paramod$2d6e0cacc1566947d43eb3522230f2a6f87ccfaf\s2_fifo
+        1   $paramod\s2_cdc\DCBLK=5'11001
+        1   $paramod\s2_cdc\DCBLK=5'11010
+        1   s2_fwd
+        1   s2_inv
+        1   s2_ldc
+        1   s2_qarb
+        1   s2_quant
+

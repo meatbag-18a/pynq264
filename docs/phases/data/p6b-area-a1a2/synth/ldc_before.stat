@@ -1,0 +1,26 @@
+
+3. Printing statistics.
+
+=== s2_ldc ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     2132 wires
+     5317 wire bits
+       92 public wires
+     1586 public wire bits
+       27 ports
+      647 port bits
+     2984 cells
+        1   BUFG
+      121   CARRY4
+      937   FDRE
+      227   IBUF
+        2   INV
+      277   LUT2
+      171   LUT3
+      129   LUT4
+      406   LUT5
+      293   LUT6
+      420   OBUF
+
