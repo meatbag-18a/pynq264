@@ -10,6 +10,10 @@
 #                                   (make memtest first; ~6 min per pass)
 #   jtag/bringup.sh spl             U-Boot SPL from OCM, then U-Boot proper from DDR; the console
 #                                   is /dev/ttyUSB1 (make uboot first; tools/serialsh.py watch)
+#   jtag/bringup.sh pump            ps7_init with DDR, then sw/pump (make pump) from DDR at
+#                                   0x04000000 on CPU0; it prints on /dev/ttyUSB1
+#   jtag/bringup.sh pump spl        the same through U-Boot SPL (SPL runs ps7_init, parks at
+#                                   0x04000000; pump.bin replaces U-Boot proper there)
 #
 # openFPGALoader and OpenOCD share FTDI channel A, so they run one after the other. CPU0 is
 # left halted between steps (the PS keeps its clocks and the PL its configuration).
@@ -55,6 +59,18 @@ spl)
 	"${OCD[@]}" -f jtag/spl.tcl -c "init; spl_run $PWD/$U/spl/u-boot-spl.bin; sleep 3000; \
 		spl_uboot $PWD/$U/u-boot-dtb.bin; shutdown" 2>&1 | grep -a --line-buffered -E 'SPL|U-Boot|stopped|Error'
 	;;
+pump)
+	make -s pump >/dev/null
+	P=$PWD/build/pump/pump.bin
+	if [[ ${2:-} == spl ]]; then
+		[[ -f $U/spl/u-boot-spl.bin ]] || make uboot
+		"${OCD[@]}" -f jtag/spl.tcl -c "init; spl_run $PWD/$U/spl/u-boot-spl.bin; sleep 3000; \
+			spl_uboot $P 0x04000000; shutdown" 2>&1 | grep -a --line-buffered -E 'SPL|started|stopped|Error'
+	else
+		"${OCD[@]}" -f jtag/ddr.tcl -f jtag/spl.tcl -f jtag/pump.tcl -c "init; pump_run $P; shutdown" 2>&1 |
+			grep -a --line-buffered -E 'DDRC|pump|Error'
+	fi
+	;;
 *)
-	sed -n '2,15p' "$0"; exit 1 ;;
+	sed -n '2,19p' "$0"; exit 1 ;;
 esac

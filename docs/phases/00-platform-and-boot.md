@@ -15,7 +15,8 @@ HDMI needs, before any real RTL is written.
 spike's bitstream side is done; board facts, PS7/GP0, DDR and U-Boot over
 JTAG were proven on this board by the sibling project audio-mechanic and
 their files copied here (2026-12-10, [board notes](../board/pynq-z1.md));
-SD boot and networking are open. Phases 1-3 load
+SD boot and networking are open; the `sw/pump` bare-metal skeleton builds
+but has not run on the board yet. Phases 1-3 load
 bitstreams over JTAG and need no boot chain
 ([00-results.md](00-results.md)).
 
@@ -115,6 +116,13 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
 ## 5. Bare-metal networking
 - [ ] UART "hello" from `sw/pump/` (startup code, MMU/caches, GIC; no
   vendor BSP).
+  - [x] Skeleton written and building (2026-12-10): `make pump` (warning-free,
+    9.8 KB `pump.bin`, linked for DDR at 0x04000000), `make pump-test` (host
+    test of the printf core and the clock/baud arithmetic against the
+    ps7_init values) passes; `jtag/bringup.sh pump` / `pump spl` loaders
+    ([sw/pump/README.md](../../sw/pump/README.md), [00-results.md](00-results.md)).
+  - [ ] **Hardware pending:** run `jtag/bringup.sh pump` (and `pump spl`) on the
+    board and see the banner and both self-test PASS lines on UART0.
 - [ ] GEM0 + RTL8211E bring-up over MDIO: link at 1000 Mb/s, RGMII clock
   delays correct.
 - [ ] ARP + ICMP echo at 192.168.1.254 → `ping` from the PC.

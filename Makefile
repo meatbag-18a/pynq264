@@ -4,6 +4,8 @@
 #   make bits       every HDMI/PS7 bitstream -> build/hdmi/<top>/<top>.bit
 #   make <top>      one of them, e.g. make hdmi_passthrough_top
 #   make memtest    bare-metal DDR test for CPU0 (jtag/bringup.sh ddr)
+#   make pump       bare-metal application sw/pump -> build/pump/pump.{elf,bin} (jtag/bringup.sh pump)
+#   make pump-test  host-side unit test of sw/pump's printf and clock/baud arithmetic
 #   make uboot      U-Boot SPL + proper from pynq/src/u-boot (jtag/bringup.sh spl)
 #   make ps7tcl     build/jtag/ps7_init.tcl from the vendored ps7_init
 # hdmi_rx_top (Phase 2 DVI re-encode) misses timing since the DRP change and is not in `bits`
@@ -11,7 +13,7 @@
 TOPS = hdmi_tx_top hdmi_tx_720p_top \
        hdmi_passthrough_top ps7_gate_top spike_top
 
-.PHONY: sim bits $(TOPS) hdmi_rx_top memtest uboot ps7tcl
+.PHONY: sim bits $(TOPS) hdmi_rx_top memtest pump pump-test uboot ps7tcl FORCE
 sim:
 	sim/hdmi/run.py
 bits: $(TOPS)
@@ -33,3 +35,27 @@ build/memtest/memtest.bin: sw/memtest/start.S sw/memtest/memtest.c sw/memtest/me
 	$(MT_CC) $(MT_CFLAGS) -T sw/memtest/memtest.ld -o build/memtest/memtest.elf sw/memtest/start.S sw/memtest/memtest.c
 	arm-none-eabi-objcopy -O binary build/memtest/memtest.elf $@
 	@ls -l $@
+
+# Bare-metal application (sw/pump), linked for DDR at 0x04000000 (sw/pump/README.md). Same
+# flags as memtest plus NEON/VFP (enabled in start.S before any C) and libgcc for division.
+# The build id (git describe) is baked into the banner; id.txt changes only when it does.
+PUMP_CFLAGS = $(MT_CFLAGS) -mfpu=neon -mfloat-abi=hard -g
+PUMP_SRC = $(wildcard sw/pump/*.S sw/pump/*.c)
+PUMP_ID := $(shell git describe --always --dirty --abbrev=12 2>/dev/null || echo unknown)
+pump: build/pump/pump.bin
+build/pump/id.txt: FORCE
+	@mkdir -p $(@D)
+	@echo '$(PUMP_ID)' | cmp -s - $@ || echo '$(PUMP_ID)' > $@
+build/pump/pump.elf: $(PUMP_SRC) $(wildcard sw/pump/*.h) sw/pump/pump.ld build/pump/id.txt
+	$(MT_CC) $(PUMP_CFLAGS) -DBUILD_ID='"$(PUMP_ID)"' -DBUILD_DATE='"'"$$(date -u +%Y-%m-%dT%H:%MZ)"'"' \
+		-T sw/pump/pump.ld -Wl,-Map=build/pump/pump.map -Wl,--build-id=none -o $@ $(PUMP_SRC) -lgcc
+build/pump/pump.bin: build/pump/pump.elf
+	arm-none-eabi-objcopy -O binary $< $@
+	@arm-none-eabi-size $<
+	@ls -l $@
+pump-test:
+	@mkdir -p build/pump
+	cc -std=c11 -O2 -Wall -Wextra -Werror -Isw/pump -o build/pump/host_test \
+		sw/pump/test/host_test.c sw/pump/fmt.c sw/pump/clk.c
+	build/pump/host_test
+FORCE:

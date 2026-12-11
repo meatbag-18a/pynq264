@@ -102,3 +102,24 @@ make memtest && jtag/bringup.sh ddr 1         # MEMTEST PASS (~6 min per pass)
 python3 tools/serialsh.py watch 40 &          # console on /dev/ttyUSB1
 make uboot && jtag/bringup.sh spl             # SPL banner, then U-Boot v2026.10, Zynq> prompt
 ```
+
+## sw/pump bare-metal skeleton (2026-12-10, builds; not yet run on the board)
+
+`sw/pump/` ([README](../../sw/pump/README.md)): startup (`start.S`: vectors, CPU1 parked,
+per-mode stacks, VFP/NEON, BSS), flat MMU table with DDR write-back cached, PL/peripherals
+strongly ordered/device, L1 + PL310 L2 and range maintenance for DMA, GIC + IRQ dispatch, global
+timer (clock/delays) + private timer (1 kHz tick), UART0 at 115200 with a tiny printf. No vendor
+BSP; `arm-none-eabi-gcc` 14.2 with `-Wall -Wextra`, warning-free.
+
+- **Load/entry address 0x04000000** (U-Boot's `CONFIG_TEXT_BASE` / `CONFIG_SYS_UBOOT_START`):
+  the SPL jumps there in JTAG "boot from RAM" mode and places a "U-Boot" payload there from SD,
+  so pump.bin can replace U-Boot proper on both paths; over JTAG it is a plain DDR address above
+  the OCM/SCU-filter hole. pump remaps OCM high and sets the SCU filter to 0 itself.
+- **Clocks** are computed at run time from the SLCR (ps7_init values: CPU 650 MHz, CPU_3x2x
+  325 MHz, UART ref 100 MHz); the UART divisor search gives CD 124 / BDIV 6 = 115207 baud, the
+  same as ps7_init (`make pump-test`, 37 checks, also printf vs libc).
+- Size: 9.8 KB `pump.bin`; image incl. BSS, MMU table and stacks 0x04000000-0x04019800.
+- Board commands: `jtag/bringup.sh pump` (OpenOCD ps7_init + DDR, load, `cpu_clean`, jump) or
+  `jtag/bringup.sh pump spl` (through U-Boot SPL), with `tools/serialsh.py watch` on
+  /dev/ttyUSB1. Expected output and pass criteria: the README. **Not run yet.**
+
