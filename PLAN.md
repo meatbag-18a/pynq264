@@ -63,27 +63,26 @@ Revision history:
 
 ## 3. Capture mode A: H.264 (main recording path)
 
-### Encoder: hardh264
-- Source: hardh264 by Zexia, BSD-style licence, VHDL, 2008
-  (sourceforge `hardh264`, GitHub mirror `bcattle/hardh264`).
-- Per its manual:
-  - Baseline profile, progressive only, CAVLC.
-  - Intra 4×4 and intra 8×8 chroma, but only a subset of modes, chosen by
-    SAD.
-  - Simple P-frame inter prediction.
-  - About 1 pixel per clock, designed for ≤ 60 MHz (512 double-rate clocks
-    per macroblock).
-  - About 3,200 slices on a Spartan-3.
-- 1080p30 = 62.2 Mpixel/s. On the 7020 that means ~65–100 MHz with
-  1 pixel/clock: a plausible target, but **unverified** (Phase 6).
-- Unknowns to settle in Phase 6:
-  - motion search range and sub-pixel support;
-  - whether a deblocking filter is included (if not, signal
-    `disable_deblocking_filter_idc = 1`);
-  - the highest bitrate CAVLC sustains at low QP (whatever it reaches, up to
-    240 Mb/s, is accepted; no extra work to raise it);
-  - input format (raster vs macroblock order);
-  - how cleanly it synthesises through GHDL + Yosys + openXC7.
+### Encoder: new mode A core (Phase 6b), informed by hardh264
+- [docs/h264-core.md](docs/h264-core.md); Verilog, one 100 MHz clock, 4
+  samples per cycle; one core, one slice per frame. Baseline, CAVLC with
+  K = 2 levels per cycle. hardh264 (fork in `vendor/hardh264`) stays as a
+  reference and source of algorithms only.
+- Intra 4×4 (V/H/DC) + Intra 16×16 (4 modes) + chroma DC/H/V/plane;
+  P_16x16 + P_Skip, one reference, predictive integer ME (even MVs,
+  ±32 × ±16, ±2 refinement), SAD + λ·bits.
+- **Deblocking off** (`disable_deblocking_filter_idc = 1`); the filter is a
+  Phase 9 option.
+- Reference and reconstructed frames MB-tiled in DDR (384 B per MB) behind
+  the core's reference-store channels (refill reads, recon writes); a
+  3-MB-row window cache inside the core. Input via DDR, read in MB order
+  at the core's pace.
+- As built (docs/phases/06b-results.md): ≤ ~135 cycles/MB up to 1,100
+  bits/MB for I and P pictures, ≤ 204 up to ~2,400 bits/MB (1080p60
+  headroom); conformant on the corpus (decoder == reconstruction, every
+  frame). yosys after the area pass: ~27.5k logic LUT + ~1.7k LUT-eq
+  LUT-RAM, ~21k FF, ~56 BRAM36, 25 DSP. **Timing closure at 100 MHz is in
+  progress** (first P&R: 57.65 MHz after placement, routing congested).
 
 ### Pipeline (1080p30)
 1. **Frame-rate selection:** inputs ≤ 30 fps are encoded every frame. 50 or
@@ -106,10 +105,11 @@ Revision history:
    3.1 MB per frame) into an input frame buffer in DDR; the core reads it
    back in MB order at its own pace. ~3 BRAM36 instead of a ~23-BRAM36
    16-line buffer; +~187 MB/s of DDR at 30 encoded frames/s.
-4. **H.264 core** (Phase 6b, [docs/h264-core.md](docs/h264-core.md)) with
-   the reference/reconstructed frames MB-tiled in DDR via `S_AXI_HP` and a
-   search-window cache. One 100 MHz clock; the exit criterion is 1080p30,
-   but the core is **built with headroom for 1080p60** (Phase 11).
+4. **H.264 core** (Phase 6b, [docs/h264-core.md](docs/h264-core.md)), a
+   single core with deblocking off; reference store MB-tiled in DDR via
+   `S_AXI_HP` (two channels: window refill reads, recon writes), window
+   cache inside the core. One 100 MHz clock; the exit criterion is
+   1080p30, but the core is **built with headroom for 1080p60** (Phase 11).
 5. **Bitstream writer:** NAL units (Annex B) into a DDR ring, plus per-frame
    size/type records into an index FIFO.
 6. **PS:**
@@ -158,12 +158,11 @@ Revision history:
   average. Phase 6 measures whether CAVLC keeps up.
 
 ### Expected quality
-hardh264 has a limited mode search and simple motion estimation, so it needs
-noticeably more bitrate than x264 for the same quality. The 240 Mb/s ceiling
-is roughly 5–12× what x264 needs for good 1080p30, which should give very
-high quality even from a basic encoder. Phase 6 measures this:
-PSNR/SSIM/VMAF versus bitrate against x264 `-profile baseline`, on desktop,
-game and film/VHS clips.
+Measured in Phase 6b (docs/phases/06b-results.md, steps 8–9): BD-rate
+(PSNR-Y) versus x264 `-profile baseline` is about **+12 % all-intra** and
+about **+100 % at IDR-10**; the P-frame gap is the motion search (±2-pel
+refinement, even MVs only; see the quality TODOs). At up to 240 Mb/s this
+is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
 
 ### Optional later items (nice to have)
 - **SATD cost** (Hadamard-transformed differences) for mode decisions
@@ -193,7 +192,12 @@ game and film/VHS clips.
   transaction, bounded liveness, for `s2_qarb`, the S3 packer input
   arbiter, the I4x4 wavefront scheduler and the core scheduler. Until then
   these rest on the cocotb benches with protocol checkers and
-  broken-variant tests. Needed for the Phase 6b exit criteria.
+  broken-variant tests. **Not a Phase 6b exit criterion** (user,
+  2026-12-11).
+- **Long randomised stress of the new core** (Phase 6b exit item "no hang
+  in ≥ 10⁸ macroblocks"; user, 2026-12-11: TODO list). `regress.py` /
+  `tb_core` with random gaps, NAL back-pressure and slow memory, random
+  QP, I and P frames; multi-hour, so run on a quiet machine.
 
 ### Later TODOs (HDMI)
 - **Cold-start HPD** (2026-12-11, user: later). Board powered on with the
@@ -226,6 +230,10 @@ game and film/VHS clips.
   add a coarse search (e.g. a few long-range or global-MV candidates, a
   coarse ring, or a subsampled pre-search). S1 has room for ~5 more
   4-cycle candidates before 1080p60 gets tight.
+- **Odd integer MVs with bilinear chroma MC** (Phase 6b step 7; not an
+  exit criterion, user 2026-12-11). `p_refwin` already has an `EVEN=0`
+  general aligner; needs the bilinear chroma interpolation in MC and the
+  16-point refinement ring. Then half/quarter-pel luma (stretch).
 
 ### Recording on the PC
 Use `mirrorctl` (§4a). The stream is also playable live with
@@ -456,14 +464,15 @@ and `TMDS_33` at 742.5 MHz.
 | HDMI TX / repeater | 1k | 0 | 0 |
 | Data islands + audio | 2k | 2 | 0 |
 | Mode A: colour conversion + MB-tiled write to DDR | 1–2k | ~3 | 6–9 |
-| Mode A: H.264 core + frame-store DMA + window caches | 17.5–23k (docs/h264-core.md §6) | 33–45 | ~10 |
+| Mode A: H.264 core as synthesised (yosys, after A1/A2; P&R pending) | ~27.5k + 1.7k LUT-RAM | ~56 | 25 |
 | Mode B: 4× JPEG-LS + tiler | 12–25k | 10–20 | 0–8 |
 | DDR rings, index FIFOs, AXI, regs | 3–5k | 8–16 | 0 |
-| **Both modes together** | **~39–61k of 53k** | **~57–88 of 140** | **≤ 30** |
+| **Both modes together** | **~52–69k of 53k: does not fit → two bitstreams** | **~80–110 of 140** | **≤ 40** |
 
-- Mode A alone and Mode B alone each fit comfortably.
-- Both modes together may fit, so the single-bitstream option needs real
-  numbers from Phase 6/8.
+- Mode A alone fits; its first P&R placed the core in ~60 % of the LUT
+  sites (Phase 6b step 8, before the A1/A2 area pass). Mode B alone fits.
+- Both modes together do not fit: two bitstreams (decision 2026-12-11).
+  Mode B (JPEG-LS) is parked for now (user, 2026-12-11).
 - DDR bandwidth for mode A at 1080p30 is ~0.4 GB/s (MB-tiled reference
   read + recon write ~0.19, input frame write + read ~0.19, bitstream
   0.03), ~0.8 GB/s at 1080p60; within the ~1.3 GB/s usable.
@@ -582,5 +591,15 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   before the command and the stream port after `start`/`record`; a sample-
   rate change mid-recording starts a new file (`name-2.mkv`, …); a video
   stream, when present, is copied into the MKV.
+
+- Mode A core size (2026-12-11, user): the "≤ ~50 % of the LUTs" limit
+  for the one-core decision above is **relaxed**. It was a proxy for
+  "small enough to place and route"; the real goal is that the core fits
+  and closes timing at 100 MHz on the XC7Z020-1.
+- Mode A + mode B (2026-12-11): **two bitstreams**; mode B (JPEG-LS) is
+  parked for now (user).
+- Phase 6b exit (2026-12-11, user): formal proofs of the arbiters and
+  schedulers are **not** an exit criterion (TODO list); the long stress
+  run, odd MVs and the coarse search are on the TODO list too.
 
 No open questions at the moment.

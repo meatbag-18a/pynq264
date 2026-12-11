@@ -6,8 +6,9 @@ CLK2/MB, with upstream bugs; see [06-results.md](06-results.md) and
 - **P frames** with simple motion estimation: the equivalent of the
   held-back hardh264 inter component, with a somewhat larger search;
 - **Intra 16×16** and the matching chroma modes;
-- **one core that encodes 1080p30 by itself**, one slice per frame, up to
-  ~50 % of the device's LUTs;
+- **one core that encodes 1080p30 by itself**, one slice per frame, that
+  fits and closes timing at 100 MHz (the earlier "up to ~50 % of the
+  LUTs" is relaxed: user, 2026-12-11);
 - **all upstream bugs fixed, and no deadlock possible.**
 
 Still simulation first: everything is verified in Verilator/GHDL against
@@ -404,6 +405,9 @@ fixes in with tests before the rework.
 - [ ] ≤ ~50 % LUTs (≈ 26k), BRAM and DSP use reported. Note whether
   mode A + mode B still fit together (PLAN.md §9); otherwise the
   two-bitstream fallback applies.
+  - **2026-12-11 (user): the 50 % target is relaxed.** The goal is that
+    the core fits and closes timing; resources are still reported. Mode A
+    + mode B: two bitstreams, mode B parked (PLAN.md §9, §13).
   - **Open, and over the limit in yosys.** Per-block `synth_xilinx`
     (the whole-core flat run's memory precondition did not hold):
     - 27,904 logic LUT (52.5 %) + 3,012 LUT-eq of LUT-RAM/SRL;
@@ -458,10 +462,12 @@ fixes in with tests before the rework.
   Long sequences (300 frames, IDR 10) at small sizes; 1080p as short
   smoke runs.
 - **No hang in ≥ 10⁸ macroblocks** of randomised stress with random
-  back-pressure. Formal proofs of the scheduler/arbiters pass. All
-  `repro.sh` cases report ok.
-- Synthesis + place-and-route for the XC7Z020-1 at ≥ 100 MHz in ≤ ~50 % of
-  the LUTs.
+  back-pressure (on the PLAN.md TODO list, 2026-12-11). All `repro.sh`
+  cases report ok. (Formal proofs of the scheduler/arbiters: no longer an
+  exit criterion, PLAN.md TODO list; user 2026-12-11.)
+- Synthesis + place-and-route for the XC7Z020-1 at ≥ 100 MHz; the design
+  fits the device (the "≤ ~50 % of the LUTs" target is relaxed, user
+  2026-12-11).
 - Quality versus x264 Baseline recorded on the corpus.
 
 **Rough total: 20–30 weeks of focused work.** Steps 2 and 3 can overlap;
