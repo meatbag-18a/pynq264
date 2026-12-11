@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Verilator model of the new intra core (rtl/h264/h264_core.v)
+# Build the Verilator model of the new core (rtl/h264/h264_core.v, intra + P)
 # with sim/h264/verilator/tb_core.cpp, straight from the RTL (no yosys
 # netlist, unlike sim/hardh264/build.sh), with the SIM checkers compiled in.
 # Run from anywhere, after `source pynq/env.sh`:
@@ -20,6 +20,8 @@ SRC=(
 	rtl/h264/s2/s2_fifo.v rtl/h264/s2/s2_qarb.v rtl/h264/s2/s2_fwd.v rtl/h264/s2/s2_quant.v
 	rtl/h264/s2/s2_ldc.v rtl/h264/s2/s2_cdc.v rtl/h264/s2/s2_inv.v rtl/h264/s2/s2_xform.v
 	rtl/h264/s2/s2_ipred.v
+	rtl/h264/p/p_mvpred.v rtl/h264/p/p_me.v rtl/h264/p/p_pdec.v rtl/h264/p/p_mc.v rtl/h264/p/p_s1.v
+	rtl/h264/p/p_refwin.v rtl/h264/p/p_recwr.v
 	rtl/h264/h264_coefbuf.v
 	rtl/h264/h264_slicehdr.v rtl/h264/h264_mbwriter.v rtl/h264/h264_coef_feed.v rtl/h264/h264_cavlc.v
 	rtl/h264/h264_pack_arb.v rtl/h264/h264_packer.v

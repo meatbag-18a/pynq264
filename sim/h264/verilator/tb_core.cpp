@@ -1,6 +1,6 @@
-// Verilator testbench for rtl/h264/h264_core.v (new mode A core, intra
-// only; Phase 6b R4). Drop-in for sim/hardh264/verilator/tb.cpp under
-// sim/hardh264/regress.py --profile new. Not yet built or run.
+// Verilator testbench for rtl/h264/h264_core.v (new mode A core; Phase 6b
+// R4, Track P phase 2: P slices). Drop-in for sim/hardh264/verilator/tb.cpp
+// under sim/hardh264/regress.py --profile new.
 //
 // Usage: tb_core WIDTH HEIGHT NFRAMES QP FEEDDELAY in.yuv out.264 rec.yuv
 //   WIDTH, HEIGHT: multiples of 16; WIDTH <= 1920 (the MB writer's
@@ -21,11 +21,21 @@
 //               so decode order = output order and nothing else is needed)
 //   idr_pic_id  number of IDRs before this one, mod 2^16 (consecutive IDRs
 //               differ, as 7.4.3 requires)
-//   slice_type  I: the intra-only core codes every frame as an I slice; the
-//               non-IDR frames are plain I slices (nal_unit_type 1).
+//   slice_type  P for every non-IDR frame (TB_P=0: I slices only)
+//   ref_base / rec_base  ping-pong between two MB-tiled picture buffers of
+//               the memory model: frame f writes REF[f mod 2] and reads
+//               REF[(f + 1) mod 2] (refstore.AddrMap.bases)
+//
+// Reference store (spec 4.2): a memory model on both channels, after
+// sim/h264/refmem.py: read requests accepted with < 4 outstanding (and
+// TB_MEM_READY probability), data in order after a random latency
+// (TB_MEM_LAT_MIN..MAX cycles, default 10..60) with random rd_valid gaps
+// (TB_MEM_GAP, default 0.1); write requests / beats accepted with
+// TB_MEM_READY probability (default 0.9); poison: reading a 384-B tile not
+// written since the last IDR exits with code 4.
 //
 // Output lines (stdout):
-//   FRAME n=<f> bytes=<NAL bytes> cycles=<start..done> clk2=<same> qp=<qp> idr=<0|1>
+//   FRAME n=<f> bytes=<NAL bytes> cycles=<start..done> clk2=<same> qp=<qp> idr=<0|1> p=<0|1>
 //     clk2= repeats cycles= (the core has one clock) so regress.py's
 //     clk2 parsing works unchanged; its "CLK2/MB" columns are cycles/MB.
 //   STAT n=<f> bits=.. mbs=.. max_mb_cycles=.. (the core's status registers)
@@ -39,11 +49,13 @@
 //   TB_SEED=n          seed for the options below
 //   TB_GAP_MAX=n       random idle cycles (0..n) before half of the input
 //                      groups of 4 beats, a long stall (up to 50 n) before ~1 %
-//   TB_BP=p            NAL and recon back-pressure: nal_ready / rec_ready low
-//                      with probability p (0..1) each cycle, independently
+//   TB_BP=p            NAL back-pressure: nal_ready low with probability p
+//                      (0..1) each cycle
 //   TB_QP_RANDOM=1     random QP per frame
 //   TB_IDR_INTERVAL=n  IDR period (default 10)
 //   TB_WD_LIMIT=n      the core's wd_limit (default 150000; 0 = off)
+//   TB_P=0             I slices only (default 1: non-IDR frames are P)
+//   TB_MEM_LAT_MIN / TB_MEM_LAT_MAX / TB_MEM_GAP / TB_MEM_READY: memory model
 //   TB_VERBOSE=1       a line per MB record into S3 (debug)
 
 #include "Vh264_core.h"
@@ -52,6 +64,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <deque>
 #include <memory>
 #include <random>
 #include <vector>
@@ -71,13 +85,25 @@ public:
 		if (const char *e = getenv("TB_IDR_INTERVAL")) idr_interval = atoi(e);
 		if (const char *e = getenv("TB_WD_LIMIT")) wd_limit = strtoul(e, nullptr, 0);
 		if (const char *e = getenv("TB_VERBOSE")) verbose = atoi(e) != 0;
+		if (const char *e = getenv("TB_P")) p_slices = atoi(e) != 0;
+		if (const char *e = getenv("TB_MEM_LAT_MIN")) lat_min = atoi(e);
+		if (const char *e = getenv("TB_MEM_LAT_MAX")) lat_max = atoi(e);
+		if (const char *e = getenv("TB_MEM_GAP")) mem_gap = atof(e);
+		if (const char *e = getenv("TB_MEM_READY")) mem_ready = atof(e);
+		if (lat_max < lat_min) lat_max = lat_min;
 		if (idr_interval < 1) idr_interval = 1;
+		frame_bytes = ((size_t)384 * mbw * mbh + 4095) / 4096 * 4096;
+		mem.assign(2 * frame_bytes, 0);
+		written.assign(2 * frame_bytes / 384 + 1, 0);
 		m->clk = 0;
 		m->rst = 1;
 		m->start = 0;
 		m->pix_valid = 0;
 		m->nal_ready = 1;
-		m->rec_ready = 1;
+		m->rd_req_ready = 0;
+		m->rd_valid = 0;
+		m->wr_req_ready = 0;
+		m->wr_ready = 0;
 		m->eval();
 		for (int i = 0; i < 8; i++) tick();
 		m->rst = 0;
@@ -96,6 +122,17 @@ private:
 		m->clk = 0;
 		m->eval();
 		cyc++;
+	}
+	// memory model: drive this cycle's ready / read data (before eval)
+	void mem_drive();
+	// ... and take the transfers the core makes at the coming edge (after eval)
+	bool mem_sample();
+	// one cycle with only the memory model active (waits)
+	void idle_tick() {
+		mem_drive();
+		m->eval();
+		if (mem_sample()) last_activity = cyc + 1;
+		tick();
 	}
 	int gap() {
 		if (gap_max <= 0) return 0;
@@ -125,7 +162,96 @@ private:
 	std::vector<Beat> beats;
 	std::vector<uint8_t> yr, ur, vr;
 	long rec_beats = 0;
+	// reference store model
+	bool p_slices = true;
+	int lat_min = 10, lat_max = 60;
+	double mem_gap = 0.1, mem_ready = 0.9;
+	size_t frame_bytes = 0;
+	std::vector<uint8_t> mem;
+	std::vector<uint8_t> written;       // per 384-B tile: written since the last IDR
+	struct Rd { uint64_t due; uint32_t addr; int beats, idx; };
+	std::deque<Rd> rq;
+	struct Wr { uint32_t addr; int beats, idx; };
+	std::deque<Wr> wq;
+	bool d_rd_req_ready = false, d_rd_valid = false, d_wr_req_ready = false, d_wr_ready = false;
+	long rd_tiles = 0, wr_tiles = 0;
 };
+
+void Bench::mem_drive() {
+	d_rd_req_ready = rq.size() < 4 && (mem_ready >= 1 || coin(mem_ready));
+	d_rd_valid = !rq.empty() && cyc >= rq.front().due && !coin(mem_gap);
+	m->rd_req_ready = d_rd_req_ready;
+	m->rd_valid = d_rd_valid;
+	if (d_rd_valid) {
+		const Rd &r = rq.front();
+		uint64_t d;
+		memcpy(&d, &mem[r.addr + 8 * r.idx], 8);
+		m->rd_data = d;
+		m->rd_last = r.idx == r.beats - 1;
+	} else {
+		m->rd_last = 0;
+	}
+	d_wr_req_ready = mem_ready >= 1 || coin(mem_ready);
+	d_wr_ready = mem_ready >= 1 || coin(mem_ready);
+	m->wr_req_ready = d_wr_req_ready;
+	m->wr_ready = d_wr_ready;
+}
+
+bool Bench::mem_sample() {
+	bool act = false;
+	if (d_rd_valid && m->rd_ready) {
+		Rd &r = rq.front();
+		if (++r.idx == r.beats) rq.pop_front();
+		act = true;
+	}
+	if (m->rd_req_valid && d_rd_req_ready) {
+		uint32_t a = m->rd_req_addr;
+		int beats = m->rd_req_len + 1;
+		if (a % 8 || (size_t)a + 8 * beats > mem.size()) {
+			fprintf(stderr, "ERROR: read request out of range: %#x len %d\n", a, beats);
+			exit(4);
+		}
+		for (uint32_t t = a / 384; t <= (a + 8 * beats - 1) / 384; t++)
+			if (!written[t]) {
+				fprintf(stderr, "ERROR: poison: read of tile %#x never written (cycle %llu)\n", t * 384,
+				        (unsigned long long)cyc);
+				exit(4);
+			}
+		std::uniform_int_distribution<int> lat(lat_min, lat_max);
+		rq.push_back({cyc + 1 + lat(rng), a, beats, 0});
+		rd_tiles++;
+	}
+	if (m->wr_valid && d_wr_ready) {
+		if (wq.empty()) {
+			fprintf(stderr, "ERROR: write data before its request\n");
+			exit(4);
+		}
+		Wr &w = wq.front();
+		uint64_t d = m->wr_data;
+		memcpy(&mem[w.addr + 8 * w.idx], &d, 8);
+		bool last = ++w.idx == w.beats;
+		if ((bool)m->wr_last != last) {
+			fprintf(stderr, "ERROR: wr_last wrong at beat %d of %#x\n", w.idx - 1, w.addr);
+			exit(4);
+		}
+		if (last) {
+			for (uint32_t t = w.addr / 384; t <= (w.addr + 8 * w.beats - 1) / 384; t++) written[t] = 1;
+			wq.pop_front();
+			wr_tiles++;
+		}
+		act = true;
+	}
+	if (m->wr_req_valid && d_wr_req_ready) {
+		uint32_t a = m->wr_req_addr;
+		int beats = m->wr_req_len + 1;
+		if (a % 8 || (size_t)a + 8 * beats > mem.size()) {
+			fprintf(stderr, "ERROR: write request out of range: %#x len %d\n", a, beats);
+			exit(4);
+		}
+		wq.push_back({a, beats, 0});
+	}
+	return act;
+}
 
 static uint32_t pack(const uint8_t *p) {
 	return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -184,11 +310,14 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 	bool idr = f % idr_interval == 0;
 	if (idr) frame_num = 0;
 	int idr_pic_id = idr ? idr_count++ : 0;
+	bool p = p_slices && !idr;
+	uint32_t ref_base = (uint32_t)(((f + 1) & 1) * frame_bytes), rec_base = (uint32_t)((f & 1) * frame_bytes);
+	if (idr) std::fill(written.begin(), written.end(), 0);   // nothing before an IDR may be read
 
 	// wait for idle, then one start pulse
 	m->eval();
 	while (m->busy) {
-		tick();
+		idle_tick();
 		if (cyc - last_activity > WATCHDOG) {
 			fprintf(stderr, "WATCHDOG: core busy before frame %d at cycle %llu\n", f, (unsigned long long)cyc);
 			exit(3);
@@ -197,14 +326,15 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 	m->mb_width = mbw;
 	m->mb_height = mbh;
 	m->qp = qp_;
-	m->slice_type = 0;
+	m->slice_type = p;
+	m->ref_base = ref_base;
+	m->rec_base = rec_base;
 	m->idr = idr;
 	m->frame_num = frame_num & 15;
 	m->idr_pic_id = idr_pic_id & 0xffff;
 	m->wd_limit = wd_limit & 0xffffff;
 	m->start = 1;
-	m->eval();
-	tick();
+	idle_tick();
 	m->start = 0;
 	uint64_t t0 = cyc;
 	last_activity = cyc;
@@ -224,12 +354,13 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 			m->pix_eol = beats[bi].eol;
 		}
 		m->nal_ready = !coin(bp);
-		m->rec_ready = !coin(bp);
+		mem_drive();
 		m->eval();
 		// transfers at this edge (sampled before it)
 		bool pix_x = pv && m->pix_ready;
 		bool nal_x = m->nal_valid && m->nal_ready;
-		bool rec_x = m->rec_valid && m->rec_ready;
+		bool rec_x = m->rec_valid;      // a monitor of the recon blocks p_recwr takes
+		bool mem_x = mem_sample();
 		if (nal_x) {
 			uint32_t d = m->nal_data;
 			for (int k = 0; k < 4; k++)
@@ -248,7 +379,7 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 		} else if (wait > 0 && !pv) {
 			wait--;
 		}
-		if (pix_x || nal_x || rec_x) last_activity = cyc;
+		if (pix_x || nal_x || rec_x || mem_x) last_activity = cyc;
 		if (dn) done = true;
 		if (cyc - last_activity > WATCHDOG) {
 			fprintf(stderr, "WATCHDOG: no input, NAL or recon transfer for %llu cycles at cycle %llu"
@@ -278,8 +409,8 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 	fwrite(yr.data(), 1, yr.size(), rec);
 	fwrite(ur.data(), 1, ur.size(), rec);
 	fwrite(vr.data(), 1, vr.size(), rec);
-	printf("FRAME n=%d bytes=%ld cycles=%llu clk2=%llu qp=%d idr=%d\n", f, bytes,
-	       (unsigned long long)cycles, (unsigned long long)cycles, qp_, (int)idr);
+	printf("FRAME n=%d bytes=%ld cycles=%llu clk2=%llu qp=%d idr=%d p=%d\n", f, bytes,
+	       (unsigned long long)cycles, (unsigned long long)cycles, qp_, (int)idr, (int)p);
 	printf("STAT n=%d bits=%u mbs=%u intra=%u skip=%u core_cycles=%u max_mb_cycles=%u\n", f,
 	       (unsigned)m->st_bits, (unsigned)m->st_mb_count, (unsigned)m->st_intra_count,
 	       (unsigned)m->st_skip_count, (unsigned)m->st_cycles, (unsigned)m->st_max_mb_cycles);
@@ -290,13 +421,15 @@ void Bench::encode_frame(const uint8_t *yv, const uint8_t *uv, const uint8_t *vv
 void Bench::finish() {
 	m->pix_valid = 0;
 	m->nal_ready = 1;
-	m->rec_ready = 1;
 	for (int i = 0; i < 16; i++) {
+		mem_drive();
 		m->eval();
-		if (m->nal_valid || m->rec_valid) {
-			fprintf(stderr, "ERROR: output after the last frame's done\n");
+		if (m->nal_valid || m->rec_valid || m->rd_req_valid || m->wr_req_valid || m->wr_valid || !rq.empty()
+		    || !wq.empty()) {
+			fprintf(stderr, "ERROR: output or memory traffic after the last frame's done\n");
 			exit(4);
 		}
+		mem_sample();
 		tick();
 	}
 	check_errors("end");
