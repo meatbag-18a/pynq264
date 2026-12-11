@@ -24,9 +24,13 @@ after an AppVM reboot. No containers.
 | `ghdl` | `4422d603` = `v6.1.0` | GHDL built from source (mcode backend) with Debian's GNAT. Debian's ghdl 5.0.1 lacks the libghdl API the plugin needs, so don't install the Debian `ghdl` package as well |
 | `ghdl-yosys-plugin` | `c21051d6` (master, 2026-11-28) | VHDL front end for hardh264, built against the yosys and GHDL above (`yosys -m ghdl`) |
 | `u-boot` | `55084065` = `v2026.10` | SPL and boot chain. Only checked out here; the project Makefile will build it |
+| `sby` | `79fc9edd` = `v0.71` | SymbiYosys for `formal/`, tag matching the yosys pin. Pure Python: `make install PREFIX=opt`, run by the venv's python3 with `click==8.5.1` (pinned in `install.sh` and the lock). Debian trixie has no symbiyosys package |
+
+Formal solver: Debian `z3` (`debs.txt`); trixie has no yices2, so `.sby`
+engines use `smtbmc z3`. `yosys-smtbmc` comes from the yosys build.
 
 `install.sh build` runs in steps (yosys, prjxray, nextpnr, ghdl, plugin,
-pypkgs). Each step records the pins it was built from in `opt/.steps/`, so a
+pypkgs, sby). Each step records the pins it was built from in `opt/.steps/`, so a
 failed build resumes where it stopped, and a changed pin rebuilds only the
 steps that depend on it. It refuses to run if the yosys, nextpnr, prjxray or
 prjxray-db pins disagree with the hashes in the pinned toolchain-installer.
@@ -60,6 +64,6 @@ pynq/install.sh reclaim              # delete source checkouts after building, t
 - **Tested:** a full build succeeded (the GHDL steps after a
   fix). `yosys -m ghdl` synthesised a VHDL test design for xc7, and
   `nextpnr-xilinx`, `fasm2frames`, `xc7frames2bit` and cocotb 2.1.0 all
-  run.
+  run. `sby` v0.71 with z3 4.13.3 proves `formal/toy` (2026-12-11).
 - `/tmp` in this AppVM is a 1 GB RAM disk. Don't point large builds at it.
 - `mirrorctl` is built on the recording PC, not here, so Rust isn't pinned.

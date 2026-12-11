@@ -140,8 +140,11 @@ hardh264, rather than run several slice-parallel intra-only cores.
 - [ ] cocotb environment for block-level tests (CLAUDE.md: every RTL block
   gets a cocotb testbench). Started: `sim/hardh264/cocotb/run.py` (GHDL,
   cocotb 2.1.0 from `pynq/`), first bench `cavlc`.
-- [ ] Pin an SMT solver (e.g. Debian `yices2` or `z3`) and SymbiYosys in
-  `pynq/`; prove a toy property end to end.
+- [x] Pin an SMT solver (e.g. Debian `yices2` or `z3`) and SymbiYosys in
+  `pynq/`; prove a toy property end to end. Debian `z3` 4.13.3 (trixie has
+  no yices2) and `sby` v0.71 (submodule `pynq/src/sby`); `formal/toy`
+  proves a round-robin arbiter by k-induction and catches a broken variant.
+  Run with `formal/run.sh` (`formal/README.md`).
 
 ### 2. Upstream bug fixes on the current core (≈ 1–2 weeks)
 These give a correct intra-only baseline to compare against and lock the

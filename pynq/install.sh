@@ -22,7 +22,7 @@ REPO_DIR="$(cd "$PYNQ_DIR/.." && pwd)"
 SRC="$PYNQ_DIR/src"
 export INSTALL_PREFIX="$PYNQ_DIR/opt"
 STAMP="$INSTALL_PREFIX/.pins"
-SUBMODULES=(toolchain-installer yosys nextpnr prjxray prjxray-db ghdl ghdl-yosys-plugin u-boot)
+SUBMODULES=(toolchain-installer yosys nextpnr prjxray prjxray-db ghdl ghdl-yosys-plugin u-boot sby)
 # Commit for the yosys tag the openXC7 builder pins (YOSYS_HASH=v0.71).
 YOSYS_V071_COMMIT=b4c586fd37d0ec61bb38fc1a85fd6a2fde48fcd1
 
@@ -174,6 +174,19 @@ build_step_plugin() {
 	install -D -m644 "$SRC/ghdl-yosys-plugin/ghdl.so" "$INSTALL_PREFIX/share/yosys/plugins/ghdl.so"
 	"$INSTALL_PREFIX/bin/yosys" -q -m ghdl -p 'help ghdl' >/dev/null
 }
+# SymbiYosys (formal/): pure Python, installed into opt/ next to the pinned
+# yosys, whose yosys-smtbmc it drives. Debian trixie has no symbiyosys package
+# (and a Debian one would bring Debian's yosys), so it is a submodule pinned to
+# the sby tag that matches the yosys pin (v0.71). Its only non-stdlib Python
+# dependency is click, pinned here and installed into the toolchain venv,
+# whose python3 runs sby. The SMT solver (z3) comes from debs.txt.
+SBY_CLICK_VERSION=8.5.1
+build_step_sby() {
+	fetch_src sby
+	"$INSTALL_PREFIX/venv/bin/python3" -m pip install "click==$SBY_CLICK_VERSION"
+	make -C "$SRC/sby" install PREFIX="$INSTALL_PREFIX"
+	PATH="$INSTALL_PREFIX/venv/bin:$INSTALL_PREFIX/bin:$PATH" "$INSTALL_PREFIX/bin/sby" --help >/dev/null
+}
 build_step_pypkgs() { "$INSTALL_PREFIX/venv/bin/python3" -m pip install cocotb pytest; }
 
 # --------------------------------------------------------------- build
@@ -208,6 +221,7 @@ do_build() {
 	step ghdl    "$(pin ghdl)"                                   build_step_ghdl
 	step plugin  "$(pin ghdl-yosys-plugin) $(pin yosys) $(pin ghdl)" build_step_plugin
 	step pypkgs  "$pyc"                                          build_step_pypkgs
+	step sby     "$(pin sby) $(pin yosys) $SBY_CLICK_VERSION"     build_step_sby
 
 	write_environment
 	pins_fingerprint > "$STAMP"
@@ -227,7 +241,7 @@ do_reclaim() {
 	[[ -f "$STAMP" ]] || die "nothing built yet"
 	log "reclaim: removing source checkouts (pins stay recorded in git)"
 	local m
-	for m in yosys nextpnr prjxray prjxray-db ghdl ghdl-yosys-plugin; do
+	for m in yosys nextpnr prjxray prjxray-db ghdl ghdl-yosys-plugin sby; do
 		git -C "$REPO_DIR" submodule deinit -f "pynq/src/$m"
 	done
 }

@@ -27,6 +27,7 @@ HDMI video mirror on a **PYNQ-Z1** (Zynq XC7Z020):
 | `rtl/` | Verilog/SystemVerilog (Yosys-compatible) for the PL |
 | `constraints/` | PYNQ-Z1 pin and timing constraints (XDC subset that nextpnr-xilinx understands) |
 | `sim/` | cocotb testbenches, reference models (ffmpeg, CharLS, x264) |
+| `formal/` | SymbiYosys proofs (`formal/run.sh`); see `formal/README.md` |
 | `boot/` | U-Boot SPL configuration, device tree, SD-image assembly |
 | `sw/pump/` | Bare-metal Cortex-A9 application (GEM, UDP, MPEG-TS mux, rate control, control port) |
 | `sw/mirrorctl/` | PC tool (Rust) |

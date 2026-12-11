@@ -1,0 +1,2 @@
+# sby work directories (<job>_<task>/ next to each .sby file)
+/*/*_*/

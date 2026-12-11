@@ -1,0 +1,27 @@
+# Toy SymbiYosys job: proves the flow (pinned yosys + sby + z3) end to end.
+#   prove        k-induction: all assertions hold for every reachable state
+#   cover        the cover() statement is reachable (prints a trace)
+#   prove_broken same proof on the `BROKEN variant; expected to FAIL, so a
+#                plain `sby -f toy.sby` succeeds only if the bug is caught
+[tasks]
+prove
+cover
+prove_broken prove
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 8
+prove_broken: expect fail
+
+[engines]
+smtbmc z3
+
+[script]
+prove_broken: read -define BROKEN
+read -formal rr_arb2.v
+prep -top rr_arb2
+
+[files]
+rr_arb2.v

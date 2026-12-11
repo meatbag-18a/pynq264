@@ -42,6 +42,12 @@ gnat-14=14.2.0-19
 verilator=5.032-1+b2
 iverilog=12.0-2+b1
 
+# --- Formal verification (formal/, SymbiYosys from pynq/src/sby) ---
+# SMT solver for yosys-smtbmc. trixie has no yices2 (sby's usual default) and
+# no symbiyosys package; z3 is the solver in Debian, so .sby jobs use
+# `smtbmc z3`. (boolector exists but is a 2012 snapshot.)
+z3=4.13.3-1
+
 # --- Board access ---
 openfpgaloader=0.13.1-1
 openocd=0.12.0-3+b2

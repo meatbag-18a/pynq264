@@ -41,3 +41,8 @@
 [submodule "vendor/hardh264"]
 	path = vendor/hardh264
 	url = https://github.com/meatbag-18a/hardh264.git
+[submodule "pynq/src/sby"]
+	path = pynq/src/sby
+	url = https://github.com/YosysHQ/sby.git
+	shallow = true
+	ignore = dirty
