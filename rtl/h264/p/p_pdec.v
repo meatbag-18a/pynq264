@@ -2,6 +2,7 @@
 // P4), bit-exact with sim/h264/models/me.py decide_p_mb (after the search):
 //   1. forced skip: skip_ok (skip MV integer, even, in the search area; it
 //      was then evaluated first) and SAD(skip MV) <= SKIP_SAD_THR[QP]
+//      (Qstep/6)
 //      -> P16 with the skip MV;
 //   2. else intra if intra_cost_P < cost_P, strictly: s1_intra's chosen
 //      cost (I16 iff cost16 < cost4) plus the P-slice mb_type bits
@@ -45,22 +46,22 @@ module p_pdec #(
     output reg [MVW-1:0] mvdy,
     output reg         is_skip_mv
 );
-    function [12:0] skip_thr;       // int(256 * 0.625 * 2^(QP/6) / 8), me.SKIP_SAD_THR
+    function [13:0] skip_thr;       // int(256 * 0.625 * 2^(QP/6) / 6), me.SKIP_SAD_THR (Qstep/6, tuned 2026-12-11)
         input [5:0] q;
         case (q)
-            0: skip_thr = 20;    1: skip_thr = 22;    2: skip_thr = 25;    3: skip_thr = 28;
-            4: skip_thr = 31;    5: skip_thr = 35;    6: skip_thr = 40;    7: skip_thr = 44;
-            8: skip_thr = 50;    9: skip_thr = 56;    10: skip_thr = 63;   11: skip_thr = 71;
-            12: skip_thr = 80;   13: skip_thr = 89;   14: skip_thr = 100;  15: skip_thr = 113;
-            16: skip_thr = 126;  17: skip_thr = 142;  18: skip_thr = 160;  19: skip_thr = 179;
-            20: skip_thr = 201;  21: skip_thr = 226;  22: skip_thr = 253;  23: skip_thr = 285;
-            24: skip_thr = 320;  25: skip_thr = 359;  26: skip_thr = 403;  27: skip_thr = 452;
-            28: skip_thr = 507;  29: skip_thr = 570;  30: skip_thr = 640;  31: skip_thr = 718;
-            32: skip_thr = 806;  33: skip_thr = 905;  34: skip_thr = 1015; 35: skip_thr = 1140;
-            36: skip_thr = 1280; 37: skip_thr = 1436; 38: skip_thr = 1612; 39: skip_thr = 1810;
-            40: skip_thr = 2031; 41: skip_thr = 2280; 42: skip_thr = 2560; 43: skip_thr = 2873;
-            44: skip_thr = 3225; 45: skip_thr = 3620; 46: skip_thr = 4063; 47: skip_thr = 4561;
-            48: skip_thr = 5120; 49: skip_thr = 5747; 50: skip_thr = 6450; default: skip_thr = 7240;
+            0: skip_thr = 26;      1: skip_thr = 29;      2: skip_thr = 33;      3: skip_thr = 37;
+            4: skip_thr = 42;      5: skip_thr = 47;      6: skip_thr = 53;      7: skip_thr = 59;
+            8: skip_thr = 67;      9: skip_thr = 75;      10: skip_thr = 84;     11: skip_thr = 95;
+            12: skip_thr = 106;    13: skip_thr = 119;    14: skip_thr = 134;    15: skip_thr = 150;
+            16: skip_thr = 169;    17: skip_thr = 190;    18: skip_thr = 213;    19: skip_thr = 239;
+            20: skip_thr = 268;    21: skip_thr = 301;    22: skip_thr = 338;    23: skip_thr = 380;
+            24: skip_thr = 426;    25: skip_thr = 478;    26: skip_thr = 537;    27: skip_thr = 603;
+            28: skip_thr = 677;    29: skip_thr = 760;    30: skip_thr = 853;    31: skip_thr = 957;
+            32: skip_thr = 1075;   33: skip_thr = 1206;   34: skip_thr = 1354;   35: skip_thr = 1520;
+            36: skip_thr = 1706;   37: skip_thr = 1915;   38: skip_thr = 2150;   39: skip_thr = 2413;
+            40: skip_thr = 2709;   41: skip_thr = 3040;   42: skip_thr = 3413;   43: skip_thr = 3831;
+            44: skip_thr = 4300;   45: skip_thr = 4827;   46: skip_thr = 5418;   47: skip_thr = 6081;
+            48: skip_thr = 6826;   49: skip_thr = 7662;   50: skip_thr = 8601; default: skip_thr = 9654;
         endcase
     endfunction
 

@@ -26,6 +26,7 @@ ping-pong). P sequences (t6, t7) come from the model encoder
 records. recon is checked on the rec_* monitor (no back-pressure there:
 p_recwr's input).
 t5_watchdog: wd_limit 16 must drop a frame (err_watchdog); the next IDR is exact.
+t8_static: a frozen testsrc2 crop; P pictures 2.. must be >= 99 % P_Skip (st_skip_count).
 
 Select tests with COCOTB_TEST_FILTER; CORE_SEED sets the seed.
 """
@@ -121,13 +122,14 @@ class PSeqFrame(Frame):
         self.outs = None
 
 
-def p_sequence(r, mbw, mbh, n, qp, kind, kw=None, idr_interval=10, base=0x1000):
-    """Model I/P sequence (IDR every idr_interval) of check_pframes content,
-    with ping-pong reference buffers. -> [PSeqFrame]"""
+def p_sequence(r, mbw, mbh, n, qp, kind, kw=None, idr_interval=10, base=0x1000, srcs=None):
+    """Model I/P sequence (IDR every idr_interval) of check_pframes content
+    (or of the pictures srcs), with ping-pong reference buffers.
+    -> [PSeqFrame]"""
     mvctx, colmv = mvpred.MvContext(mbw, mbh), mvpred.ColMvStore(mbw * mbh)
     am = refstore.AddrMap(mbw, mbh, base=base)
     out, ref, fn, idrs = [], None, 0, 0
-    for i, src in enumerate(cp.content(kind, r, mbw, mbh, n, **(kw or {}))):
+    for i, src in enumerate(srcs if srcs is not None else cp.content(kind, r, mbw, mbh, n, **(kw or {}))):
         idr = i % idr_interval == 0
         if idr:
             fn = 0
@@ -433,6 +435,44 @@ async def t7_p_sequences(dut):
             await b.frame(f)
             b.check(f, f"{kind} {mbw}x{mbh} f{i}")
         ffmpeg_check(dut, frames)
+
+
+# t8_static: a crop of testsrc2 frame 0 (eval_6b.py's "static" source),
+# frozen. MB (x, y) of the crop = MB (STATIC_X + x, STATIC_Y + y) at 1080p.
+STATIC_X, STATIC_Y, STATIC_W, STATIC_H = 0, 28, 8, 4
+
+
+def testsrc2_crop(mbx, mby, mbw, mbh):
+    """Frame 0 of the 1080p testsrc2 (yuv420p), MB area (mbx, mby, mbw, mbh)."""
+    w, h = 16 * mbw, 16 * mbh
+    p = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30",
+                        "-frames:v", "1", "-vf", f"format=yuv420p,crop={w}:{h}:{16 * mbx}:{16 * mby}",
+                        "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], capture_output=True, check=True)
+    b = p.stdout
+    assert len(b) == w * h * 3 // 2, len(b)
+    return intra.Pic(mbw, mbh, b[:w * h], b[w * h:w * h * 5 // 4], b[w * h * 5 // 4:])
+
+
+@cocotb.test()
+async def t8_static(dut):
+    """Frozen desktop-like picture (testsrc2 frame 0, STATIC_* crop), QP 26,
+    IDR + 3 P: the P pictures from the second on must be >= 99 % P_Skip
+    (st_skip_count). With the untuned SKIP_SAD_THR (Qstep/8) flat areas
+    left with a small DC offset by the I picture were re-coded as intra
+    in every P picture (docs/phases/06b-results.md, static content)."""
+    r = random.Random(SEED + 7)
+    b = Bench(dut, r)
+    await b.reset()
+    pic = testsrc2_crop(STATIC_X, STATIC_Y, STATIC_W, STATIC_H)
+    frames = p_sequence(r, STATIC_W, STATIC_H, 4, 26, None, srcs=[pic] * 4)
+    nmb = STATIC_W * STATIC_H
+    for i, f in enumerate(frames):
+        await b.frame(f)
+        b.check(f, f"static f{i}")
+        if i >= 2:
+            skip = v(dut.st_skip_count)
+            assert skip * 100 >= 99 * nmb, f"static f{i}: {skip} of {nmb} MBs P_Skip, want >= 99 %"
+    ffmpeg_check(dut, frames)
 
 
 def n_cases():

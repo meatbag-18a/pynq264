@@ -32,8 +32,8 @@ Units: the search works in integer pel; bitstream MVs are quarter-pel
      docs/h264-pframes.md P3). Raster order within a ring (dy outer, dx
      inner); points outside the search area are dropped (not clipped).
   6. decision (decide_p_mb): forced skip if the skip MV is in the search
-     area and SAD(skip) <= SKIP_SAD_THR[QP] -> P16 with the skip MV, no
-     intra; else intra (intra.decide_mb unchanged, its chosen cost plus
+     area and SAD(skip) <= SKIP_SAD_THR[QP] (Qstep/6) -> P16 with the skip
+     MV, no intra; else intra (intra.decide_mb unchanged, its chosen cost plus
      the extra mb_type bits of the P slice) if strictly cheaper than the
      best ME cost; else P16 with the best MV. S3 codes the P16 MB as
      P_Skip iff CBP = 0 and MV == skip MV (spec §1).
@@ -57,9 +57,13 @@ import xform as xf  # noqa: E402
 
 LAMBDA16 = intra.LAMBDA16
 SKIP_BITS = 1
-# Forced-skip SAD threshold (16x16 luma): mean |residual| below ~Qstep/8,
-# i.e. 256 * 0.625 * 2^(QP/6) / 8. A tuning knob, not tuned yet (corpus).
-SKIP_SAD_THR = [int(256 * 0.625 * 2 ** (qp / 6.0) / 8) for qp in range(52)]
+# Forced-skip SAD threshold (16x16 luma): mean |residual| below ~Qstep/6,
+# i.e. 256 * 0.625 * 2^(QP/6) / 6. Tuned 2026-12-11 (docs/h264-pframes.md
+# P4 / decision 4): Qstep/8 left flat areas of a frozen picture re-coded as
+# intra in every P picture; Qstep/6 makes them skip at +0.4 % BD-rate on
+# natural content (Qstep/4: +2.2 %). No intra-in-P bias: every penalty or
+# bonus tried was within +-0.3 % or worse.
+SKIP_SAD_THR = [int(256 * 0.625 * 2 ** (qp / 6.0) / 6) for qp in range(52)]
 
 
 def ue_len(v):
