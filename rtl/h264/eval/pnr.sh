@@ -115,9 +115,11 @@ if [[ ${STAGE:-all} == pack ]]; then
 	exit 0
 fi
 if [[ ${STAGE:-all} != synth ]]; then
+	NP=$(readlink -f "$(command -v nextpnr-himbaechel)")
+	echo "$(date -Is) nextpnr binary $NP sha256 $(sha256sum "$NP" | cut -c1-64)" | tee -a "$B/runs.txt"
 	run pnr nextpnr-xilinx --chipdb "$DB" --xdc rtl/h264/eval/pynq_z1_core_timing.xdc \
 		--json "$B/top.json" --fasm "$B/top.fasm" --freq "${FREQ:-100}" --seed "${SEED:-1}" \
-		>"$B/pnr.log" 2>&1 || true
+		--write "$B/routed.json" >"$B/pnr.log" 2>&1 || true
 	grep -E "Max frequency" "$B/pnr.log" | tail -1
 	grep -A40 "Device utilisation" "$B/pnr.log" | grep -vE ":\s+0/" | sed -n 2,14p
 fi

@@ -1428,12 +1428,111 @@ reference: T2 (or the flow) is wrong on silicon.
   feed-through LUT on its DI inputs and on 4.7k of its S inputs. Each adds
   a LUT delay plus routing to the paths into the carry chains.
 
+### Run 2: full P&R at 100 MHz (2026-12-11)
+
+`TOP=core REV=HEAD rtl/h264/eval/pnr.sh`, seed 1. RTL at bdcf736, the same
+as fc310de. nextpnr is the pinned binary, before T2:
+`pynq/opt/bin/nextpnr-himbaechel`, sha256 `a982ec4a…0c394fd1`.
+
+| step | wall | peak RSS | result |
+|---|---:|---:|---|
+| yosys flat synthesis | 408 s | 1,059 MB | same netlist as above |
+| nextpnr: HeAP 1,281 s (1,202 s strict legalisation), SA 511 s, then router2 | 2,559 s | 1,798 MB (router) | **routing did not converge**; stopped at iteration 29 by the user's decision |
+| nextpnr `--no-route` rerun, same seed, for the path report | 1,578 s | 1,097 MB | the same placement and estimate |
+
+A second nextpnr, a T2 test of the full core, ran alongside from 10:04 to
+10:09; it was stopped. Available memory fell to ~770 MB; the 500 MB guard
+was not reached.
+
+**Post-placement estimate: 57.65 MHz** (worst slack −7.35 ns at 10 ns; the
+place-metrics estimate is −7.42 ns, 57.4 MHz). This is before routing, so
+the real figure would be lower.
+
+**Slack histogram** (66,954 timed endpoints):
+
+| slack | endpoints |
+|---|---:|
+| below −4.8 ns | < 600 |
+| −4.8 to −0.6 ns | ~2,600–3,700 |
+| −0.6 to +0.26 ns | ~1,500–1,700 |
+
+Connections with negative slack: 23,462 of 193,832.
+- 6,780 of them are worse than −3 ns.
+- 829 are worse than −5 ns.
+
+So 100 MHz is missed widely, not by one path.
+
+**Routing (router2), overuse by iteration:**
+
+| iteration | 1 | 2 | 3 | 4 | 5 | 8 | 10 | 12 | 15 | 18 | 21 | 24 | 27 | 29 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| overused wires | 69,465 | 24,126 | 9,913 | 5,436 | 3,632 | 1,856 | 1,562 | 1,385 | **1,362** | 1,516 | 1,741 | 2,125 | 2,841 | 3,389 |
+
+The minimum was at iteration 15. Overuse then rose steadily, so the router
+diverged. The placement is congested:
+- the 200 worst paths have a mean wire length 15 × their start-to-end
+  distance;
+- 1,110 failing connections are longer than 50 tiles;
+- routing is 65 % of the delay on the worst paths.
+
+**LUT occupancy, measured** (`lut_sites.py` on the placed design):
+**32,214 LUT sites (60.6 %)**. 26,282 cells sit on 6LUT bels and 23,686 on
+5LUT bels; nextpnr's report still says 49,968 / 53,200 (93 %). The placer
+paired more LUTs into shared sites than the 35.7k upper bound assumed.
+
+### Critical paths (post-placement, 200 worst)
+
+The 200 worst paths fall into four families. Delays are nextpnr estimates.
+The paths were traced on the placed netlist, and through yosys's netlist
+for the RTL names.
+
+| # | family (start → end) | paths in the 200 | worst slack | delay (cell + route) | levels | RTL |
+|---|---|---:|---:|---|---|---|
+| 1 | `h264_cavlc` `lkind` → `a_rbc[*]`, `a_emask` | 15 | **−7.42** | 19.57 = 8.24 + 11.33 ns | 33 hops: 3 LUT, then **8 one-CARRY4 adders in series** (each with an S route-through), then 4 LUT | `h264_cavlc.v` 171–207: analysis stage 1 (L → A). `b_sig` mask → `b_below` → `popc16` (a ripple of adders) → `b_zl` → `cavlc_rb()` → `a_rbc`, all for 16 positions in one cycle |
+| 2 | core `cxr1_addr` / `s1_intra` block index → `u_s1.chm[*]`, `bc_r[*]` | 37 | −5.66 | 17.37 = 6.11 + 11.26 ns | 22 hops: ~8 LUT (neighbour-mode mux), a 17-bit add, 2 compares, then the `chm` write | `s1_intra.v` 509–530 and 596: `chm` lookup of the left/top block → `pm` → `cv0..2 = SAD + λ(pm)` → `cv1 <= bc`, `cv0 <= bc` → `bm` → `chm[db] <= bm`. A block-to-block recurrence (I4x4 most-probable mode) |
+| 3 | harness LFSR (`rst`) → `u_x.u_ldc.h[*][*]` | 28 | −5.43 | 18.19 = 6.45 + 11.74 ns | 20 levels: 10 LUT, 5 + 2 CARRY4, 3 LUT | `s2_ldc.v` 113–145: butterfly operands `h[ix[…]]` (a 16:1 mux by a computed index), then add/sub, then the write to `h[ix]`. The start is partly a **harness artefact**: `rst = &r[7:0]` is combinational in the harness (2 LUT levels plus a huge fan-out), and yosys folds `rst` into D logic |
+| 4 | `u_x.u_cdc_r.dcc_set_tog` / `dcb_free_tog` → `u_x.u_inv.hr[*][*]` | **120** | −5.36 | 16.52 = 5.63 + 10.89 ns | 21 levels: 13 LUT, 7 CARRY4, 1 LUT | `s2_inv.v` 118–222: DC-valid toggles → `dcok` → `cand` → 24-way priority `pick` → `t_blk` → `bs[{t_blk,t_row}]` read and `dcv` mux → `rv0..3` → `e0..e3` (add) → `hr` (add). Scheduling, read and two adder levels in one cycle |
+
+The suspected `s2_quant` Qe stage (yosys depth 48) is **not** among the 200
+worst paths after placement: its CARRY4 chains are short in delay.
+
+**RTL fixes that would be needed for ≥ 100 MHz.** None is applied: the
+RTL is being changed for A1/A2. Families 1–4 each need about 6–7 ns
+removed. With routing at ~65 % of the delay, each needs roughly half its
+logic levels cut, and the placement needs to be less congested.
+1. **CAVLC (family 1):** one more register stage in analysis stage 1, i.e.
+   `b_sig`/`b_below`/`b_nb` registered before `b_zl` and `cavlc_rb`. The
+   other way is to replace the 16 popcounts with a prefix count built from
+   a 4-bit LUT compressor. This adds +1 cycle of CAVLC latency per block;
+   throughput is unchanged.
+2. **`s1_intra` mode decision (family 2):** take the adders out of the
+   recurrence. Precompute `SAD_k + λ1` and `SAD_k + λ4` for the next block
+   one cycle earlier, and select them by `pm`. Then only the neighbour mux,
+   two compares and the `chm` write remain in the loop. No cycle is
+   added.
+3. **`s2_inv` input (family 4, 120 of the 200 paths):** register the
+   scheduler's decision (`take`, `t_blk`, `t_row`, `t_byp`) before the
+   `bs` read, or split `e`/`hr` into two stages. Either adds +1 to the S2
+   latency. L is 18 now, against a limit of ~22 (AB1), so it fits;
+   cycles/MB need re-checking.
+4. **`s2_ldc` butterfly (family 3):** register the operands that `ix`
+   selects before the add, or use fixed wiring per pass instead of
+   `h[ix[…]]` (A2, being implemented, already changes this unit). Also
+   **register `rst` and `start` in the harness** before the next run: they
+   are combinational ANDs of LFSR bits now, an artefact on these paths.
+5. **Congestion:** wire is 65 % of the delay, and the router failed at
+   60.6 % LUT sites. That points to local density (the HeAP placer spends
+   94 % of its time in strict legalisation) more than to total area. A1/A2
+   and T2 (fewer cells) should help; a congestion-driven placement
+   (`--placer-heap-congestion-spread`) is a candidate option to try. That
+   is not a seed sweep.
+
 ### Open
 
-- Fmax and the critical paths. The next P&R comes after the area changes
-  (and T1/T2 if the user wants them). The suspected worst path is still the
-  `s2_quant` Qe stage (shift → clamp → negate, depth 48).
-- No RTL timing fix has been made.
+- Fmax ≥ 100 MHz: **not met** (post-placement estimate 57.65 MHz; routing
+  did not converge). Needs fixes 1–4 above and a routable placement.
+- ≤ 50 % LUTs: **not met**. 32,214 LUT sites (60.6 %) measured after
+  placement, before A1/A2.
 
 ## P-mode decision tuning (2026-12-11)
 

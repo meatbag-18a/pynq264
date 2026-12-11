@@ -7,7 +7,8 @@
 //    per LUT per stage, registered after each stage, down to two pins.
 // So every timed path starts and ends at a flip-flop and the harness adds at
 // most one LUT level on either side of the core; nothing of the core can be
-// optimised away. rst and start are AND terms of LFSR bits (rare pulses).
+// optimised away. rst and start are registered AND terms of LFSR bits (rare
+// pulses).
 module h264_core_timing_top (
 	input  wire       clk,	// PYNQ-Z1 sysclk pin
 	output reg  [1:0] led
@@ -24,6 +25,14 @@ module h264_core_timing_top (
 		d <= ~|d ? 64'h5a5a_a5a5_3c3c_c3c3 : {d[0], d[63:1]} ^ (d[0] ? 64'hd800_0000_0000_0000 : 64'h0);
 	end
 	wire [255:0] r = {d, c, b, a};
+	// rst and start from one flip-flop each (as from a register block): as
+	// combinational ANDs of LFSR bits they added two LUT levels and a
+	// huge-fan-out net to the core's reset paths (step 8 run 2, family 3)
+	reg rst_r, start_r;
+	always @(posedge clk) begin
+		rst_r <= &r[7:0];
+		start_r <= &r[11:8];
+	end
 
 	wire        busy, done, st_dropped, err_framing, err_watchdog, err_overflow, err_unsupported;
 	wire [31:0] st_bits, st_cycles;
@@ -41,8 +50,8 @@ module h264_core_timing_top (
 
 	h264_core core (
 		.clk(clk),
-		.rst(&r[7:0]),
-		.start(&r[11:8]),
+		.rst(rst_r),
+		.start(start_r),
 		.busy(busy), .done(done),
 		.mb_width(r[18:12]), .mb_height(r[25:19]), .qp(r[31:26]),
 		.slice_type(r[32]), .idr(r[33]), .frame_num(r[37:34]), .idr_pic_id(r[53:38]),
