@@ -103,13 +103,43 @@ module h264_cavlc #(
         end
     endfunction
 
+    // Population count as a tree of gate-level ripple adders (XOR/AND/OR,
+    // no '+'): yosys maps every '+' to a CARRY4 chain, and a 16-term sum
+    // became 8 one-CARRY4 adders in series (Step 8, family 1). As plain
+    // logic, abc maps the 16 -> 5 bit count into a few LUT levels.
+    function [4:0] gadd4;           // a + b, 4 bit operands, gates only
+        input [3:0] a, b;
+        integer j;
+        reg c;
+        begin
+            c = 1'b0;
+            for (j = 0; j < 4; j = j + 1) begin
+                gadd4[j] = a[j] ^ b[j] ^ c;
+                c = (a[j] & b[j]) | (a[j] & c) | (b[j] & c);
+            end
+            gadd4[4] = c;
+        end
+    endfunction
+
     function [4:0] popc16;
         input [15:0] x;
         integer j;
+        reg [3:0] p2 [0:7];
+        reg [3:0] p4 [0:3];
+        reg [3:0] p8 [0:1];
+        reg [4:0] t;
         begin
-            popc16 = 5'd0;
-            for (j = 0; j < 16; j = j + 1)
-                popc16 = popc16 + x[j];
+            for (j = 0; j < 8; j = j + 1)
+                p2[j] = {2'b00, x[2*j] & x[2*j+1], x[2*j] ^ x[2*j+1]};
+            for (j = 0; j < 4; j = j + 1) begin
+                t = gadd4(p2[2*j], p2[2*j+1]);
+                p4[j] = t[3:0];
+            end
+            for (j = 0; j < 2; j = j + 1) begin
+                t = gadd4(p4[2*j], p4[2*j+1]);
+                p8[j] = t[3:0];
+            end
+            popc16 = gadd4(p8[0], p8[1]);
         end
     endfunction
 
@@ -117,7 +147,8 @@ module h264_cavlc #(
     // L: load registers
     // =====================================================================
     reg  [15:0] lcoef [0:15];       // scan order
-    reg  [15:0] lsig, lone, lneg;
+    reg  [15:0] lsig, lone, lneg;   // lsig: nonzero and part of the block (kind applied)
+    reg  [15:0] lzero;              // zero and part of the block
     reg  [1:0]  lkind;
     reg  [4:0]  lnc;
     reg  [1:0]  lcnt;
@@ -138,12 +169,22 @@ module h264_cavlc #(
             wire        wr4 = (bkind != KCDC) && (lcnt == R[3:2]);
             wire        wrc = (bkind == KCDC) && (gs < 4);
             wire [15:0] v = wrc ? vc : v4;
+            // the block's kind is applied here, at load, so that analysis
+            // stage 1 starts from registered flags (no lkind decode in
+            // front of the counts): AC blocks drop scan position 0, chroma
+            // DC clears positions 4..15
+            wire        inblk = !((bkind == KAC) && (gs == 0));
+            wire        cdcclr = (bkind == KCDC) && (gs >= 4);
             always @(posedge clk)
                 if (in_fire && (wr4 || wrc)) begin
                     lcoef[gs] <= v;
-                    lsig[gs]  <= |v;
+                    lsig[gs]  <= (|v) && inblk;
+                    lzero[gs] <= !(|v) && inblk;
                     lone[gs]  <= (v == 16'h0001) || (v == 16'hFFFF);
                     lneg[gs]  <= v[15];
+                end else if (in_fire && cdcclr) begin
+                    lsig[gs]  <= 1'b0;
+                    lzero[gs] <= 1'b0;
                 end
         end
     endgenerate
@@ -167,57 +208,67 @@ module h264_cavlc #(
         end
     end
 
-    // ---- analysis 1 (L -> A), all positions in parallel
+    // ---- analysis 1 (L -> A), all positions in parallel. Timing (Step 8,
+    // family 1): no '+' here (each one is a CARRY4 chain). The counts are
+    // gate-level popcount trees or thermometer flags, the run lengths a
+    // priority select of constants, and the run_before table moved behind
+    // the A registers (a_zl/a_run -> cavlc_rb at the walker load).
     wire        b_ac  = (lkind == KAC);
     wire        b_cdc = (lkind == KCDC);
-    wire [15:0] b_sig = lsig & (b_cdc ? 16'h000F : b_ac ? 16'hFFFE : 16'hFFFF);
+    wire [15:0] b_sig = lsig;       // kind applied at load
     wire [15:0] b_non1 = b_sig & ~lone;
-    reg  [1:0]  b_cab [0:15];       // nonzeros above position j, saturated at 3
+    reg  [15:0] b_ge1, b_ge2, b_ge3; // >= 1 / 2 / 3 nonzeros above position j
     reg  [15:0] b_nab;              // a non-+-1 nonzero above position j
     reg  [15:0] b_tone, b_top1, b_top2, b_top3, b_emit;
-    reg  [6:0]  b_rbc [0:15];       // run_before {len, code} of position j
-    reg  [15:0] b_below;
-    reg  [4:0]  b_nb;
-    reg  [4:0]  b_zl;
-    reg  [3:0]  b_run;
-    integer     aj;
-    reg  [1:0]  ac_c;
-    reg         ac_n;
+    reg  [2:0]  b_zl [0:15];        // min(zerosLeft, 7) at position j
+    reg  [3:0]  b_run [0:15];       // zeros directly below position j
+    reg  [4:0]  b_nz;
+    reg  [15:0] b_lo;
+    integer     aj, ak;
+    reg         ac_1, ac_2, ac_3, ac_n;
     always @* begin
-        ac_c = 2'd0;
+        ac_1 = 1'b0;
+        ac_2 = 1'b0;
+        ac_3 = 1'b0;
         ac_n = 1'b0;
         for (aj = 15; aj >= 0; aj = aj - 1) begin
-            b_cab[aj] = ac_c;
+            b_ge1[aj] = ac_1;
+            b_ge2[aj] = ac_2;
+            b_ge3[aj] = ac_3;
             b_nab[aj] = ac_n;
-            if (b_sig[aj] && ac_c != 2'd3) ac_c = ac_c + 2'd1;
-            if (b_non1[aj]) ac_n = 1'b1;
+            ac_3 = ac_3 | (ac_2 & b_sig[aj]);
+            ac_2 = ac_2 | (ac_1 & b_sig[aj]);
+            ac_1 = ac_1 | b_sig[aj];
+            ac_n = ac_n | b_non1[aj];
         end
         for (aj = 0; aj < 16; aj = aj + 1) begin
-            b_tone[aj] = b_sig[aj] & lone[aj] & (b_cab[aj] != 2'd3) & ~b_nab[aj];
-            b_top1[aj] = b_sig[aj] & (b_cab[aj] == 2'd0);
-            b_top2[aj] = b_sig[aj] & (b_cab[aj] == 2'd1);
-            b_top3[aj] = b_sig[aj] & (b_cab[aj] == 2'd2);
-            // run_before of the coefficient at j: zerosLeft = zeros below j,
-            // run = zeros directly below j; coded if a nonzero is below j
-            // and zerosLeft > 0
-            b_below = b_sig & ((16'd1 << aj) - 16'd1);
-            b_nb  = popc16(b_below);
-            b_zl  = aj[4:0] - {4'd0, b_ac} - b_nb;
-            b_run = aj[3:0] - 4'd1 - enc16(hsb(b_below));
-            b_emit[aj] = b_sig[aj] && (b_below != 16'd0) && (b_zl != 5'd0);
-            b_rbc[aj] = cavlc_rb((b_zl > 5'd7) ? 3'd7 : b_zl[2:0], b_run);
+            b_tone[aj] = b_sig[aj] & lone[aj] & ~b_ge3[aj] & ~b_nab[aj];
+            b_top1[aj] = b_sig[aj] & ~b_ge1[aj];
+            b_top2[aj] = b_sig[aj] & b_ge1[aj] & ~b_ge2[aj];
+            b_top3[aj] = b_sig[aj] & b_ge2[aj] & ~b_ge3[aj];
+            // run_before of the coefficient at j: zerosLeft = zeros of the
+            // block below j, run = zeros directly below j; coded if a
+            // nonzero is below j and zerosLeft > 0
+            b_lo = (16'd1 << aj) - 16'd1;           // constant per j
+            b_nz = popc16(lzero & b_lo);
+            b_zl[aj] = |b_nz[4:3] ? 3'd7 : b_nz[2:0];
+            b_run[aj] = 4'd0;
+            for (ak = 0; ak < aj; ak = ak + 1)       // nearest nonzero below wins
+                if (b_sig[ak]) b_run[aj] = aj - 1 - ak;
+            b_emit[aj] = b_sig[aj] && |(b_sig & b_lo) && |(lzero & b_lo);
         end
     end
     wire [4:0]  b_tc = popc16(b_sig);
-    wire [1:0]  b_t1 = b_tone[0] + b_tone[1] + b_tone[2] + b_tone[3] + b_tone[4] + b_tone[5]
-                     + b_tone[6] + b_tone[7] + b_tone[8] + b_tone[9] + b_tone[10] + b_tone[11]
-                     + b_tone[12] + b_tone[13] + b_tone[14] + b_tone[15];
+    // trailing ones are the top 1..3 nonzeros (none past a non-+-1 one)
+    wire        b_th1 = |(b_tone & b_top1), b_th2 = |(b_tone & b_top2), b_th3 = |(b_tone & b_top3);
+    wire [1:0]  b_t1 = b_th3 ? 2'd3 : b_th2 ? 2'd2 : b_th1 ? 2'd1 : 2'd0;
     wire        b_s1 = |(b_top1 & lneg), b_s2 = |(b_top2 & lneg), b_s3 = |(b_top3 & lneg);
 
     // ---- A: analysis registers
     reg  [15:0] acoef [0:15];
     reg  [15:0] a_lmask, a_emask;
-    reg  [6:0]  a_rbc [0:15];
+    reg  [2:0]  a_zl [0:15];
+    reg  [3:0]  a_run [0:15];
     reg  [3:0]  a_p0;
     reg  [4:0]  a_tc;
     reg  [1:0]  a_t1;
@@ -238,7 +289,8 @@ module h264_cavlc #(
         if (l2a) begin
             for (ai = 0; ai < 16; ai = ai + 1) begin
                 acoef[ai] <= lcoef[ai];
-                a_rbc[ai] <= b_rbc[ai];
+                a_zl[ai]  <= b_zl[ai];
+                a_run[ai] <= b_run[ai];
             end
             a_lmask <= b_sig & ~b_tone;
             a_emask <= b_emit;
@@ -726,8 +778,8 @@ module h264_cavlc #(
                 r_emask <= a_emask;
                 r_left  <= popc16(a_emask) + 5'd1;
                 r_tzc   <= a_tzc;
-                for (wi = 0; wi < 16; wi = wi + 1)
-                    r_rbc[wi] <= a_rbc[wi];
+                for (wi = 0; wi < 16; wi = wi + 1)   // run_before table here
+                    r_rbc[wi] <= cavlc_rb(a_zl[wi], a_run[wi]);
             end
         end
     end
