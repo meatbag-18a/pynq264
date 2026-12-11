@@ -199,8 +199,16 @@ section of `docs/phases/06b-results.md`:
 - Run 3 (T2 binary): worse.
 - **Run 4** (HEAD RTL with all four critical-path families fixed, `.orig`,
   `--placer-heap-beta 0.5`, constrained at 91 MHz): **69.51 MHz
-  post-placement**, 3,453 failing connections (from 23,462). It was
-  routing at handover; its result decides whether ≈ 72 MHz is met.
+  post-placement**, 3,453 failing connections (from 23,462).
+  - Routing was slow on the VM (iteration 2: overuse 31,878 against run 2's
+    24,126).
+  - The session ended with it **paused** (SIGSTOP, PID 713947 on the VM),
+    and **packaged for a re-run on another machine**:
+    `build/handoff/run4.tgz` (not in git). It holds the synthesised
+    netlist, the XDC, the chipdb, the binary with its libraries, the exact
+    command and a README.
+  - Ask the user whether its routed result exists before you start.
+  - Its result decides whether ≈ 72 MHz is met.
 - The congestion analysis is in the same doc: placement density was the
   driver; next candidates are `-o replicate=on` and RTL fanout trees.
 
