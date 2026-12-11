@@ -11,6 +11,7 @@ builds in `build/hdmi/cocotb/<bench>/`.
 | `rx_chain` | `tb/rx_chain_tb.v` | `test_rx_chain.py`: skewed/jittery lanes, eye scan, deskew, bit-exact, decode, re-scan | ~2 min |
 | `repeater` | `tb/repeater_tb.v` | `test_repeater.py`: Phase 3 serial in -> serial out bit-exact, cut/re-lock | ~2 min |
 | `edid_i2c` | `edid_i2c` | `test_edid.py`: E-DDC reads of the whole EDID | ~15 s |
+| `edid_proxy` | `tb/edid_proxy_tb.v` | `test_edid_proxy.py`: monitor model on the HDMI OUT DDC -> `edid_proxy` -> `edid_i2c` (EXT) -> source-side read on HDMI IN. 1080p monitor, 4K TV (DisplayID + two CEA blocks: segment pointer; clock stretching), DVI-only EDID 1.4, 720p TV: served EDID == `edid_tools.proxy_model` and passes `edid_tools.check`; no monitor, bad checksum (3 attempts), bad header, unparseable CEA: exactly `edid.hex`; hot-plug sequence with `hold` (source HPD low until the new EDID is in place); re-read of the same monitor: no change; replug-only path; the source reading during a change never gets a torn EDID; served EDID never switches while the source HPD is high or a read is in progress | ~4 min |
 | `rx_clock_ctrl` | `tb/rx_clock_ctrl_tb.v` | `test_rx_clock_ctrl.py`: clock classes 25-148.5 MHz, DRP reprogramming against a Python MMCM (register file + lock model), kept bits, lock loss, no clock | ~20 s |
 | `island_dec` | `hdmi_island_dec` | `test_island_dec.py`: nibble streams from `packet_nibbles`; audio/ACR/InfoFrames/null/other exact; single-bit errors in all 32 header / 64 subpacket positions corrected; double-bit errors detected, packets dropped or marked; parity, checksum, framing, B-flag errors; fs estimate | ~5 s |
 | `island_e2e` | `tb/island_tb.v` | `test_island_e2e.py`: `hdmi_tx_core` -> lanes -> `hdmi_rx_core` + repeater -> `hdmi_island_dec`: tone samples from `tone_1k.hex` in order, B flags, channel status block, AVI/AIF bytes, N/CTS, 48 kHz, no errors | ~1.5 min |
@@ -27,5 +28,11 @@ into a bitstream (all four classes match: `hdmi_rx_top` = A, `mmcm_probe_top` = 
   periods and parses packets), `packet_nibbles` (packet encoder for the
   island decoder bench). Self-checks run on import.
 - `models/`: behavioural stand-ins for the Xilinx primitives (no unisims).
+- `edid_tools.py` (stdlib only): EDID builders and the bench's monitor
+  EDIDs, `proxy_model` (bit-exact reference of `edid_proxy`), `check`
+  (property checker of a served EDID). Also a CLI for EDIDs read on the
+  PC: `edid_tools.py check|model|dump FILE.bin`.
+- `ddc_models.py`: cocotb DDC models: an E-DDC EEPROM monitor (segment
+  pointer, optional clock stretching) and a source-side I2C master.
 - `tb/serial_line.v`: lane skew + jitter window.
 - `test_rx_debug.py`: eye-map dump (`BENCH_MODULE=test_rx_debug run.py rx_chain`).

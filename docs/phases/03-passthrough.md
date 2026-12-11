@@ -10,6 +10,7 @@ path, which later phases attach as a tap.
 audio, hot-plug on both ends, resolution changes across all MMCM classes,
 0 symbol errors. Open: a ~1 s HPD low after configuration (cold-start
 issue), the multi-hour run, and the known-signal audio check (Phase 4 D3).
+The optional EDID proxy is written and simulated, not yet integrated.
 See [03-results.md](03-results.md).
 
 ## Steps
@@ -27,6 +28,12 @@ See [03-results.md](03-results.md).
   (Sink HPD changes pulse the source HPD low for 200 ms.)
 - [ ] Optional: proxy the downstream monitor's EDID (filtered to the
   supported modes) instead of the fixed EDID.
+  - [x] `edid_proxy` + `ddc_master` RTL, `edid_i2c` external-memory mode,
+    bench against five monitor EDIDs and the failure cases, bit-exact with
+    a Python model; synthesis-only check (2026-12-11).
+  - [ ] Integration in `hdmi_rx_board.v` (plan in
+    [03-results.md](03-results.md), "EDID proxy").
+  - [ ] Hardware test with the TV and a PC monitor.
 - [x] A tap interface for capture: decoded pixels + timing, and
   data-island symbols, exposed as streams for Phases 4–8.
 

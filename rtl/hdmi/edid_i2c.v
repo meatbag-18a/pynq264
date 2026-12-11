@@ -4,14 +4,23 @@
 // and ignored (segment 0 only). Runs on a fast system clock; SCL/SDA are
 // synchronised and glitch-filtered (FILTER clocks of stability, ~100 ns at
 // 125 MHz). sda_low drives the open-drain SDA pad low.
+// EXT = 1 (EDID proxy): bytes come from ext_data (a synchronous read of
+// address `addr` by edid_proxy, valid one clock after addr changes) while
+// ext_en is high, else from the ROM (the fallback); busy is high during a
+// transaction. EXT = 0 ignores ext_en/ext_data (leave them unconnected).
 module edid_i2c #(
-	parameter integer SIM_FILTER = 0
+	parameter integer SIM_FILTER = 0,
+	parameter integer EXT        = 0
 ) (
 	input  wire clk,
 	input  wire scl_in,
 	input  wire sda_in,
 	output reg  sda_low,
-	output reg  [7:0] reads      // bytes read by the source (saturating), for status
+	output reg  [7:0] reads,     // bytes read by the source (saturating), for status
+	input  wire ext_en,
+	input  wire [7:0] ext_data,
+	output wire [7:0] addr,
+	output wire busy
 );
 	localparam integer FILTER = SIM_FILTER ? 2 : 12;
 	reg [7:0] rom [0:255];
@@ -45,6 +54,9 @@ module edid_i2c #(
 	reg [7:0] sh;
 	reg [7:0] ptr = 0;
 	reg rw, seg, first_w, cont;
+	wire [7:0] byte_at = (EXT != 0 && ext_en) ? ext_data : rom[ptr];
+	assign addr = ptr;
+	assign busy = (st != S_IDLE);
 	initial begin
 		sda_low = 0;
 		reads = 0;
@@ -72,7 +84,7 @@ module edid_i2c #(
 			S_AACK: begin
 				bitc <= 0;
 				if (rw) begin
-					st <= S_RDATA; sh <= rom[ptr]; sda_low <= ~rom[ptr][7];
+					st <= S_RDATA; sh <= byte_at; sda_low <= ~byte_at[7];
 				end else begin
 					st <= S_WDATA; sda_low <= 0; first_w <= 1;
 				end
@@ -89,7 +101,7 @@ module edid_i2c #(
 			end else
 				sda_low <= ~sh[7 - bitc];
 			S_RACK: if (cont) begin
-				st <= S_RDATA; bitc <= 0; sh <= rom[ptr]; sda_low <= ~rom[ptr][7];
+				st <= S_RDATA; bitc <= 0; sh <= byte_at; sda_low <= ~byte_at[7];
 			end else
 				st <= S_IDLE;
 			default: ;

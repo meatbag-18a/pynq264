@@ -44,6 +44,8 @@ BENCHES = {
                                     "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
                  + [HERE / "tb/repeater_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_repeater", {}),
     "edid_i2c": ("edid_i2c", rtl("edid_i2c.v"), "test_edid", {"SIM_FILTER": 1}),
+    "edid_proxy": ("edid_proxy_tb", rtl("edid_proxy.v", "ddc_master.v", "edid_i2c.v") + [HERE / "tb/edid_proxy_tb.v"],
+                   "test_edid_proxy", {}),
     "rx_clock_ctrl": ("rx_clock_ctrl_tb", rtl("rx_clock_ctrl.v", "mmcm_drp.v") + [HERE / "tb/rx_clock_ctrl_tb.v"],
                       "test_rx_clock_ctrl", {}),
     "island_dec": ("hdmi_island_dec", rtl("hdmi_island_dec.v", "hdmi_pkt_ecc.v", "hdmi_pkt_parse.v"),

@@ -23,7 +23,9 @@ yosys reads with `-sv`). Xilinx primitives only in `xil/`.
 | `rx_clock_ctrl.v` | RX clock supervisor: measures the TMDS clock, picks the MMCM class (15-240 MHz in 4 classes), reprograms, resets until locked |
 | `mmcm_drp.v` | XAPP888 DRP sequencer (read-modify-write of `mmcm_drp.vh` under MMCM reset) |
 | `hdmi_repeater.v` | Phase 3 symbol-level repeater (blanking control tokens until locked) |
-| `edid_i2c.v` | DDC slave, 256-byte EDID from `edid.hex` |
+| `edid_i2c.v` | DDC slave, 256-byte EDID from `edid.hex`; `EXT = 1`: bytes from `edid_proxy` while it serves a proxied EDID (the ROM is the fallback) |
+| `edid_proxy.v` | EDID proxy (Phase 3 option; simulated, not yet in a top): reads the monitor's EDID on HDMI OUT's DDC, filters it to what the design supports, serves it through `edid_i2c`; falls back to `edid.hex` (see below) |
+| `ddc_master.v` | I2C master for `edid_proxy`: START/STOP/byte commands, 100 kHz standard mode, clock stretching, stretch timeout |
 | `frame_crc.v` | Capture-tap consumer: CRC-32 of each frame's pixels, islands per frame |
 | `hdmi_island_dec.v` | Phase 4 capture-tap consumer: data-island decoder = `hdmi_pkt_ecc` + `hdmi_pkt_parse` |
 | `hdmi_pkt_ecc.v` | Packet framing (32 characters, ch0 bit 3 start marker, framing errors) and BCH(32,24)/(64,56) correction: one bit corrected, two detected; counters |
@@ -89,3 +91,63 @@ slave's D (ignored by a 1:10 slave) from the N leg of an
 `IBUFDS_DIFF_OUT`, which puts it in the N-side ILOGIC where it belongs.
 Unused ISERDESE2 inputs (`CLKDIVP`, `DDLY`/`D`, `OFB`, `DYNCLK*`) must be
 left unconnected rather than tied to 0, or routing fails.
+
+## EDID proxy (`edid_proxy.v`, Phase 3 option)
+
+Not yet instantiated in a top (integration plan: `docs/phases/03-results.md`,
+"EDID proxy"). The reference for its output is
+`sim/hdmi/edid_tools.py` `proxy_model` (bit-exact; the bench compares).
+
+- **When it reads:** after reset, on every debounced (20 ms) change of the
+  HDMI OUT HPD level (either polarity: an unplugged monitor simply NAKs),
+  and on `rescan`. Up to 3 attempts 100 ms apart, then the fallback.
+- **How:** `ddc_master`, open drain on M17/M18, 100 kHz (SCL 5 us low / 5 us
+  high), clock stretching (10 ms timeout). Block 0 (after a 9-clock bus
+  clear), then extension blocks 1..min(N, 3) until the first CEA-861 block;
+  one transaction per block (`[S 60 seg] S A0 off Sr A1` + 128 bytes + P),
+  E-DDC segment pointer for blocks >= 2. About 12 ms per block: ~25 ms for a
+  base + CEA EDID, ~50 ms with three extensions.
+- **Fallback to `edid.hex`:** no monitor (NAK), SCL stretched > 10 ms, base
+  or extension checksum wrong, header or version (1.x) wrong, CEA block
+  unparseable (`d` 1-3 or > 127, a data block running past `d`).
+- **Filter:** video <= 1920x1080, progressive, 15-148.5 MHz, <= 60 Hz
+  (DTDs by their fields, VICs by a table, standard timings by size/aspect/
+  rate); unsupported preferred DTD -> the best supported DTD (largest H,
+  then V, then pixel clock; its old slot becomes a dummy descriptor), else
+  a builtin 1080p60 / 720p60 / 640x480 DTD chosen from the SVDs and
+  standard timings; RGB 8-bit only (CEA YCbCr flags, HDMI VSDB deep colour
+  and Y444 cleared, EDID 1.4 colour depth 8 bpc and RGB-only feature bits;
+  4:2:0 blocks and the HF-VSDB dropped); max TMDS 165 MHz (VSDB), max pixel
+  clock 150 MHz and no CVT/GTF2 data (range limits); audio: one LPCM 2-ch
+  SAD (32/44.1/48 kHz, sizes as the monitor gives, plus basic audio),
+  speakers FL/FR, compressed formats dropped; VCDB with QS = 1 (added when
+  missing and there is room); HDMI_Video_present cleared (no HDMI VICs/3D);
+  other data blocks dropped; name and other descriptors unchanged;
+  extension count 1 (CEA) or 0; checksums recomputed.
+- **Memory:** `raw` and the work buffer 256 x 8 each (distributed RAM),
+  `serve` 2 x 256 x 8 (one RAMB18) read by `edid_i2c`. The result goes
+  into the inactive half; the served EDID switches (bank flip, or to/from
+  the ROM) only while the source HPD is low and `edid_i2c` is idle (a
+  transaction with no byte read for 50 ms counts as stuck), and
+  only if the content changed (Fletcher-32), so the source never reads a
+  half-written EDID.
+- **HPD interface:** `hold` is high from the trigger until the new EDID is
+  in place: AND it into the source HPD so the source sees HPD low for the
+  whole read. `replug` pulses (every 1 s) while a change waits with the
+  source HPD high; OR it into the 200 ms HPD-drop trigger.
+- **Status** (`status[31:0]`): [3:0] last result (0 ok, 1 NAK, 2 timeout,
+  3 base checksum, 4 header, 5 extension checksum, 6 CEA unparseable,
+  15 none yet), [4] serving the proxied EDID, [5] bank, [6] hold, [7] sink
+  HPD (debounced), [8] preferred DTD replaced by another of the monitor's,
+  [9] by a builtin one, [10] CEA block used, [13:11] extension count
+  (saturated at 7), [15:14] attempts - 1, [23:16] acquisitions,
+  [31:24] served-EDID changes.
+- **Size** (yosys `synth_xilinx`, synthesis only, `edid_proxy` +
+  `ddc_master`): 1036 LUT, 702 FF, 1 RAMB18, 16 RAM256X1S, 109 CARRY4.
+
+```bash
+# synthesis-only resource check of the proxy
+mkdir -p build/hdmi/edid_proxy_synth && cd build/hdmi/edid_proxy_synth && \
+yosys -p "read_verilog -sv ../../../rtl/hdmi/edid_proxy.v ../../../rtl/hdmi/ddc_master.v; \
+  synth_xilinx -flatten -abc9 -arch xc7 -top edid_proxy; check -assert; stat"
+```
