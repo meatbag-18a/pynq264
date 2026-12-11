@@ -668,39 +668,39 @@ frames, IDR every 10), all QPs; `stress.py` with random back-pressure on
 NAL out and the reference store, random input gaps, ≥ 10⁸ MBs over the
 phase; cycles/MB vs bits/MB compared with this model (step 8).
 
-## 8. Open decisions (each with a recommendation)
+## 8. Open decisions (each with a recommendation) [and each answered by the user]
 
 1. **D1 — I4x4 issue order: wavefront vs z-order.** Recommend
    **wavefront** (dynamic list scheduling: per-block ready flags + an issue
    picker, ~300 LUT). I4x4 loop 124 vs 174 cycles at L = 14, and L can
    grow to ~30 for timing closure at little cost. Coefficients are stored
-   by block index, so the bitstream order is unaffected.
+   by block index, so the bitstream order is unaffected. [Wavefront scheduling ounds good to me!]
 2. **D2 — CAVLC and packer: reuse or rewrite.** Recommend **new Verilog
    CAVLC (4 coefficients in, 1 word/cycle out, K = 1) and a new
    word-per-cycle packer with EP**; keep `h264cavlc`/`h264tobytes` in the
    fork as references and for the old core. Reusing them fails the budget
    at one clock (h264cavlc pair 390, h264tobytes 362–402 at 1,100 bits/MB,
-   §3.4); modifying the VHDL to 4-wide input is a rewrite anyway.
+   §3.4); modifying the VHDL to 4-wide input is a rewrite anyway. [Yes, it's now appropriate to do a rewrite.]
 3. **D3 — SAD or SATD for decisions.** Recommend **SAD + λ·bits in v1**
    (one shared 64-PE SAD unit; SATD costs ~1.5k LUT of Hadamard trees);
-   SATD for I16 vs I4x4 as a Phase 9 quality item, measured against x264.
+   SATD for I16 vs I4x4 as a Phase 9 quality item, measured against x264. [Dunno what any of that means. Maybe start with the smaller/easier one and add the bigger one as an optional "nice to have" in the project PLAN.]
 4. **D4 — where the I4x4 mode decision sits.** Recommend **in S1, on
    source pixels** (top from the reconstructed row above, left from source).
    Keeps it out of the loop (A1: +9 CLK2 per pair in the old core); at the
    QPs this product runs (≤ 28) source ≈ reconstruction. Alternative: V/H/DC
    costs on reconstructed neighbours inside the loop (+2–3 cycles of L,
-   ~+20 cycles/MB with the wavefront).
+   ~+20 cycles/MB with the wavefront). [Whatever you think is best.]
 5. **D5 — coefficient buffer depth.** Recommend **4 MB slots (1
-   BRAM36)**; 2 slots cost ≤ 2 % on the burstiest stream, 8 gain ≤ 2 %.
+   BRAM36)**; 2 slots cost ≤ 2 % on the burstiest stream, 8 gain ≤ 2 %. [Sure, I guess? I'm not sure why this triviality is worth asking about.]
 6. **D6 — chroma reference: window cache or direct fetch.** Recommend the
    **chroma window cache (12 BRAM36)** for v1: deterministic, no DDR
    latency in S1. Alternative if BRAM is short (mode A + B in one
    bitstream): fetch the 2 × 9 × 9 chroma block per inter MB from DDR after
    the decision (prefetched one MB ahead), 0 BRAM, ~2.3 MB/frame extra reads
-   in small bursts.
+   in small bursts. [Sounds like a good plan.]
 7. **D7 — reference layout in DDR.** Recommend **MB-tiled (384 B per
    MB)**: one burst per MB for both recon writes and window refills; the
-   reference is never displayed, so raster order buys nothing.
+   reference is never displayed, so raster order buys nothing. [Whichever layout makes the most sense; sounds like you've got it figured out.]
 8. **D8 — input frame buffer for 50/60 fps sources (affects PLAN.md §3
    step 3).** With the 16-line double buffer the core must run at 197
    cycles/MB while a 60 fps source delivers the encoded frame (§3.7);
@@ -711,22 +711,22 @@ phase; cycles/MB vs bits/MB compared with this model (step 8).
    pace (+187 MB/s for a 60 fps source); this also frees ~20 of the 23
    BRAM36 of the 16-line buffer. 30 fps sources would work without it
    (395 cycles/MB per row), but one path for both is simpler. Needs your
-   decision since PLAN.md says "no input frame buffer".
+   decision since PLAN.md says "no input frame buffer". [That sounds like a great idea, honestly, freeing up all those BRAMs and still zero-copy. Plans change ;)]
 9. **D9 — how the ~26k LUT limit is measured.** Recommend: nextpnr-xilinx
    **LUT sites** as reported by `rtl/h264/eval/pnr.sh` (what the tools
    say), checked on the first synthesised S2 + S3 blocks before S1 is
    written; if the site count runs ~1.6× logic LUTs as for the old core,
    the ME aligner (largest S1 block) is the first to trim (e.g. 2 rows ×
    16 px per cycle: 8 cycles per candidate, P-frame S1 ≈ 230 cycles,
-   still within budget).
+   still within budget). [It's not a big deal; seems like area isn't really the concern here--area is.]
 10. **D10 — clock if 100 MHz is at risk.** Recommend keeping **one 100 MHz
     clock**; the model shows the core at ≤ ~250 cycles/MB up to 1,100
     bits/MB, so **75 MHz** (306 cycles/MB at 1080p30) would still meet
     the worst MB type at 1,100 bits/MB and is the fallback before any
     second clock domain. The old core's Fmax limit (BRAM out → carry
-    chain) is avoided by registering every BRAM output.
+    chain) is avoided by registering every BRAM output. [I insist on 1080p60, so I guess keep 100MHz?]
 11. **D11 — level coding width (K).** Recommend **K = 1** level per
     cycle (simplest suffixLength logic); K = 2 only if S3 headroom is
-    needed later (e.g. 1080p60, Phase 11).
+    needed later (e.g. 1080p60, Phase 11). [No, let's go with K = 2 now if it's not too much harder.]
 12. **D12 — P_Skip early bypass of S2.** Recommend **not in v1** (S2 has
-    the time; one fewer path to verify); add when 1080p60 needs it.
+    the time; one fewer path to verify); add when 1080p60 needs it. [Only if you find that you need it. Otherwise leave it til later (note it in the project PLAN).]
