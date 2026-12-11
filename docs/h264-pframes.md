@@ -716,6 +716,14 @@ implementation settled details or differs.
   C++ memory model of both channels (latency, gaps, ready, poison) and
   codes non-IDR frames as P (`TB_P=0` for I only).
 
+### Phase 2 results
+All in [06b-results.md](phases/06b-results.md), "Track P":
+- `run.py core`: 7/7, P sequences byte-exact and ffmpeg-exact;
+- `regress.py --profile new`: 20-frame smoke 4/4; quick 54/54 three
+  ways (P, `TB_P=0`, gaps + back-pressure + slow memory); 300 frames at
+  small sizes 6/6; 1080p 3-frame smoke 2/2;
+- P pictures at 123–128 cycles/MB.
+
 ## Open questions
 
 ### Decided by the user (2026-12-11)

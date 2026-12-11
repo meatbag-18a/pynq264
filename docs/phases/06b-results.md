@@ -762,3 +762,96 @@ Quality and bits:
 - The 1080p frames were single IDR frames without gaps or back-pressure.
   Back-pressure was covered at small sizes and in the two 1080p quick
   cases.
+
+## Track P: P pictures (step 7), phase 1 blocks and phase 2 integration (2026-12-11)
+
+P slices are in the new core: P_L0_16x16 and P_Skip with even integer MVs,
+one reference, predictive ME (skip MV, mvp, zero, A, B, C, co-located,
+then a ±2 ring), P-vs-intra decision on SAD + λ·bits, and the reference
+store on the spec 4.2 channels. The design and its as-built notes are in
+[h264-pframes.md](../h264-pframes.md) ("As built: Track P phase 1",
+"Phase 2 as built").
+
+### Blocks (phase 1, `rtl/h264/p/`)
+`p_mvpred` (MV predictor, P_Skip MV, co-located store), `p_refwin`
+(window cache, refill, aligner), `p_recwr` (recon → MB-tiled writes),
+`p_me`, `p_pdec`, `p_mc`, `p_s1` (S1 P path). Each has a cocotb bench
+against the Python models (`mvpred.py`, `refstore.py`, `me.py`), and its
+broken variants all fail. Aligner area pass: `p_refwin` 6,254 → 3,168
+LUT, depth unchanged. The ME has its own `s1_sad64` (orchestrator
+decision (a); +1,570 LUT, 790 FF).
+
+### Integration (phase 2)
+`h264_core` gained `ref_base`/`rec_base` and both 4.2 channels. `rec_*`
+is now a monitor. Changes in the blocks:
+- `s1_intra` exports its costs;
+- `s2_ipred` has an inter path (prediction from S1's buffer, inter
+  rounding in `s2_xform`);
+- `h264_coefbuf` carries kind, skip and mvd.
+
+S3 needed no change: it already handled P. Benches:
+- **cocotb `run.py core`: 7/7.** The 5 intra tests are unchanged, plus a
+  P smoke and P sequences. These cover object motion, noisy static
+  content with an IDR at 10, scene cuts, an odd pan and 1-MB-wide/high
+  pictures, with input gaps, NAL back-pressure and memory latency/gaps.
+  Every slice is byte-exact against the model (`me.encode_p_frame`,
+  `check_pframes.p_slice_nal`), the recon is exact and ffmpeg decode ==
+  recon.
+- **Block benches still green:** `s2_xform` 6/6, `s2_ipred` 5/5, `intra`
+  4/4, `s3` 3/3 and the `p_*` benches. `s2_broken` and `ipred_broken`
+  still catch their variants.
+- **Verilator** (`build_core.sh`, peak RSS 359 MB): `tb_core.cpp` codes
+  non-IDR frames as P (`TB_P=0`: I only). It has a C++ memory model of
+  both channels: latency, gaps, readiness and poison.
+
+### Regression (`regress.py --profile new`, Verilator, IDR every 10)
+
+| run | options | cases | result |
+|---|---|---:|---|
+| `tp_p20_smoke` | 20 frames, QCIF/CIF, QP 12/22/30/40 | 4 | **4/4** |
+| `tp_quick_s1` | `--quick` (P frames 1, 2 of each case; 2 × 1080p IDR) | 54 | **54/54** |
+| `tp_quick_intra_only` | `--quick`, `TB_P=0` | 54 | **54/54** |
+| `tp_quick_s2_gap4_bp05_mem` | `--seed 2 --gap-max 4`, `TB_BP=0.5`, memory latency 20–120, gaps 0.3, ready 0.7 | 54 | **54/54** |
+| `tp_300f_small` | 300 frames, QCIF/CIF/208×120, QP 0/12/22/32/42/51, fractal / graphics / noisy | 6 | **6/6** |
+| `tp_1080_p3` | 1080p, 3 frames (IDR + 2 P), QP 28, crowd_run / minecraft | 2 | **2/2** |
+
+Pass means: ffmpeg `-xerror` silent, every frame decodes equal to the
+core's recon, no checker or error flag, and no poison hit.
+
+### P-frame cycles/MB and MB mix (`tb_core`, whole frames, no stalls)
+
+| source | size | QP | I cycles/MB | P cycles/MB mean | P max | largest MB interval (P) | P bits/MB | P_Skip | P16 | intra |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| crowd_run | 352×288 | 22 | 122.3 | 127.0 | 127.5 | 233 | 470 | 7.4 % | 84.8 % | 7.7 % |
+| crowd_run | 352×288 | 32 | 124.4 | 126.9 | 127.2 | 233 | 164 | 25.7 % | 66.9 % | 7.3 % |
+| old_town | 352×288 | 22 | 119.9 | 128.2 | 128.4 | 198 | 164 | 31.4 % | 67.9 % | 0.7 % |
+| old_town | 352×288 | 32 | 126.5 | 128.0 | 128.2 | 198 | 40 | 51.7 % | 47.3 % | 1.0 % |
+| minecraft | 352×288 | 22 | 120.5 | 123.2 | 126.3 | 250 | 371 | 8.0 % | 60.1 % | 31.9 % |
+| minecraft | 352×288 | 32 | 126.3 | 124.1 | 127.5 | 274 | 115 | 13.7 % | 56.7 % | 29.7 % |
+| csgo | 352×288 | 22 | 136.2 | 127.7 | 128.1 | 269 | 3 | 94.5 % | 3.4 % | 2.1 % |
+| csgo | 352×288 | 32 | 141.2 | 127.6 | 127.7 | 221 | 2 | 97.2 % | 0.6 % | 2.2 % |
+| crowd_run | 1920×1080 | 28 | 122.7 | 125.6 | 126.1 | 274 | 233 | 11.8 % | 68.8 % | 19.5 % |
+| minecraft | 1920×1080 | 28 | 127.8 | 124.5 | 124.8 | 274 | 184 | 23.2 % | 31.4 % | 45.4 % |
+
+CIF: 12 frames each (IDR, 9 P, IDR, P). 1080p: 3 frames. P16 here means
+coded P_L0_16x16; P_Skip MBs are the coded skips.
+
+- **P pictures run at 123–128 cycles/MB**, inside the S1-bound target of
+  ~115–130 and under 1080p60's 204. They are barely slower than I
+  pictures (120–141). With the ME on its own SAD unit, S1's P path (~112
+  cycles per MB) runs beside `s1_intra`, and S2's loop sets the pace, as
+  in I pictures.
+- **The largest MB-to-MB interval is ≤ 274 cycles.**
+- **Bits:** at 1080p QP 28 a P picture costs 233 bits/MB on crowd_run,
+  against 330 for its I picture (R4 table), and 184 against 221 on
+  minecraft. The P mix explains the small savings: the ±2-pel search
+  finds motion only near a predictor (see h264-pframes.md P5, "Found").
+  Minecraft P pictures are 45 % intra at 1080p.
+
+### Not done
+- Odd MVs with bilinear chroma (U1: not needed for the exit).
+- The coarse search, which is a later TODO in PLAN.md.
+- No P&R. No yosys run of the whole core.
+- No soak runs, by rule.
+- The 300-frame runs cover synthetic sources only, because the corpus
+  clips have 30 frames.
