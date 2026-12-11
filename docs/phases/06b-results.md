@@ -197,3 +197,91 @@ Budget: 408 cycles/MB at 100 MHz, target ≤ 370.
 Old-core Fmax ~116 MHz at CLK2 (Phase 6). With 847 CLK2/MB that is ~137k
 MB/s ≈ 16.8 fps at 1080p, consistent with the Phase 6 finding that a
 single old core needs CLK2 ≈ 210 MHz for 1080p30.
+
+## Step 3: architecture cycle model (A3)
+
+Checks the cycle budget of the proposed core ([../h264-core.md](../h264-core.md))
+before any RTL: `sim/h264/cycle_model.py` (usage: `sim/h264/README.md`).
+
+### Method
+
+- Transaction-level model: S1 analysis as an MB-serial server; S2
+  transform loop as a block-level list scheduler (one 4-sample row issued
+  per cycle, true intra dependencies with loop latency L, I16/chroma DC
+  paths, cross-MB dependencies of intra MBs); a coefficient buffer of D MB
+  slots; S3 bitstream token by token (each CAVLC word with its real
+  length, a FIFO to the packer, valid/ready stalls).
+- Input: per-MB statistics parsed from real streams by
+  `sim/h264/mbstats.py` (MB bits, header bits, the length of every CAVLC
+  syntax element of every block): frame 0 of the 40 `*_6b` corpus runs and
+  the five A1 strips. The parser is self-checking (every slice must be
+  consumed exactly to its trailing bits; 8,160 MBs). P and I16 MBs are
+  synthesised from the same residual blocks with their own header sizes.
+- The old core's configuration (CLK2: A1's block periods 47/56/66, xbuffer
+  rules, h264cavlc 1 coeff/CLK2 + 3 banks + one word per CLK, h264tobytes
+  ⌈VL/4⌉ CLK per word with READY below 24 words, NEWLINE row-end drain)
+  runs through the same machinery as validation.
+
+### Validation (old core)
+
+| Data | Measured | Model |
+|---|---|---|
+| A1 strips, CLK2/MB (crowd q4 / q12 / q24, town q28, CSGO q28) | 1,240 / 922 / 868 / 867 / 867 | 1,241 / 924 / 866 / 865 / 865 |
+| A1 crowd q12, per-MB period, mean abs difference (not at row ends) | — | 3.6 CLK2 (q4: 21) |
+| Pure pipeline (flat content) | 843 | 844 |
+| 1080p corpus, 40 points, whole frame 0 vs Verilator (10 frames) | 847–1,326 CLK2/MB | mean abs error **0.2 %**, max 1.3 % |
+
+So the bitstream-side mechanics (word counts and lengths, FIFO and READY
+thresholds, back-pressure on the loop) are modelled correctly: the strips
+with A1's back-pressure (+33 and +330 CLK2/MB over the pure pipeline at
+1,044 and 1,690 bits/MB) match within 2 CLK2/MB in total.
+
+### New core: cycle budget per MB type (100 MHz, L = 14, wavefront, 4 coefficient slots)
+
+| MB type | slice | bits/MB | S1 analysis | S2 loop alone | S3 bitstream alone | cycles/MB (pipeline, steady) | p95 MB period | margin to 370 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| I4 | I | 46 | 74 | 124 | 1 | 124 | 124 | +246 |
+| I4 | I | 304 | 74 | 124 | 116 | 124 | 167 | +246 |
+| I4 | I | 704 | 74 | 124 | 168 | 168 | 184 | +202 |
+| I4 | I | 1100 | 74 | 124 | 242 | 242 | 266 | +128 |
+| I4 | I | 1702 | 74 | 124 | 357 | 357 | 376 | +13 |
+| I16 | I | 34 | 74 | 102 | 4 | 102 | 102 | +268 |
+| I16 | I | 304 | 74 | 102 | 117 | 117 | 149 | +253 |
+| I16 | I | 706 | 74 | 102 | 175 | 175 | 196 | +195 |
+| I16 | I | 1100 | 74 | 102 | 250 | 250 | 275 | +120 |
+| I16 | I | 1698 | 74 | 102 | 368 | 368 | 390 | +2 |
+| P | P | 40 | 168 | 96 | 1 | 168 | 168 | +202 |
+| P | P | 275 | 168 | 96 | 116 | 168 | 222 | +202 |
+| P | P | 667 | 168 | 96 | 167 | 168 | 187 | +202 |
+| P | P | 1070 | 168 | 96 | 240 | 240 | 267 | +130 |
+| P | P | 1668 | 168 | 96 | 356 | 356 | 376 | +14 |
+| S | P | 0 | 168 | 96 | 0 | 168 | 168 | +202 |
+
+- **≤ 370 holds up to 1,100 bits/MB for every MB type, with ≥ 120 cycles
+  (~33 %) margin** (worst: I16x16 at 250 cycles/MB). It still holds at
+  ~1,700 bits/MB (357–368).
+- I frames are bitstream-bound above ~400 bits/MB; P frames are
+  analysis-bound (S1: 168 cycles with even MVs, 232 with 24 refinement
+  points) up to ~700 bits/MB.
+
+### Findings
+
+1. **Wavefront issue order removes the I4x4 loop problem.** At L = 14 the
+   I4x4 MB takes 124 cycles in wavefront order vs 174 in z-order and 265
+   fully serial; L = 30 still gives 217. The 8 chroma blocks fit in the
+   bubbles.
+2. **The bitstream side is word-bound, not bit-bound**: at low QP a CAVLC
+   word carries ~5 bits, so 1,100 bits/MB ≈ 215 words/MB. Cycles/MB at
+   1,100 bits/MB (every MB that dense): new CAVLC (4 coefficients in, one
+   word per cycle) + word-per-cycle packer **241**; with 2 levels/cycle
+   155; 2 × h264cavlc + new packer 390; 1 × h264cavlc 434;
+   2 × h264cavlc + h264tobytes 402; new CAVLC + h264tobytes 362.
+   **Neither h264cavlc nor h264tobytes can be reused at one clock.**
+3. Coefficient buffer: 4 MB slots suffice (2 slots cost ≤ 2 %, 8 gain
+   ≤ 2 %).
+4. Real I-frame sequences (whole frame 0, corpus): every frame up to 1,100 bits/MB averages ≤ 252 cycles/MB, worst MB row ≤ 272 (film crowd_run QP 16, 959 bits/MB); QP 12 crowd_run (1,256 bits/MB) 258 / 317; only syn_noisy QP 12 (1,971 bits/MB) is above 370 (386). Table: [../h264-core.md](../h264-core.md) §3.5.
+5. **Input side:** with PLAN.md's 16-line double buffer, a 1080p60 source
+   (every second frame encoded) forces 197 cycles/MB while the encoded
+   frame arrives; I frames above ~850 bits/MB and most P frames exceed
+   that. Open decision D8 in the architecture document (raster → MB
+   through DDR).
