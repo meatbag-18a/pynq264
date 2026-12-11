@@ -1,4 +1,4 @@
-# sim/hdmi: cocotb benches for the HDMI RTL (Phases 1-3)
+# sim/hdmi: cocotb benches for the HDMI RTL (Phases 1-4)
 
 Icarus Verilog 12 + cocotb 2.1 (pinned in `pynq/`). `run.py [bench...]`;
 builds in `build/hdmi/cocotb/<bench>/`.
@@ -12,6 +12,8 @@ builds in `build/hdmi/cocotb/<bench>/`.
 | `repeater` | `tb/repeater_tb.v` | `test_repeater.py`: Phase 3 serial in -> serial out bit-exact, cut/re-lock | ~2 min |
 | `edid_i2c` | `edid_i2c` | `test_edid.py`: E-DDC reads of the whole EDID | ~15 s |
 | `rx_clock_ctrl` | `tb/rx_clock_ctrl_tb.v` | `test_rx_clock_ctrl.py`: clock classes 25-148.5 MHz, DRP reprogramming against a Python MMCM (register file + lock model), kept bits, lock loss, no clock | ~20 s |
+| `island_dec` | `hdmi_island_dec` | `test_island_dec.py`: nibble streams from `packet_nibbles`; audio/ACR/InfoFrames/null/other exact; single-bit errors in all 32 header / 64 subpacket positions corrected; double-bit errors detected, packets dropped or marked; parity, checksum, framing, B-flag errors; fs estimate | ~5 s |
+| `island_e2e` | `tb/island_tb.v` | `test_island_e2e.py`: `hdmi_tx_core` -> lanes -> `hdmi_rx_core` + repeater -> `hdmi_island_dec`: tone samples from `tone_1k.hex` in order, B flags, channel status block, AVI/AIF bytes, N/CTS, 48 kHz, no errors | ~1.5 min |
 | `ps7_regs` | `rtl/ps7/ps7_regs.v` | `test_ps7_regs.py`: GP0 register block (AXI3 single beats, strobes, bursts) | seconds |
 
 `check_mmcm_drp.py FASM CLASS ...`: compares the DRP table with the MMCM bits nextpnr wrote
@@ -19,7 +21,8 @@ into a bitstream (all four classes match: `hdmi_rx_top` = A, `mmcm_probe_top` = 
 
 - `hdmi_model.py`: reference models written from the DVI/HDMI specs (TMDS
   encoder/decoder, TERC4, BCH by polynomial division, a sink that splits
-  periods and parses packets). Self-checks run on import.
+  periods and parses packets), `packet_nibbles` (packet encoder for the
+  island decoder bench). Self-checks run on import.
 - `models/`: behavioural stand-ins for the Xilinx primitives (no unisims).
 - `tb/serial_line.v`: lane skew + jitter window.
 - `test_rx_debug.py`: eye-map dump (`BENCH_MODULE=test_rx_debug run.py rx_chain`).

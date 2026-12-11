@@ -46,6 +46,14 @@ BENCHES = {
     "edid_i2c": ("edid_i2c", rtl("edid_i2c.v"), "test_edid", {"SIM_FILTER": 1}),
     "rx_clock_ctrl": ("rx_clock_ctrl_tb", rtl("rx_clock_ctrl.v", "mmcm_drp.v") + [HERE / "tb/rx_clock_ctrl_tb.v"],
                       "test_rx_clock_ctrl", {}),
+    "island_dec": ("hdmi_island_dec", rtl("hdmi_island_dec.v", "hdmi_pkt_ecc.v", "hdmi_pkt_parse.v"),
+                   "test_island_dec", {}),
+    "island_e2e": ("island_tb", rtl("hdmi_tx_core.v", "video_timing.v", "test_pattern.v", "hdmi_packet.v",
+                                    "audio_tone.v", "tmds_encode.v", "tmds_classify.v", "rx_lane_align.v",
+                                    "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v", "hdmi_rx_core.v",
+                                    "hdmi_repeater.v", "hdmi_island_dec.v", "hdmi_pkt_ecc.v", "hdmi_pkt_parse.v",
+                                    "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
+                   + [HERE / "tb/island_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_island_e2e", {}),
     "ps7_regs": ("ps7_regs", [ROOT / "rtl/ps7/ps7_regs.v"], "test_ps7_regs", {}),
 }
 

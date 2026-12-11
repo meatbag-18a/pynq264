@@ -170,6 +170,25 @@ def packet_from_nibbles(nib):
     return p
 
 
+def packet_nibbles(hb, sbs, hv=0):
+    """Encoder counterpart of packet_from_nibbles: 32 (ch0, ch1, ch2) TERC4
+    values for header bytes hb = [HB0, HB1, HB2] and four subpackets of 7
+    bytes, parity from bch_ecc. hv: {vsync, hsync} on channel 0 bits 1:0."""
+    hbits = bytes_to_bits(hb)
+    hbits += [(bch_ecc(hbits) >> i) & 1 for i in range(8)]
+    sbits = []
+    for sb in sbs:
+        b = bytes_to_bits(sb)
+        sbits.append(b + [(bch_ecc(b) >> i) & 1 for i in range(8)])
+    nib = []
+    for k in range(32):
+        c0 = ((0 if k == 0 else 1) << 3) | (hbits[k] << 2) | (hv & 3)
+        c1 = sum(sbits[i][2 * k] << i for i in range(4))
+        c2 = sum(sbits[i][2 * k + 1] << i for i in range(4))
+        nib.append((c0, c1, c2))
+    return nib
+
+
 class Sink:
     """Feeds on (s0, s1, s2) symbol tuples, one per pixel clock."""
 
@@ -329,6 +348,11 @@ def _selfcheck():
         s = e.video(d)
         assert tmds_decode(s) == d
         assert -10 <= e.cnt <= 10
+    for _ in range(50):
+        hb = [rnd.getrandbits(8) for _ in range(3)]
+        sbs = [[rnd.getrandbits(8) for _ in range(7)] for _ in range(4)]
+        p = packet_from_nibbles(packet_nibbles(hb, sbs))
+        assert p.hb == hb and p.sb == sbs and p.hdr_ok and all(p.sb_ok), "packet encoder"
     # control tokens / TERC4 / guard must not be mistaken for each other
     assert not set(CTRL.values()) & set(TERC4)
     assert not set(CTRL.values()) & VALID_VIDEO

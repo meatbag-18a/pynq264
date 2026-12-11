@@ -14,7 +14,7 @@ The design itself (and the decisions log) is in [PLAN.md](../../PLAN.md).
 | 1 | [HDMI output](01-hdmi-output.md) | 1080p60 test pattern + test tone on HDMI OUT | 0 | **in progress** (RTL/sim/bitstream done; hardware test pending) |
 | 2 | [HDMI input](02-hdmi-input.md) | Error-free 1080p60 receive; **go/no-go for 1080p60** | 0 (1 helps) | **in progress** (RTL/sim done; go/no-go runs on the Phase 3 bitstream; hardware pending) |
 | 3 | [Passthrough](03-passthrough.md) | Bit-exact 1080p60 mirror with audio; capture tap | 1, 2 | **in progress** (RTL/sim/bitstream done, one bitstream for 15-240 MHz input; hardware tests pending) |
-| 4 | [Data-island and audio decode](04-audio-decode.md) | Bit-exact LPCM + PTS, InfoFrames | 3 | not started |
+| 4 | [Data-island and audio decode](04-audio-decode.md) | Bit-exact LPCM + PTS, InfoFrames | 3 | **in progress** (island decoder RTL/sim done; FIFO, PTS, registers, integration pending) |
 | 5 | [Capture plumbing and MPEG-TS](05-capture-plumbing.md) | DDR rings, PS TS mux, UDP, control port, `mirrorctl` v1 (audio only) | 0, 4 | not started |
 | 6 | [hardh264 evaluation](06-hardh264-evaluation.md) | Quality/bitrate/resource numbers; **go/no-go for mode A** | 0 (parallel with 1–5) | **in progress** (interim results: intra-only) |
 | 6b | [hardh264 extensions](06b-hardh264-extensions.md) | Upstream bugs fixed (no deadlock), Intra 16×16, P frames (P_16x16/P_Skip, integer ME), one core for 1080p30 | 6 | **in progress** (step 2: bug fixes) |

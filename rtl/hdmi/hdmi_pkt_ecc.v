@@ -1,0 +1,207 @@
+// Data-island packet framing and BCH error correction (HDMI 1.4 §5.2.3.4),
+// fed from the capture tap's TERC4 nibbles (rx_decode: `isl` marks island
+// characters with the guard bands already removed, `isl_start` the first).
+//
+// Framing: an island is a whole number of 32-character packets. A packet
+// starts at the first character of an island, after 32 characters of the
+// previous one, or wherever channel 0 bit 3 is 0 (the packet-start marker;
+// it is 1 on the other 31 characters). A marker that disagrees with the
+// character count, or an island that ends inside a packet, counts as a
+// framing error; a packet cut short is dropped.
+//
+// ECC: the header (24 bits + 8 parity on channel 0 bit 2) and each of the
+// four subpackets (56 bits + 8 parity, two bits per character on channels
+// 1/2) are BCH codes with g(x) = 1 + x^6 + x^7 + x^8, which corrects one bit
+// error and detects two. The syndrome (parity recomputed with the
+// reflected shift register, XOR the received parity) is accumulated while
+// the packet arrives; the header is the same code shortened by 32 bits, so
+// one 64-entry syndrome table serves all five words. After the last
+// character the packet is copied to a holding queue and corrected one word
+// per clock (5 clocks), then presented for one clock on pkt_* (7 clocks
+// after its last character). Packets arrive at most every 32 clocks.
+//
+// Counters are 16-bit saturating, cleared by clr. A packet is reported
+// even when its header is uncorrectable (pkt_hdr_ok = 0): consumers drop it.
+module hdmi_pkt_ecc (
+	input  wire         clk,
+	input  wire         rst,
+	input  wire         clr,          // clear counters
+	input  wire         isl,
+	input  wire         isl_start,
+	input  wire [11:0]  isl_nib,      // {ch2, ch1, ch0}
+	output reg          pkt_valid,
+	output reg  [23:0]  pkt_hdr,      // {HB2, HB1, HB0}, corrected
+	output reg  [223:0] pkt_sub,      // subpacket i = [56*i +: 56] = {SB6..SB0}, corrected
+	output reg          pkt_hdr_ok,   // header clean or corrected
+	output reg  [3:0]   pkt_sub_ok,   // per subpacket: clean or corrected
+	output reg  [15:0]  cnt_pkt,      // packets framed
+	output reg  [15:0]  cnt_frm,      // framing errors
+	output reg  [15:0]  cnt_hdr_corr, // headers with one bit corrected
+	output reg  [15:0]  cnt_hdr_bad,  // headers uncorrectable (packet dropped)
+	output reg  [15:0]  cnt_sub_corr, // subpackets with one bit corrected
+	output reg  [15:0]  cnt_sub_bad   // subpackets uncorrectable
+);
+	function [7:0] ecc1;   // one bit through the reflected BCH register
+		input [7:0] e;
+		input b;
+		ecc1 = (e >> 1) ^ ((e[0] ^ b) ? 8'b10000011 : 8'd0);
+	endfunction
+
+	// syndrome of a single bit error at position p of a 64-bit codeword
+	// (data bits 0..55 in transmission order, parity bits 56..63)
+	function [7:0] syn_of;
+		input integer p;
+		integer j;
+		reg [7:0] e;
+		begin
+			e = 8'd0;
+			for (j = 0; j < 56; j = j + 1)
+				e = ecc1(e, j == p);
+			syn_of = (p >= 56) ? (8'd1 << (p - 56)) : e;
+		end
+	endfunction
+
+	function [15:0] sat_inc;
+		input [15:0] c;
+		input [2:0] n;
+		sat_inc = ({1'b0, c} + n > 17'hffff) ? 16'hffff : c + n;
+	endfunction
+
+	wire [3:0] n0 = isl_nib[3:0], n1 = isl_nib[7:4], n2 = isl_nib[11:8];
+
+	// ---- receive: shift registers + running syndromes
+	reg  [4:0]  k = 0;              // characters of the current packet received
+	reg         inpkt = 0;
+	reg  [31:0] hsr;
+	reg  [63:0] ssr [0:3];
+	reg  [7:0]  hecc;
+	reg  [7:0]  secc [0:3];
+	reg         done = 0;           // a whole packet is in the shift registers
+	reg         frm_ev;
+	integer i, m;
+
+	wire mark  = ~n0[3];            // packet-start marker
+	wire start = isl && (isl_start || mark || !inpkt);
+	always @(posedge clk) begin
+		done     <= 1'b0;
+		frm_ev   <= 1'b0;
+		if (rst) begin
+			inpkt <= 1'b0;
+			k     <= 0;
+		end else if (isl) begin
+			hsr <= {n0[2], hsr[31:1]};
+			for (i = 0; i < 4; i = i + 1)
+				ssr[i] <= {n2[i], n1[i], ssr[i][63:2]};
+			if (start) begin
+				hecc <= ecc1(8'd0, n0[2]);
+				for (i = 0; i < 4; i = i + 1)
+					secc[i] <= ecc1(ecc1(8'd0, n1[i]), n2[i]);
+				k     <= 5'd1;
+				inpkt <= 1'b1;
+				// marker missing at a packet boundary, or a new marker inside a packet
+				// (the partial packet is dropped)
+				frm_ev <= !mark || inpkt;
+			end else begin
+				if (k < 24)
+					hecc <= ecc1(hecc, n0[2]);
+				if (k < 28)
+					for (i = 0; i < 4; i = i + 1)
+						secc[i] <= ecc1(ecc1(secc[i], n1[i]), n2[i]);
+				k <= k + 5'd1;
+				if (k == 31) begin
+					done  <= 1'b1;
+					inpkt <= 1'b0;
+				end
+			end
+		end else if (inpkt) begin
+			// island ended inside a packet
+			inpkt    <= 1'b0;
+			k        <= 0;
+			frm_ev   <= 1'b1;
+		end
+	end
+
+	// ---- correction queue: word 0 = header (padded to 64 bits), 1..4 = subpackets
+	reg  [63:0] q [0:4];
+	reg  [7:0]  qs [0:4];
+	reg  [2:0]  cstep = 0;          // 0 idle, 1..5 correcting word cstep-1 (at the queue head)
+	reg  [4:0]  qok;                // per word, shifted in as processed
+	reg  [2:0]  ncorr, nbad;        // subpacket events in this packet
+	reg         hcorr, hbad;
+
+	wire [63:0] match;
+	genvar g;
+	generate for (g = 0; g < 64; g = g + 1) begin : st
+		localparam [7:0] SP = syn_of(g);
+		// header: bits 0..31 are padding and cannot be in error
+		assign match[g] = (qs[0] == SP) && !(cstep == 1 && g < 32);
+	end endgenerate
+	wire syn_zero = (qs[0] == 8'd0);
+	wire fixable  = |match;
+	wire w_ok     = syn_zero || fixable;
+
+	always @(posedge clk) begin
+		pkt_valid <= 1'b0;
+		if (rst)
+			cstep <= 0;
+		else if (done) begin
+			q[0]  <= {hsr, 32'd0};
+			qs[0] <= hecc ^ hsr[31:24];
+			for (m = 0; m < 4; m = m + 1) begin
+				q[m+1]  <= ssr[m];
+				qs[m+1] <= secc[m] ^ ssr[m][63:56];
+			end
+			cstep <= 3'd1;
+			ncorr <= 0;
+			nbad  <= 0;
+		end else if (cstep != 0) begin
+			// rotate: corrected head goes to the tail
+			for (m = 0; m < 4; m = m + 1) begin
+				q[m]  <= q[m+1];
+				qs[m] <= qs[m+1];
+			end
+			q[4]  <= q[0] ^ match;
+			qs[4] <= qs[0];
+			qok   <= {w_ok, qok[4:1]};
+			if (cstep == 1) begin
+				hcorr <= !syn_zero && fixable;
+				hbad  <= !w_ok;
+			end else begin
+				ncorr <= ncorr + (!syn_zero && fixable);
+				nbad  <= nbad + !w_ok;
+			end
+			if (cstep == 5) begin
+				cstep <= 0;
+				pkt_valid <= 1'b1;
+			end else
+				cstep <= cstep + 3'd1;
+		end
+	end
+	// after the fifth step the queue is back in order (registered outputs below
+	// read it one clock later, when pkt_valid is high)
+	always @(*) begin
+		pkt_hdr    = q[0][55:32];
+		pkt_hdr_ok = qok[0];
+		pkt_sub_ok = qok[4:1];
+		pkt_sub    = {q[4][55:0], q[3][55:0], q[2][55:0], q[1][55:0]};
+	end
+
+	// ---- counters
+	always @(posedge clk) begin
+		if (rst || clr) begin
+			cnt_pkt <= 0; cnt_frm <= 0;
+			cnt_hdr_corr <= 0; cnt_hdr_bad <= 0;
+			cnt_sub_corr <= 0; cnt_sub_bad <= 0;
+		end else begin
+			if (frm_ev)
+				cnt_frm <= sat_inc(cnt_frm, 3'd1);
+			if (pkt_valid) begin
+				cnt_pkt      <= sat_inc(cnt_pkt, 3'd1);
+				cnt_hdr_corr <= sat_inc(cnt_hdr_corr, {2'd0, hcorr});
+				cnt_hdr_bad  <= sat_inc(cnt_hdr_bad, {2'd0, hbad});
+				cnt_sub_corr <= sat_inc(cnt_sub_corr, ncorr);
+				cnt_sub_bad  <= sat_inc(cnt_sub_bad, nbad);
+			end
+		end
+	end
+endmodule
