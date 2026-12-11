@@ -6,9 +6,10 @@ test pattern and test-tone audio. This builds and proves the transmit half
 later phase rely on.
 
 **Depends on:** Phase 0 (toolchain, OSERDES/MMCM spike, HDMI OUT pinout).
-**Status:** in progress. RTL, cocotb benches and bitstreams done
-(2026-12-10, `rtl/hdmi/`, `sim/hdmi/`); the monitor test is pending. See
-[01-results.md](01-results.md).
+**Status:** done (2026-12-10). RTL, cocotb benches and bitstreams done
+(`rtl/hdmi/`, `sim/hdmi/`); 720p60 and 1080p60 with tone work on a TV.
+Open: an extended 1080p60 soak (run so far ~5 min) and a display that
+reports the refresh rate / RGB / range. See [01-results.md](01-results.md).
 
 ## Steps
 - [x] Video timing generator (CEA-861 720p60 and 1080p60: 74.25 /
@@ -20,7 +21,8 @@ later phase rely on.
   test against a reference model.
 - [x] 10:1 serialiser: `OSERDESE2` master/slave pair per lane, `TMDS_33`
   outputs, clocked from an MMCM (×1 and ×5 pixel clock).
-- [ ] 720p60 on a real monitor, then 1080p60.
+- [x] 720p60 on a real monitor, then 1080p60 (TV, 2026-12-10; 1080p60 run
+  ~5 min, soak still open).
 - [x] HDMI data islands:
   - preambles and guard bands;
   - TERC4 encoding and BCH ECC;

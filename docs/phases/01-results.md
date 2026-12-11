@@ -62,4 +62,24 @@ HDMI monitor or TV, an HDMI cable.
 
 ## Hardware results
 
-Not yet run.
+2026-12-10, run by the user: JP4 = JTAG, board power-cycled first (PS
+unconfigured), HDMI OUT to a TV (model not recorded).
+
+| Check | 720p60 (`hdmi_tx_720p_top`) | 1080p60 (`hdmi_tx_top`) |
+|---|---|---|
+| Picture | bars, ramp, moving box: OK | 1080p, no visible sparkles or speckles |
+| Tone | 1 kHz audible, clean | clean |
+| Mode on the TV's info screen | not recorded | "1080p"; the TV shows no refresh rate, RGB or range |
+| Run length | short | ~5 min |
+
+- **LED3 blinks with the PS unconfigured:** the 125 MHz PL sysclk runs
+  without ps7_init (answers the Phase 0 §3 blinky question).
+- **HDMI OUT HPD polarity:** LED2 (the raw pin level) is **off with the TV
+  connected and on with the cable unplugged**, so the pin is **active low**,
+  matching Digilent's name `hdmi_tx_hpdn`. (The user wrote that LED2 "turns
+  back on" on reconnecting; read as "off", since it was off while
+  connected. Recheck if a later design depends on it.)
+- 1080p60 means the OSERDESE2 run at 742.5 MHz (Phase 0 §3 spike, TX side)
+  works on this board with the open flow.
+- Not covered: an extended soak (exit criterion "stable for an extended
+  run"), and a display that reports 1920x1080@60, RGB, full range.
