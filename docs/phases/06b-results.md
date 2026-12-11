@@ -533,3 +533,69 @@ buffer; P frames are S1-bound at 168 cycles/MB. That holds as long as
 S3 at 1,750 bits/MB stays under ~190 cycles/MB. The RTL measures 160
 (noisy, the worst case); the model gives 164 on corpus content. With 24
 refinement points 60p still does not fit, because S1 is at 232.
+
+## R3b: S1 area pass, S2 MB overlap, right-column-first reconstruction
+
+Done before the intra-core integration (R4) to keep PLAN.md §13's limit
+of one core in ≤ ~50 % of the LUTs. Commits 55e8d60 (S1), 040077f and
+1125732 (S2).
+
+### Changes
+- **S1** (`s1_intra.v`, `s1_sad64.v`): one prediction generator,
+  time-multiplexed over the modes, one 4×16 row group per SAD pass. The
+  source sits in LUT-RAM (one registered read per group). The
+  prediction is a 3-way select of registers (V row, H/DC per-block
+  register, plane rows). It goes into the SAD unit unregistered and
+  folds into the PE subtractor LUTs. Plane: 16 accumulator lanes, one
+  row per cycle, instead of 2 × 64 parallel adders and clips. The MB
+  parameters are serial. SAD PE: |a − b| = (d ^ s) + s.
+- **s2_ipred**: two issuing MBs (the older first). A block of the newer
+  MB waits for the older MB's block of the same index and for the
+  blocks that read its edge registers. Top-row parameters (b, column
+  terms) are computed serially at MB setup. Left-dependent ones are
+  computed in 3 cycles as before; the plane row base advances by c per
+  row. New broken variant `IP_BROKEN_OVL`.
+- **s2_inv**: the deferred-block reader serves the right column first
+  (luma 5, 7, 13, 15, chroma 17, 19, 21, 23). The bounded wait, the DC
+  pairing and the `s2_qarb` grants are unchanged.
+
+### Result
+yosys `synth_xilinx -flatten` (`-I rtl/h264`). LUT = LUT1–6, INV
+separate. Depth = longest LUT/CARRY4/MUXF path after removing FFs and
+RAMs (`ltp`), a proxy only (no P&R).
+
+| Module | LUT before → after | INV | FF | LUT-RAM | depth |
+|---|---:|---:|---:|---:|---:|
+| s1_intra + s1_sad64 | 11,315 → **4,900** | 631 → 51 | 4,576 → 4,293 | 220 → 88 RAM32M (+9 RAM128X1S) | 24 → 20 |
+| s2_ipred | 3,678 → 3,219 | 161 → 26 | 2,371 → 2,188 | 57 → 210 RAM32M | 12 → 13 |
+| s2_xform (incl. s2_inv) | 6,104 → 6,110 | 32 → 32 | 3,081 | 74 RAM32M, 44 RAM64M | 48 (after) |
+
+s2_ipred's per-MB context arrays map to LUT-RAM. Forced into FFs it
+would use 3,557 LUT + 78 RAM32M (3,723 FF, depth 14): about 190
+LUT-equivalents less in total, at one more level of depth. It is left as
+LUT-RAM.
+
+Cycles (no gaps, no back-pressure; s2_ipred `t5_throughput`, 8×3 MBs,
+steady state):
+
+| | before | after |
+|---|---:|---:|
+| I4x4, cycles/MB | 159 | **112.7** |
+| I16 (random modes), cycles/MB | 164 | **125.6** |
+| loop latency L (s2_xform 15 + predictor 3) | 18 | 18 |
+| S1 alone, cycles/MB | 88 | 90 |
+| `intra` t4, noisy (24 I4x4) / flat (21 I16), S2 cycles/MB | 158.8 / 163.5 | 114.4 / 133.8 |
+
+I16 misses the ~120 target by ~6 cycles/MB. Every block goes through
+s2_inv's reader at 4 cycles each (96 cycles/MB). An I16 MB's luma waits
+for its own DC set, and the next MB waits for the right column after it.
+
+### Checks
+s2_xform 6/6, s2_ipred 5/5, intra 4/4 (S1 records and all three costs
+bit-exact to `decide_mb()`; every RTL-built stream decodes exactly in
+ffmpeg), checkers 17/17. Recon and levels are checked against the same
+models as before. Broken variants all fail: `s2_broken.py` 5/5,
+`ipred_broken.py` 6/6, including `IP_BROKEN_OVL`. A separate RTL-vs-RTL
+comparison of the old and new S1 matched exactly on 225 MBs
+(random/smooth/flat, QP 0–51, 1×1 to 5×3 pictures, random gaps): every
+record, the three costs and each mode's SAD.
