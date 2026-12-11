@@ -48,6 +48,9 @@ BENCHES = {
     "p_refwin": ("refwin_tb", CHECKERS + [RTL / "p/p_refwin.v", RTL / "p/p_recwr.v", HERE / "tb/refwin_tb.v"],
                  "test_p_refwin", {}),
     "p_me": ("me_tb", [RTL / "p/p_me.v", RTL / "s1/s1_sad64.v", HERE / "tb/me_tb.v"], "test_p_me", {}),
+    "p_s1": ("p_s1_tb", CHECKERS + [RTL / "p" / n for n in ("p_mvpred.v", "p_me.v", "p_pdec.v", "p_mc.v", "p_s1.v",
+                                                            "p_refwin.v")]
+             + [RTL / "s1/s1_sad64.v", HERE / "tb/p_s1_tb.v"], "test_p_s1", {}),
 }
 
 

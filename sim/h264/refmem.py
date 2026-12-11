@@ -45,7 +45,9 @@ class RefMem:
 
     def start(self):
         d = self.dut
-        for s in (d.rd_req_ready, d.rd_valid, d.rd_data, d.rd_last, d.wr_req_ready, d.wr_ready):
+        self.has_wr = hasattr(d, "wr_req_valid")      # harnesses without a write channel
+        for s in (d.rd_req_ready, d.rd_valid, d.rd_data, d.rd_last) + \
+                ((d.wr_req_ready, d.wr_ready) if self.has_wr else ()):
             s.value = 0
         cocotb.start_soon(self._run())
 
@@ -76,8 +78,9 @@ class RefMem:
                 d.rd_valid.value = 0
             wq_ready = int(r.random() < self.req_ready)
             w_ready = int(r.random() < self.wr_ready_p)
-            d.wr_req_ready.value = wq_ready
-            d.wr_ready.value = w_ready
+            if self.has_wr:
+                d.wr_req_ready.value = wq_ready
+                d.wr_ready.value = w_ready
             await ReadOnly()
             if int(d.rst.value):
                 continue
@@ -106,6 +109,8 @@ class RefMem:
                 self.rq.append([self.cycle + 1 + self.r.randint(*self.lat), bl, 0, addr])
                 self.reads.append((self.cycle, addr))
                 self.max_seen_out = max(self.max_seen_out, len(self.rq))
+            if not self.has_wr:
+                continue
             if int(d.wr_req_valid.value) and wq_ready:
                 self.wq.append([int(d.wr_req_addr.value), int(d.wr_req_len.value) + 1, bytearray()])
             if int(d.wr_valid.value) and w_ready:
