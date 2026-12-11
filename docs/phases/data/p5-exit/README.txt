@@ -39,3 +39,13 @@ Follow-up (fb335e6, mirrorctl ends on a PES boundary; check_ts.py real-source mo
    audio 44100 Hz. check_ts.py --no-synth --ffmpeg --strict-end nuc2.ts: PASS (F bits every 192 frames,
    ends on a PES boundary, ffmpeg decode silent). ffmpeg decode of nuc2.mkv: 0 errors.
    check_ts.py --no-synth --ffmpeg on the first recording nuc.ts: PASS.
+
+Current bitstreams after F1's timing fixes (890a1d7), same session (~06:30):
+- hdmi_capture_top f6cb926a...: `jtag/bringup.sh capture 2` (GEM0 stopped first): CAPTURE PASS: 460 blocks,
+  44.1 kHz, drops 0, ECC/parity 0, axi_err 0, PTS rate 1.000011, largest step deviation 1.8 ticks,
+  PTS-now 90162 Hz, skip 113 (rest of the open block). Passthrough inside it: 1080p60, 0 errors, eyes 7/8/7.
+- hdmi_passthrough_top ba3a4533...: loaded after halt + ps7_pre_config (CPU debug still healthy afterwards):
+  1080p60 locked, 0 errors, eyes 7/7/7, audio 44.1 kHz decoded. EDID proxy: "no monitor (NAK), serving
+  edid.hex (fallback)" -- correct, the TV was off. Overnight soak started on this bitstream:
+  data/soak-1080p60-890a1d7.jsonl.
+Earlier 11-min soak on b41bd8e (data/soak-1080p60.jsonl): 0 symbol errors, 0 relocks, audio clean.
