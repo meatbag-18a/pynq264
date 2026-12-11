@@ -563,5 +563,13 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   `mirrorctl record` must capture working, intact-sounding audio; the
   decoder already shows clean counters on the board (Phase 4 D3), and
   bit-exactness is checked in simulation/host tests where it's cheap.
+- 44.1/32 kHz audio (2026-12-11, user): sent unresampled as SMPTE 302M
+  with the true PTS; the real rate is in the PMT `PMAI` descriptor and
+  `status` (`aud_hz`); `mirrorctl` relabels with
+  `asetrate=R,asetpts=PTS*R/48000` (docs/protocol.md).
+- `mirrorctl` v1 behaviour (2026-12-11, user): `--port` is the control port
+  before the command and the stream port after `start`/`record`; a sample-
+  rate change mid-recording starts a new file (`name-2.mkv`, …); a video
+  stream, when present, is copied into the MKV.
 
 No open questions at the moment.
