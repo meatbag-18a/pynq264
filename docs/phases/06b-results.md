@@ -1208,7 +1208,9 @@ changes, from Qstep/8 to **Qstep/6**. That fixes the static picture at
 no measurable cost elsewhere. Values and rationale:
 [h264-pframes.md](../h264-pframes.md), "Settled here", decision 4.
 Data: [data/p6b-pdec-tune/](data/p6b-pdec-tune/) (`model_sweep.jsonl`:
-the model runs; `eval.jsonl`, `static.jsonl`: the RTL runs).
+the model runs; `eval.jsonl`, `static.jsonl`: the RTL runs). Tools:
+[sim/h264/tools/tune/](../../sim/h264/tools/tune/README.md) (`tune.py`:
+model sweep over 1080p crops; `bd.py`: BD-rate and mix per setting).
 
 **Change.** `me.SKIP_SAD_THR` and `p_pdec.v`'s `skip_thr` table:
 int(256 · 0.625 · 2^(QP/6) / 6), 26 at QP 0, 537 at QP 26 (was 403),
