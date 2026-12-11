@@ -2,8 +2,10 @@
 # mirrorctl end to end against the host build of the board side (sw/pump/test/pumphost.c,
 # as in sw/pump/test/loopback.sh): pumphost on 127.0.0.1 with injected loss of stream
 # datagrams (first sends and re-sends) and of NACKs, `mirrorctl record` (MKV + --ts), then
-#   - sw/pump/test/check_ts.py on the saved TS: complete, PSI/PCR/PES valid, audio bit-exact
-#     against the synthetic PCM, ffmpeg's decode = the checker's;
+#   - sw/pump/test/check_ts.py --strict-end on the saved TS: complete, PSI/PCR/PES valid, audio
+#     bit-exact against the synthetic PCM, ffmpeg's decode = the checker's; the recording ends
+#     on a PES boundary (mirrorctl trims a PES the stop cut into), so ffmpeg decodes it with
+#     no error, and mirrorctl's own ffmpeg (MKV) logged none either;
 #   - tests/check_mkv.py: FLAC, 2 ch, the source's rate (relabelled, not resampled), 24 bit,
 #     decoded PCM = the TS's decode (hence bit-exact to the synthetic source), duration right.
 # Cases: rtx 48 kHz 4 Mb/s 2 % loss; rtx 44.1 kHz 40 Mb/s 2 % loss; rtx 32 kHz 1 % loss;
@@ -52,14 +54,19 @@ case_() {
 	fi
 	wait $ph || true
 	echo "== $name: $fmt, $hz Hz, $rate b/s, loss $loss, NACK loss $nloss${intr:+, SIGINT after ${intr} s} (mirrorctl exit $rc)"
-	grep -E '^(stopped|stream|rtx|ts|audio|wrote|ffmpeg)' "$B/$name.pc.log" | sed 's/^/  /'
+	grep -E '^(stopped|stream|end|rtx|ts|audio|wrote|ffmpeg)' "$B/$name.pc.log" | sed 's/^/  /'
 	grep stopped "$B/$name.board.log" | sed 's/^/  board: /'
 	min=$(awk "BEGIN { print $sec - 0.5 }")
 	if ! python3 sw/pump/test/check_ts.py "$B/$name.ts" --rate "$rate" --min-seconds "$min" \
-			--ffmpeg > "$B/$name.check_ts.txt"; then
+			--ffmpeg --strict-end > "$B/$name.check_ts.txt"; then
 		FAIL=1
 	fi
-	grep -E 'synthetic|ffmpeg decode|ERROR|RESULT' "$B/$name.check_ts.txt" | sed 's/^/  check_ts: /'
+	if grep -E 's302m|Invalid data' "$B/$name.pc.log" > "$B/$name.ffmpeg_err.txt"; then
+		sed 's/^/  mirrorctl ffmpeg: /' "$B/$name.ffmpeg_err.txt"
+		echo "  mirrorctl's ffmpeg reported decode errors: FAIL"
+		FAIL=1
+	fi
+	grep -E 'synthetic|ffmpeg decode|ffmpeg said|ERROR|RESULT' "$B/$name.check_ts.txt" | sed 's/^/  check_ts: /'
 	if ! python3 mirrorctl/tests/check_mkv.py "$B/$name.mkv" "$B/$name.ts" "$hz" \
 			> "$B/$name.check_mkv.txt"; then
 		FAIL=1

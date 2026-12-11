@@ -6,7 +6,7 @@ use crate::ffmpeg::{self, Ffmpeg};
 use crate::proto::{self, Format, Reply};
 use crate::rtx::{self, Rtx};
 use crate::sys;
-use crate::ts::{Tracker, PKT};
+use crate::ts::{PesTail, Tracker, PKT};
 use std::fs::File;
 use std::io::{BufWriter, ErrorKind, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
@@ -187,8 +187,19 @@ fn rate_from_status(r: &Reply) -> Option<u32> {
     None
 }
 
-fn deliver(data: Vec<u8>, seg: &mut Segmenter, out: &mut Output, ev: &mut Vec<SegEvent>,
-           ts_file: &mut Option<BufWriter<File>>, ts_bytes: &mut u64) {
+/// Received TS (in stream order) to the TS file and the segmenter, held back from the start
+/// of an incomplete PES (`PesTail`) so the recording can end on a PES boundary.
+fn deliver(data: Vec<u8>, tail: &mut PesTail, seg: &mut Segmenter, out: &mut Output,
+           ev: &mut Vec<SegEvent>, ts_file: &mut Option<BufWriter<File>>, ts_bytes: &mut u64) {
+    let data = tail.push(&data);
+    write_out(data, seg, out, ev, ts_file, ts_bytes);
+}
+
+fn write_out(data: Vec<u8>, seg: &mut Segmenter, out: &mut Output, ev: &mut Vec<SegEvent>,
+             ts_file: &mut Option<BufWriter<File>>, ts_bytes: &mut u64) {
+    if data.is_empty() {
+        return;
+    }
     *ts_bytes += data.len() as u64;
     if let Some(f) = ts_file {
         if let Err(e) = f.write_all(&data) {
@@ -313,6 +324,7 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
     let board_ip = ctl.board.ip();
     let mut rtx = Rtx::new(o.rtx);
     let mut seg = Segmenter::default();
+    let mut tail = PesTail::default();
     let mut out = Output { opts: o.ff.clone(), base: o.out.clone(), cur: None, done: Vec::new(), n: 0,
                            failed: false };
     if let Some(hz) = o.audio_rate {
@@ -361,7 +373,7 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
                         Format::Rtx => {
                             rtx.datagram(&buf[..n], now);
                             for d in rtx.take_output() {
-                                deliver(d, &mut seg, &mut out, &mut ev, &mut ts_file, &mut ts_bytes);
+                                deliver(d, &mut tail, &mut seg, &mut out, &mut ev, &mut ts_file, &mut ts_bytes);
                             }
                         }
                         _ => {
@@ -369,7 +381,7 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
                                 ts_bad += 1;
                             } else if stopping.is_none() {
                                 ts_dgrams += 1;
-                                deliver(buf[..n].to_vec(), &mut seg, &mut out, &mut ev, &mut ts_file,
+                                deliver(buf[..n].to_vec(), &mut tail, &mut seg, &mut out, &mut ev, &mut ts_file,
                                         &mut ts_bytes);
                             }
                         }
@@ -398,7 +410,7 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
                     }
                 }
                 for d in rtx.take_output() {
-                    deliver(d, &mut seg, &mut out, &mut ev, &mut ts_file, &mut ts_bytes);
+                    deliver(d, &mut tail, &mut seg, &mut out, &mut ev, &mut ts_file, &mut ts_bytes);
                 }
             }
             for cmd in rtx.take_nacks() {
@@ -530,10 +542,12 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
     if o.format == Format::Rtx {
         rtx.finish(now);
         for d in rtx.take_output() {
-            deliver(d, &mut seg, &mut out, &mut ev, &mut ts_file, &mut ts_bytes);
+            deliver(d, &mut tail, &mut seg, &mut out, &mut ev, &mut ts_file, &mut ts_bytes);
         }
     }
     let stop_reply = ctl.request("stop");
+    // the recording ends on a PES boundary: drop a PES the end cut into
+    write_out(tail.finish(), &mut seg, &mut out, &mut ev, &mut ts_file, &mut ts_bytes);
     if seg.rate.is_none() && seg.held_bytes() > 0 {
         let hz = fallback_hz.unwrap_or(48_000);
         seg.force_open(hz, &mut ev);
@@ -561,6 +575,10 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
              ts_bytes, seg.tracker.packets, seg.tracker.cc_errors, seg.tracker.bad_sync,
              if foreign > 0 { format!(", {} datagrams from other addresses ignored", foreign) } else { String::new() },
              if dropped_here > 0 { format!(", {} dropped here on purpose (--drop)", dropped_here) } else { String::new() });
+    if tail.trimmed_packets > 0 {
+        println!("end: trimmed the incomplete last PES ({} TS packets) so the recording ends on a PES boundary",
+                 tail.trimmed_packets);
+    }
     if o.format == Format::Rtx {
         println!("{}", rtx.summary());
         if !rtx.errors.is_empty() {

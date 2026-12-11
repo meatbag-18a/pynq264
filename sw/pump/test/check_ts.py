@@ -11,14 +11,22 @@ Checks, written from ISO/IEC 13818-1 and SMPTE 302M (not from pump's code):
   - PCR: interval <= 40 ms, and with --rate the PCR follows the byte position at that rate
     (constant-rate stream; +-1 tick for the 90 kHz base);
   - PTS - PCR (decoder buffering headroom) > 0 for every PES;
-  - audio: 302M unpacked (bit-reversed 24-bit L/R, V U C F), F set on each block's first
-    sample; with --synth (default) every sample equals sw/jtag/gen_pcm_test.py's sequence
-    at the index given by the block's PTS (so gaps from lost datagrams are allowed with
-    --allow-gaps);
+  - audio: 302M unpacked (bit-reversed 24-bit L/R, V U C F); each PES continues where the
+    previous one ended (by PTS; gaps from lost datagrams are allowed with --allow-gaps);
+  - synthetic source (default): F set on each block's first sample (the generator aligns
+    its 192-frame channel-status blocks with the audio blocks), and every sample equals
+    sw/jtag/gen_pcm_test.py's sequence at the index given by the block's PTS;
+  - real source (--no-synth): the PTS continuity allows +-3 ticks of jitter (HDMI audio
+    arrives in bursts), and F (the IEC 60958 block start) must recur every 192 frames
+    across PES boundaries: a real source's channel-status blocks are not aligned with our
+    blocks, and SMPTE 302M / ffmpeg don't require it;
   - --ffmpeg: ffprobe sees one s302m stream, and ffmpeg's decode (s32le) equals this
-    script's decode sample for sample.
+    script's decode sample for sample;
+  - --strict-end: the file ends on a PES boundary, and (with --ffmpeg) ffmpeg's decode
+    prints nothing (no invalid frame).
 
-  check_ts.py FILE.ts [--rate BPS] [--allow-gaps] [--no-synth] [--ffmpeg] [--wav OUT.wav]
+  check_ts.py FILE.ts [--rate BPS] [--allow-gaps] [--no-synth] [--ffmpeg] [--strict-end]
+              [--min-seconds S] [--wav OUT.wav]
 """
 import argparse
 import os
@@ -249,6 +257,8 @@ def main():
                     help="datagrams may be missing (plain ts over a lossy link)")
     ap.add_argument("--no-synth", action="store_true", help="not the synthetic source")
     ap.add_argument("--ffmpeg", action="store_true", help="also check with ffprobe/ffmpeg")
+    ap.add_argument("--strict-end", action="store_true",
+                    help="the file must end on a PES boundary and ffmpeg must decode it silently")
     ap.add_argument("--min-seconds", type=float, default=0, help="require this much audio")
     ap.add_argument("--wav", help="write the decoded audio (24-bit WAV)")
     a = ap.parse_args()
@@ -267,6 +277,8 @@ def main():
     if c.truncated_tail:
         info.append("the file ends inside a PES: that last block ignored (ffmpeg reports it as"
                     " an invalid frame)")
+        if a.strict_end:
+            c.e("the file ends inside a PES (--strict-end)")
     if c.soft_errors:
         info.append("%d CC/PES-length errors from lost datagrams (allowed), CC errors %d" % (
             c.soft_errors, c.cc_errors))
@@ -305,19 +317,55 @@ def main():
     if nsamp < a.min_seconds * fs:
         c.e("only %.3f s of audio" % (nsamp / fs))
 
-    # continuity of the sample index (no gaps unless allowed)
+    # continuity of the sample index (no gaps unless allowed). Synthetic: the PTS gives the
+    # index exactly. Real source: the PL stamps blocks with +-2 ticks of jitter, so a PES that
+    # starts within 3 ticks of where the previous one ended continues it.
     expect = None
+    expect_pts = None
     gaps = 0
-    for k, s, pts in samples:
-        if expect is not None and k != expect:
+    run = None                   # real source: frames since the last F, None = not yet known
+    f_seen = 0
+    for i, (k, s, pts) in enumerate(samples):
+        contiguous = True
+        if expect is not None:
+            if a.no_synth:
+                d = ((pts - int(round(expect_pts))) & MASK33)
+                d = d - (1 << 33) if d >= 1 << 32 else d
+                contiguous = abs(d) <= 3
+            else:
+                contiguous = k == expect
+        if not contiguous:
             gaps += 1
+            run = None           # F spacing can't be followed across a gap
             if not a.allow_gaps:
                 c.e("audio gap at PTS %d: sample %d, expected %d" % (pts, k, expect))
+        if a.no_synth:
+            samples[i] = (k if expect is None or not contiguous else expect, s, pts)
+            k = samples[i][0]
         expect = k + len(s)
-        if s and not (s[0][2] & 1):
-            c.e("PES at PTS %d: F bit not set on the first sample" % pts)
-        if any(x[2] & 1 for x in s[1:]):
-            c.e("PES at PTS %d: F bit on a later sample" % pts)
+        expect_pts = pts + len(s) * 90000 / fs
+        if not a.no_synth:
+            if s and not (s[0][2] & 1):
+                c.e("PES at PTS %d: F bit not set on the first sample" % pts)
+            if any(x[2] & 1 for x in s[1:]):
+                c.e("PES at PTS %d: F bit on a later sample" % pts)
+            continue
+        for j, x in enumerate(s):
+            if run is not None:
+                run += 1
+            if x[2] & 1:
+                f_seen += 1
+                if run is not None and run != 192:
+                    c.e("PES at PTS %d, sample %d: F bit %d frames after the previous one"
+                        " (want 192)" % (pts, j, run))
+                run = 0
+            elif run is not None and run >= 192:
+                c.e("PES at PTS %d, sample %d: no F bit 192 frames after the previous one"
+                    % (pts, j))
+                run = None
+    if a.no_synth and samples:
+        info.append("F bits: %d, spacing checked (192 frames, across PES boundaries)" % f_seen
+                    if f_seen else "F bits: none (source sends no block starts?)")
     if gaps:
         info.append("%d gaps in the audio (allowed)" % gaps)
 
@@ -383,6 +431,8 @@ def main():
                 c.e("ffmpeg decode differs (%d samples, %d differ)" % (n, bad))
             if dec.stderr.strip():
                 info.append("ffmpeg said: %s" % dec.stderr.decode(errors="replace")[:300])
+                if a.strict_end:
+                    c.e("ffmpeg reported errors decoding the file (--strict-end)")
 
     for x in info:
         print(x)

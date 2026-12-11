@@ -119,6 +119,11 @@ What `record` does:
 - **Ctrl-C** stops a recording cleanly. In `rtx` format mirrorctl stops accepting new data,
   waits up to 2 s for outstanding re-sends, sends `stop`, then lets ffmpeg finish the file. A
   second Ctrl-C skips the wait.
+- **Ends on a PES boundary.** Wherever a recording stops (`--seconds`, Ctrl-C, the board
+  stopping), the TS is cut between datagrams, usually inside an audio PES. mirrorctl holds
+  back the packets of a PES until it is complete and drops an incomplete last one (the
+  summary says `end: trimmed ...`), so the MKV and the `--ts` file decode without ffmpeg's
+  "s302m frame has invalid header" for the last block.
 - **Audio rate.** The board sends 32 kHz and 44.1 kHz audio as SMPTE 302M with its true
   timing. ffmpeg's s302m decoder calls every stream 48 kHz, so mirrorctl relabels the audio
   without resampling (`asetrate`; samples are unchanged). It gets the true rate in this
@@ -179,9 +184,10 @@ What `record` does:
   - the ffmpeg arguments.
 - `mirrorctl/tests/loopback.sh` (from the repository root) builds the board's stream code
   for the host (`sw/pump/test/pumphost.c`) and records from it over 127.0.0.1 with injected
-  loss. Each recording is checked with `sw/pump/test/check_ts.py` and
+  loss. Each recording is checked with `sw/pump/test/check_ts.py --strict-end` and
   `mirrorctl/tests/check_mkv.py`: FLAC, 2 channels, the right rate and 24-bit samples,
-  bit-exact against the synthetic source. The cases are:
+  bit-exact against the synthetic source; the TS ends on a PES boundary and neither ffmpeg
+  (the checker's nor mirrorctl's) reports a decode error. The cases are:
   - rtx at 48, 44.1 and 32 kHz;
   - ts at 48 and 44.1 kHz;
   - a recording stopped by SIGINT.

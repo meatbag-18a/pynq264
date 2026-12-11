@@ -132,7 +132,9 @@ gap is a loss). NACK them at once to the board's control port, from the streamin
 16 ranges per request; `count` defaults to 1, count 0 is ignored). Re-NACK what is still
 missing every ~40 ms; give up on a datagram after ~1.5 s (or when the reply says it
 expired). Write the TS in sequence order, holding datagrams that arrived after a gap until
-the gap is filled or given up; the result is exactly the board's TS. The first datagrams of
+the gap is filled or given up; the result is exactly the board's TS. A recording ends between
+datagrams, usually inside a PES: a receiver that writes a file should drop that incomplete
+last PES (mirrorctl does), or ffmpeg reports the last 302M frame as invalid. The first datagrams of
 a stream are numbered from 0: a receiver whose first datagram has a small number NACKs the
 ones before it too. To end a recording cleanly, stop accepting new sequence numbers, wait
 until the missing ones are recovered, then send `stop` (re-sends stop with the stream).
