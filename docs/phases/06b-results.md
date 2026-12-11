@@ -377,3 +377,159 @@ write + reference read 376 MB/s, NAL 30 MB/s, total ~0.78 GB/s.
 4. A P_Skip bypass of S2 (D12) would not help: S1, not S2, limits P
    frames. Loop latency should stay ≤ ~22 (L = 30: 217 cycles/MB on dense
    I frames).
+
+## R1b: S3 throughput at high bit rates
+
+R1's S3 was measured only up to ~600 bits/MB. R1b measures it on
+realistic high-rate content and cuts its words. Bench `COCOTB_TEST_FILTER=highrate
+sim/h264/run.py s3`: 8×4-MB I pictures coded by the S1/S2 reference
+models (`intra.encode_frame` + `xform`, I4x4 decisions) on synthetic
+*noisy* (dense small levels: the worst words per bit) and *mixed*
+(structured, larger levels) content. No record gaps and `nal_ready` = 1.
+Every slice NAL is byte-exact against `models/bitstream.py`. Cycles/MB
+are counted from `start` to `nal_last` over 32 MBs, so they include
+about 4 cycles/MB of slice framing (header and drain).
+
+### Where R1's cycles went
+
+R1 measured: packer words per MB by source, and CAVLC words by type.
+mbstats' parse of the same pictures through `tokens_r1` gives the same
+counts.
+
+| content | QP | bits/MB | cycles/MB | MB header | coeff_token | levels | total_zeros/runs | packer words | CAVLC busy, no word | feeder empty |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| noisy | 32 | 667 | 136.8 | 8.0 | 25.6 | 46.5 | 19.3 | 99.8 | 31.3 | 2.7 |
+| noisy | 26 | 1,085 | 152.1 | 8.0 | 26.0 | 76.8 | 24.1 | 135.2 | 13.9 | 0.0 |
+| noisy | 18 | 1,752 | **201.4** | 8.0 | 25.9 | 141.9 | 21.4 | 197.6 | 0.8 | 0.0 |
+| noisy | 14 | 1,996 | **220.3** | 8.0 | 26.0 | 162.8 | 19.8 | 216.9 | 0.3 | 0.0 |
+| mixed | 20 | 1,095 | 152.0 | 8.0 | 25.8 | 73.9 | 16.0 | 124.0 | 22.2 | 2.8 |
+| mixed | 15 | 1,380 | 154.4 | 8.0 | 25.8 | 83.2 | 18.2 | 135.5 | 14.9 | 0.8 |
+| mixed | 11 | 1,651 | 169.4 | 7.9 | 26.0 | 106.3 | 18.2 | 158.7 | 7.4 | 0.2 |
+| mixed | 8 | 1,961 | 181.5 | 8.0 | 26.0 | 121.2 | 17.5 | 173.1 | 5.2 | 0.1 |
+
+- **Above ~1,100 bits/MB, S3 is bound by packer words: one word per
+  cycle, and the packer is never the stall** (packer-not-ready cycles
+  ≤ 0.2/MB). A coded block costs 1 coeff_token word, ceil(levels/2)
+  level words and a run word, so ~45 of the words per MB carry only
+  coeff_token or run bits. The MB header is 8 words per I4x4 MB.
+- At 1,752 bits/MB (the 60p I-frame rate) R1 needs 201 cycles/MB:
+  over the ~190 target and at the 204 budget. 30p is fine: ≤ 152
+  cycles/MB up to 1,100 bits/MB.
+- Below ~1,100 bits/MB the CAVLC input is the limit. With a 4-row
+  feeder FIFO and a ~5-cycle BRAM read loop, a block takes ~5 cycles
+  instead of 4.
+
+### Changes
+
+The task's preference order was considered first:
+
+1. **A word combiner in front of the packer cannot help.** Its input
+   is the arbiter's one word per cycle, and the CAVLC issues one token
+   per cycle. Merging words after that point leaves the cycle count
+   unchanged. A 2-word-wide arbiter/combiner would only absorb the
+   header bursts: the CAVLC's ~170 tokens/MB at 1,752 bits/MB remain.
+2. **Merging in the CAVLC (done, `h264_cavlc.v`).** A block is now
+   max(1, ceil(levels/2)) tokens. coeff_token + T1 signs ride on the
+   first token and the run piece (total_zeros + run_befores, from the
+   walker) on the last. In S, a token's coeff_token/level pieces are
+   grouped greedily into ≤ 3 words of ≤ 32 bits; the grouping is
+   computed from the V registers. The run piece is appended to the last
+   word if the total is ≤ 32 bits, else it goes out as one more word.
+   Valid/ready and the FIFOs are unchanged. The P state machine loses
+   its CT/RUN-only states.
+3. **Feeder FIFO 4 → 8 rows (`h264_coef_feed.v`).** This covers the
+   read loop, so the CAVLC gets one row per cycle (4 cycles per 4x4
+   block).
+4. MB-writer lookahead and header merging were not needed (see below).
+
+### Result (R1b RTL, same pictures)
+
+| content | QP | bits/MB | cycles/MB R1 | cycles/MB R1b | MB header words | CAVLC words | CAVLC tokens | packer words | CAVLC busy, no word | feeder empty |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| noisy | 32 | 667 | 136.8 | 110.9 | 8.0 | 60.1 | 59.6 | 68.4 | 30.6 | 8.8 |
+| noisy | 26 | 1,085 | 152.1 | 122.6 | 8.0 | 81.2 | 80.5 | 89.5 | 28.6 | 1.5 |
+| noisy | 18 | 1,752 | 201.4 | **160.0** | 8.0 | 144.2 | 141.1 | 152.5 | 4.4 | 0.0 |
+| noisy | 14 | 1,996 | 220.3 | **177.7** | 8.0 | 165.2 | 160.8 | 173.5 | 1.1 | 0.0 |
+| mixed | 20 | 1,095 | 152.0 | 126.2 | 8.0 | 85.3 | 83.6 | 93.7 | 23.6 | 5.9 |
+| mixed | 15 | 1,380 | 154.4 | 127.8 | 8.0 | 93.6 | 87.5 | 101.9 | 19.3 | 3.2 |
+| mixed | 11 | 1,651 | 169.4 | 141.6 | 7.9 | 114.7 | 106.5 | 122.8 | 14.4 | 1.3 |
+| mixed | 8 | 1,961 | 181.5 | 155.7 | 8.0 | 132.3 | 118.8 | 140.6 | 10.3 | 1.4 |
+
+- CAVLC words per MB drop by ~45 (−25 to −45 %). **1,752 bits/MB: 201 →
+  160 cycles/MB; 1,996: 220 → 178.** Up to 1,100 bits/MB: ≤ 126 (the
+  CAVLC input bound: ~26 blocks × 4 cycles + header).
+- At high rates S3 is still bound by words, now ≈ the K = 2 level-pair
+  limit plus the 8 header words. Small levels also cost bits: per bit,
+  noisy content has more levels than any corpus stream, so it is the
+  worst case here.
+- Packer stalls are ≤ 0.3/MB and MB-header stalls are 0. The 4–14
+  cycles/MB of "CAVLC busy, no word" on mixed content at ≥ 1,380
+  bits/MB come from MB hand-over and multi-word escape tokens, where S
+  takes 2–3 cycles per token. The remaining cut is MB-writer lookahead
+  (≤ ~10 cycles/MB). It is not needed for the targets.
+
+Cost (yosys `synth_xilinx -flatten`, module alone): `h264_cavlc` 2,218
+→ 2,541 LUT (**+323**), 1,540 → 1,575 FF, 14 RAM32M unchanged. The
+increase is the grouping shifters and the run-append shifter.
+`h264_coef_feed` 19 → 24 LUT (+5), 29 → 33 FF; the 8-entry FIFO still
+fits the same RAM32M. D9: the grouping logic sits between the V and S
+registers (length adds, compares, ≤ 32-bit shifts). The run append is
+on the S → FIFO path: a LUTRAM read, a 6-bit add/compare and a 32-bit
+shift. No P&R was run.
+
+Benches: `run.py s3` (streams under back-pressure, throughput,
+highrate) passes, with every slice NAL byte-exact and all checkers 0.
+`run.py cavlc` passes. Broken variants, all caught:
+
+| variant | bench | result |
+|---|---|---|
+| `h264_cavlc` BUG=3: a multi-word token skips a word when the output FIFO is full | `run_variant.py cavlc BUG=3`; `s3 CAVLC_BUG=3` (streams) | random + corners fail; s3: NAL differs (random0, under back-pressure) |
+| `h264_cavlc` BUG=4: run piece always appended (merge past 32 bits) | `cavlc BUG=4`; `s3 CAVLC_BUG=4` | out_len 33/34 asserted; s3: NAL differs |
+| `h264_cavlc` BUG=2 (R1's, now: a token carrying coeff_token dropped under a full FIFO) | `cavlc BUG=2` | random + corners fail |
+| `h264_coef_feed` BUG=1: room for 9 rows (FIFO overrun when the CAVLC stalls) | `s3 FEED_BUG=1` | NAL differs |
+
+`h264_cavlc` and `h264_coef_feed` gained a `sim_n_err` output (the sum
+of their checkers; 0 without `SIM`) for the core's `sim_n_err`.
+
+### Cycle model updated to the RTL's word scheme
+
+`cycle_model.py` now models S3 as built. The `--scheme` options are r1b
+(the default), r1, and greedy (A3's old assumption). Each block's words
+follow `tokens_r1`, from the real CAVLC rules. The MB header uses one
+word per syntax element (`header_words_r1`: 8 for I4x4, 4 for I16x16,
+6–7 for P_L0_16x16 in a P slice). The CAVLC stages L → A → C are
+modelled as in the RTL: 4 cycles per 4x4 block in (5 with R1's feeder),
+a2c after the previous block's last token and its run walker, 6 cycles
+from token to output FIFO, and 9 words held past P. A 6-cycle bubble
+per MB is fitted to the bench. On the bench pictures, R1's model is
+within 2.2 % of the RTL. R1b's model is 1–7 % low: 1 % on noisy content
+and up to 7 % on mixed content with long escape levels.
+`--rows 4`, max RSS ≤ 37 MB per run, one run at a time, `nice -n 19`.
+
+1080p30 (budget 408, target ≤ 370 up to 1,100 bits/MB):
+
+| | R1 (`--scheme r1`) | R1b |
+|---|---:|---:|
+| sweep, I4x4 at 1,100 bits/MB (full pipeline, steady) | 155 | 124 (S2-bound) |
+| sweep, 1,700 / 2,000 bits/MB | 212 / 226 | 163 / 179 |
+| budget, S3 alone at 1,100 bits/MB (I4 / I16 / P) | 155 / 159 / 154 | 119 / 123 / 119 |
+| budget, S3 alone at 1,700 bits/MB (I4 / I16 / P) | 213 / 213 / 211 | 164 / 164 / 162 |
+| corpus I frames, frame 0, worst steady (syn_noisy QP 12, 1,966 bits/MB) | 227 | 180 |
+
+**30p fits with a wide margin either way.** R1 needs ≤ 163 cycles/MB up
+to ~1,140 bits/MB, against the 370 target.
+
+1080p60 (`--section p60`, 204 cycles/MB, 240 Mb/s CBR, IDR every 10,
+8 refinement points):
+
+| r (I/P bits) | I bits/MB | R1: I cycles/MB, I frame / T, lag | R1b: I cycles/MB, I frame / T, lag | P cycles/MB (both) |
+|---|---:|---:|---:|---:|
+| 3 | 1,225 | 166, 0.81 T, 0 | 128, 0.63 T, 0 | 168 |
+| 4 | 1,508 | 192, 0.94 T, 0 | 145, 0.71 T, 0 | 168 |
+| 5 | 1,751 | 213, **1.04 T**, 0.04 frame (2 input buffers) | 164, 0.80 T, 0 | 168 |
+
+**With R1b, 60p fits.** Every frame takes ≤ 0.82 T with one input frame
+buffer; P frames are S1-bound at 168 cycles/MB. That holds as long as
+S3 at 1,750 bits/MB stays under ~190 cycles/MB. The RTL measures 160
+(noisy, the worst case); the model gives 164 on corpus content. With 24
+refinement points 60p still does not fit, because S1 is at 232.
