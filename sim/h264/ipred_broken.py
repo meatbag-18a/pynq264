@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Self-test of the intra benches (Phase 6b R3): build the RTL with each
+deliberately broken variant and check that the bench fails on it.
+
+    source pynq/env.sh
+    nice sim/h264/ipred_broken.py              # all variants
+    nice sim/h264/ipred_broken.py DC STALE     # some
+
+Variants (defines in the RTL, simulation self-test only):
+  IP_BROKEN_DC     s2_ipred: I4x4 / chroma DC with only the left neighbour
+                   available treated as "both" (wrong availability rule)
+  IP_BROKEN_HV     s2_ipred: chroma H and V predictions swapped
+  IP_BROKEN_DEP    s2_ipred: scheduler ignores the left neighbour inside
+                   the MB (issues a block before its left neighbour's recon)
+  IP_BROKEN_STALE  s2_ipred: x = 0 blocks and the MB-level parameters do not
+                   wait for the left MB's reconstruction (stale edge data)
+  S1_BROKEN_PM     s1_intra: predicted I4x4 mode ignores the MB above
+Builds go to build/h264/cocotb/ipred_broken_<variant>/. Exit status 0 iff
+every variant fails at least one test.
+"""
+import os
+import sys
+from pathlib import Path
+
+from cocotb_tools.runner import get_runner
+from cocotb_tools.check_results import get_results
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from run import BENCHES, ROOT, RTL  # noqa: E402
+
+VARIANTS = {
+    "DC": ("IP_BROKEN_DC", "s2_ipred", "t2_random_modes"),
+    "HV": ("IP_BROKEN_HV", "s2_ipred", "t2_random_modes"),
+    "DEP": ("IP_BROKEN_DEP", "s2_ipred", "t2_random_modes"),
+    "STALE": ("IP_BROKEN_STALE", "s2_ipred", "t2_random_modes"),
+    "PM": ("S1_BROKEN_PM", "intra", "t1_smoke|t2_pictures"),
+}
+
+
+def main(names):
+    names = names or list(VARIANTS)
+    caught = {}
+    for v in names:
+        define, bench, tests = VARIANTS[v]
+        top, srcs, module, params = BENCHES[bench]
+        build = ROOT / "build/h264/cocotb" / f"ipred_broken_{v}"
+        build.mkdir(parents=True, exist_ok=True)
+        runner = get_runner("icarus")
+        runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
+                     includes=[RTL, RTL / "sim"], parameters=params, timescale=("1ps", "1ps"),
+                     build_args=["-DSIM", "-g2012", f"-D{define}"])
+        results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,
+                              test_filter=tests,
+                              extra_env={"PYTHONPATH": str(HERE), "IP_SCALE": os.environ.get("IP_SCALE", "0.4")})
+        n_tests, n_fail = get_results(results)
+        caught[v] = (n_fail, n_tests)
+    print()
+    for v, (f, t) in caught.items():
+        print(f"{VARIANTS[v][0]}: {f}/{t} tests fail -> {'caught' if f else 'NOT CAUGHT'}")
+    return 0 if all(f for f, _ in caught.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

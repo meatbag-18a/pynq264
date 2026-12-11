@@ -29,6 +29,8 @@ BENCHES = {
     "s2_xform": ("s2_xform", CHECKERS + sorted((RTL / "s2").glob("s2_*.v")), "test_s2_xform", {}),
     "s2_ipred": ("ipred_tb", CHECKERS + sorted((RTL / "s2").glob("s2_*.v")) + [HERE / "tb/ipred_tb.v"],
                  "test_s2_ipred", {}),
+    "intra": ("intra_tb", CHECKERS + sorted((RTL / "s1").glob("s1_*.v")) + sorted((RTL / "s2").glob("s2_*.v"))
+              + [HERE / "tb/intra_tb.v"], "test_intra", {}),
 }
 
 
