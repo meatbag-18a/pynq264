@@ -11,10 +11,24 @@ waiting for slot_free) and S1 (MB records: modes, mvd = mv - mvp from the
 model's MV predictor, P_Skip-MV flag, CBP, TotalCoeff). Every slice NAL
 must equal models/bitstream.py's byte for byte; random record gaps and
 nal_ready back-pressure; every in-RTL checker at 0.
+
+`highrate` (R1b): I pictures coded by the S1/S2 reference models
+(models/intra.py + xform.py) on synthetic noisy/mixed content at QP 8..32,
+~670..2,000 bits/MB: cycles/MB, packer words per source, CAVLC tokens and
+where the cycles without a packer word go. Select tests with
+COCOTB_TEST_FILTER (e.g. =highrate); S3_HIGHRATE_BP=1 reruns each picture
+under back-pressure.
+
+Broken variants (must FAIL, sim/h264/run_variant.py s3 PARAM=N, e.g. with
+COCOTB_TEST_FILTER=streams): CAVLC_BUG=3 (a multi-word CAVLC token loses
+a word under back-pressure), CAVLC_BUG=4 (run piece merged past 32 bits),
+FEED_BUG=1 (feeder FIFO overrun when the CAVLC stalls).
 """
 import random
 import sys
 from pathlib import Path
+
+import os
 
 import cocotb
 from cocotb.clock import Clock
@@ -24,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "models"))
 import bitstream as bs  # noqa: E402
 from bitstream import FrameParams, I4, I16, P16, PSKIP, ZIGZAG, total_coeff  # noqa: E402
 import check_streams as cs  # noqa: E402
+import intra  # noqa: E402
 
 
 def v(s):
@@ -263,3 +278,100 @@ async def throughput(dut):
         print(f"  {name:16s}: {by * 8 / 32:7.1f} bits/MB, {cyc / 32:6.1f} cycles/MB "
               f"(the bench writes coded coefficient rows at 1 word/cycle before the record)")
     check_errors(dut)
+
+
+# ---------------------------------------------------------------- R1b: high bit rates
+class Mon:
+    """Per-cycle accounting while `on`: packer words by source, CAVLC
+    tokens (issue cycles of its P stage), and why a cycle carries no
+    packer word."""
+
+    def __init__(self, dut):
+        self.dut, self.on = dut, False
+        self.c = dict(cyc=0, sh=0, hdr=0, cav=0, tok=0, stall_pk=0, cav_busy=0, cav_feed=0, hdr_wait=0, plan=0)
+        cocotb.start_soon(self.run())
+
+    async def run(self):
+        d, c = self.dut, self.c
+        while True:
+            await ReadOnly()
+            if self.on:
+                c["cyc"] += 1
+                c["tok"] += v(d.u_cavlc.p_issue)
+                mv, mr, sr, al = v(d.m_valid), v(d.m_ready), v(d.u_arb.s_ready), v(d.allow)
+                if mv and mr:
+                    c["sh" if sr & 1 else "hdr" if sr & 2 else "cav"] += 1
+                elif mv:
+                    c["stall_pk"] += 1
+                elif al == 4:
+                    # CAVLC's turn, no word: a block in the engine, or the engine waits for input
+                    c["cav_busy" if (v(d.u_cavlc.lfull) or v(d.u_cavlc.a_full) or v(d.u_cavlc.pst)
+                                     or v(d.u_cavlc.r_busy)) else "cav_feed"] += 1
+                elif al == 2:
+                    c["hdr_wait"] += 1
+                else:
+                    c["plan"] += 1
+            await FallingEdge(self.dut.clk)
+
+
+HIGHRATE = [   # (content, QP): synthetic pictures through the intra/transform model (I4x4 decisions)
+    ("noisy", 32), ("noisy", 26), ("noisy", 18), ("noisy", 14),
+    ("mixed", 20), ("mixed", 15), ("mixed", 11), ("mixed", 8),
+]
+
+
+def model_mbs(kind, qp, mbw, mbh, seed):
+    """MB records of one I picture coded by the S1/S2 reference models
+    (intra decision + transform/quantisation at QP): realistic level
+    statistics at high bit rates."""
+    r = random.Random(seed)
+    src = intra.synth_picture(r, mbw, mbh, kind)
+    outs, _ = intra.encode_frame(src, qp)
+    mbs = [intra.mb_record(o) for o in outs]
+    for mb in mbs:
+        for blk in [b for b in mb.luma] + [mb.dc] + mb.cdc + [b for c in mb.cac for b in c]:
+            assert all(abs(x) <= 2063 for x in blk)
+    return mbs
+
+
+@cocotb.test()
+async def highrate(dut):
+    """R1b: S3 cycles/MB at 600..2,200 bits/MB on model-coded pictures (no
+    record gaps, nal_ready = 1), byte-exact, with the word split and where
+    the cycles go. S3_HIGHRATE_BP=1 also reruns each picture under
+    back-pressure (correctness only)."""
+    await setup(dut)
+    mon = Mon(dut)
+    mbw, mbh = 8, 4
+    n = mbw * mbh
+    rng = random.Random(23)
+    bp = os.environ.get("S3_HIGHRATE_BP", "0") == "1"
+    print("s3 highrate (%dx%d MBs, I4x4 decisions from the intra model; per MB):" % (mbw, mbh))
+    print("  %-10s %4s %8s %8s | %6s %6s %6s %6s %6s | %6s %6s %6s %6s %6s"
+          % ("content", "QP", "bits/MB", "cyc/MB", "sh", "hdr", "cavlc", "words", "tokens",
+             "pk-st", "cav", "feed", "hdr-w", "plan"))
+    for i, (kind, qp) in enumerate(HIGHRATE):
+        fp = FrameParams(mbw, mbh, slice_type="I", idr=True, frame_num=0, idr_pic_id=i, qp=qp)
+        mbs = model_mbs(kind, qp, mbw, mbh, 100 + i)
+        want = bs.slice_nal(fp, mbs)
+        for k in mon.c:
+            mon.c[k] = 0
+        mon.on = True
+        got, cyc = await run_frame(dut, fp, mbs, rng, 1.0, 1.0, run_frame.frees)
+        mon.on = False
+        assert got == want, f"highrate {kind} QP {qp}: NAL differs (got {len(got)} B, want {len(want)} B)"
+        c = mon.c
+        words = c["sh"] + c["hdr"] + c["cav"]
+        print("  %-10s %4d %8.0f %8.1f | %6.2f %6.1f %6.1f %6.1f %6.1f | %6.1f %6.1f %6.1f %6.1f %6.1f"
+              % (kind, qp, len(want) * 8 / n, cyc / n, c["sh"] / n, c["hdr"] / n, c["cav"] / n, words / n,
+                 c["tok"] / n, c["stall_pk"] / n, c["cav_busy"] / n, c["cav_feed"] / n,
+                 c["hdr_wait"] / n, c["plan"] / n))
+        if bp:
+            got, _ = await run_frame(dut, fp, mbs, rng, 0.5, 0.4, run_frame.frees)
+            assert got == want, f"highrate {kind} QP {qp} (back-pressure): NAL differs"
+    print("  packer words/MB: sh slice header, hdr MB writer, cavlc CAVLC; tokens = CAVLC issue cycles;")
+    print("  cycles without a packer word:")
+    print("  pk-st packer not ready, cav CAVLC's turn with a block in the engine, feed CAVLC's turn")
+    print("  with the engine empty, hdr-w MB header's turn without a word, plan no transaction planned")
+    e = check_errors(dut)
+    print(f"s3 highrate: all slice NALs byte-exact, checkers {e}")

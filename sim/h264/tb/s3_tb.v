@@ -3,7 +3,11 @@
 // plus a coefficient-buffer BRAM model (write port driven by the bench,
 // read port with output register: 2-cycle latency).
 `timescale 1ps / 1ps
-module s3_tb (
+module s3_tb #(
+    // bench self-test only (broken variants, sim/h264/run_variant.py)
+    parameter CAVLC_BUG = 0,
+    parameter FEED_BUG = 0
+) (
     input          clk,
     input          rst,
     // frame
@@ -77,7 +81,7 @@ module s3_tb (
         .h_valid(h_v), .h_ready(h_r), .h_cmd(h_c), .h_bits(h_b), .h_len(h_n), .h_last(h_l),
         .d_valid(d_v), .d_ready(d_r), .d_slot(d_slot), .d_id(d_id), .d_kind(d_kind), .d_nc(d_nc),
         .d_mblast(d_ml), .allow(allow), .txn_done(m_valid && m_ready && m_last));
-    h264_coef_feed #(.RD_LAT(2)) u_feed (
+    h264_coef_feed #(.RD_LAT(2), .BUG(FEED_BUG)) u_feed (
         .clk(clk), .rst(rst), .d_valid(d_v), .d_ready(d_r), .d_slot(d_slot), .d_id(d_id),
         .d_kind(d_kind), .d_nc(d_nc), .d_mblast(d_ml), .cb_rd(cb_rd), .cb_addr(cb_raddr),
         .cb_data(cb_q1), .c_valid(f_v), .c_ready(f_r), .c_data(f_d), .c_kind(f_k), .c_nc(f_nc),
@@ -89,7 +93,7 @@ module s3_tb (
         if (cb_rd) cb_q0 <= cbm[cb_raddr];
         cb_q1 <= cb_q0;
     end
-    h264_cavlc u_cavlc (
+    h264_cavlc #(.BUG(CAVLC_BUG)) u_cavlc (
         .clk(clk), .rst(rst), .in_valid(f_v), .in_ready(f_r), .in_data(f_d), .in_kind(f_k),
         .in_nc(f_nc), .out_valid(c_v), .out_ready(c_r), .out_bits(c_b), .out_len(c_n),
         .out_last(c_l));

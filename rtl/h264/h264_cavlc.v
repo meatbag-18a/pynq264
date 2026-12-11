@@ -13,10 +13,14 @@
 //     sampled with the first beat of a block.
 //   * output: one word per cycle, out_bits[out_len-1:0] (first bit of
 //     the stream in bit out_len-1), out_len 1..32, out_last on the last
-//     word of the block. Words: coeff_token + trailing-ones signs; then
-//     the levels, K = 2 per word (D11) when the pair fits in 32 bits
-//     (else one per word); then total_zeros + all run_before (<= 30
-//     bits, so one word). A block with TotalCoeff 0 is one word.
+//     word of the block. One token per cycle, K = 2 levels per token
+//     (D11); a block is max(1, ceil(levels/2)) tokens (R1b): the first
+//     token also carries coeff_token + trailing-ones signs, the last one
+//     total_zeros + all run_before (<= 30 bits, from the run walker).
+//     A token's pieces go out greedily in words of <= 32 bits (usually
+//     one word; up to 4 when long escapes do not fit). A block with no
+//     levels (TotalCoeff 0 or trailing ones only) is the coeff_token
+//     piece and its run piece.
 //
 // Pipeline (timing first, D9: every stage is a few LUT levels; all
 // stage-to-stage moves are valid/ready, no fixed-latency assumptions):
@@ -25,10 +29,13 @@
 //      run_before code of every position, all computed in parallel
 //   C  coding registers: coeff_token word, total_zeros code, level
 //      pair one-hots; issue stage P emits one token per cycle:
-//      CT (coeff_token + signs), LV (two levels), RUN
+//      LV (two levels; the first with coeff_token, the last with the run
+//      piece) or CT (a block without levels: coeff_token + run piece)
 //   T -> W (|level|, levelCode, threshold flags) -> U (suffixLength chain
-//      over the pair) -> V (level_prefix/suffix words) -> S (pair word,
-//      split pair, or the run word) -> output FIFO (4 words) -> out
+//      over the pair) -> V (level_prefix/suffix words) -> S (the token's
+//      coeff_token/level pieces grouped into <= 3 words, the run piece
+//      appended to the last one or sent after it) -> output FIFO (4
+//      words) -> out
 //   run walker: concatenates total_zeros and the emitted run_before
 //      codes, two per cycle, into a 4-entry FIFO read by S.
 // in_ready and the pipeline's advance depend only on registered state
@@ -40,7 +47,11 @@
 `timescale 1ns / 1ps
 module h264_cavlc #(
     // bench self-test only: 1 = suffixLength escalation capped at 3,
-    // 2 = a coeff_token word is dropped when the output FIFO is full
+    // 2 = a token carrying coeff_token is dropped when the output FIFO is full,
+    // 3 = a token's next word is skipped when the output FIFO is full (a
+    //     multi-word token loses a word under back-pressure),
+    // 4 = the run piece is always appended to the token's last word (a
+    //     merge past 32 bits)
     parameter BUG = 0
 ) (
     input             clk,
@@ -56,13 +67,15 @@ module h264_cavlc #(
     input             out_ready,
     output     [31:0] out_bits,
     output     [5:0]  out_len,
-    output            out_last
+    output            out_last,
+    // simulation: total errors of the in-module checkers (0 without SIM)
+    output     [31:0] sim_n_err
 );
 `include "h264_cavlc_tables.vh"
 
     localparam [1:0] K16 = 2'd0, KAC = 2'd1, KCDC = 2'd2;
-    localparam [1:0] TK_CT = 2'd0, TK_LV = 2'd1, TK_RUN = 2'd2;
-    localparam [1:0] P_IDLE = 2'd0, P_CT = 2'd1, P_LV = 2'd2, P_RUN = 2'd3;
+    localparam [1:0] TK_CT = 2'd0, TK_LV = 2'd1;
+    localparam [1:0] P_IDLE = 2'd0, P_CT = 2'd1, P_LV = 2'd2;
     // zig-zag: scan index s -> raster index, 4 bits each, s = 0 in bits 3:0
     localparam [63:0] ZZ = {4'd15, 4'd14, 4'd11, 4'd7, 4'd10, 4'd13, 4'd12, 4'd9,
                             4'd6, 4'd3, 4'd2, 4'd5, 4'd8, 4'd4, 4'd1, 4'd0};
@@ -273,7 +286,7 @@ module h264_cavlc #(
     reg  [8:0]  t_code;
     reg  [4:0]  t_len;
     reg  [15:0] t_v0, t_v1;
-    reg         t_n2, t_first, t_slinit, t_t1lt3, t_last;
+    reg         t_n2, t_first, t_slinit, t_t1lt3, t_last, t_run;
     wire        w_rdy;
     wire        t_rdy = !t_valid || w_rdy;
 
@@ -292,9 +305,7 @@ module h264_cavlc #(
     wire [15:0] nlb = hsb(lnext & ~nla);
 
     wire        p_issue = t_rdy && (pst != P_IDLE);
-    wire        p_lastc = (pst == P_CT && c_nlv == 4'd0 && !c_need_run)
-                       || (pst == P_LV && c_nlv == 4'd1 && !c_need_run)
-                       || (pst == P_RUN);
+    wire        p_lastc = (pst == P_CT) || (pst == P_LV && c_nlv == 4'd1);
     wire        r_busy_end;         // walker idle or on its last step
     assign a2c = a_full && r_busy_end && ((pst == P_IDLE) || (p_lastc && t_rdy));
 
@@ -308,7 +319,8 @@ module h264_cavlc #(
                 t_valid <= p_issue;
             if (p_issue) begin
                 t_last   <= p_lastc;
-                t_typ    <= (pst == P_CT) ? TK_CT : (pst == P_LV) ? TK_LV : TK_RUN;
+                t_run    <= p_lastc && c_need_run;
+                t_typ    <= (pst == P_CT) ? TK_CT : TK_LV;
                 t_code   <= c_ctw;
                 t_len    <= c_ctl;
                 t_v0     <= pv0;
@@ -318,14 +330,14 @@ module h264_cavlc #(
                 t_slinit <= c_slinit;
                 t_t1lt3  <= c_t1lt3;
                 case (pst)
-                    P_CT: pst <= (c_nlv != 4'd0) ? P_LV : c_need_run ? P_RUN : P_IDLE;
+                    P_CT: pst <= P_IDLE;
                     P_LV: begin
                         clmask  <= lnext;
                         cla     <= nla;
                         clb     <= nlb;
                         c_nlv   <= c_nlv - 4'd1;
                         c_first <= 1'b0;
-                        pst <= (c_nlv != 4'd1) ? P_LV : c_need_run ? P_RUN : P_IDLE;
+                        pst <= (c_nlv != 4'd1) ? P_LV : P_IDLE;
                     end
                     default: pst <= P_IDLE;
                 endcase
@@ -343,7 +355,7 @@ module h264_cavlc #(
                 c_slinit   <= (a_tc > 5'd10) && (a_t1 != 2'd3);
                 c_t1lt3    <= (a_t1 != 2'd3);
                 c_first    <= 1'b1;
-                pst        <= P_CT;
+                pst        <= (a_nlvc[4:1] != 4'd0) ? P_LV : P_CT;
             end
         end
     end
@@ -358,7 +370,7 @@ module h264_cavlc #(
     reg  [16:0] w_lc0, w_lc1;
     reg  [5:1]  w_gt0, w_gt1;       // |level| > 3 << (k-1), k = 1..5
     reg  [7:0]  w_lt0, w_lt1;       // levelCode < 14, < 30, < 15 << s (s = 1..6)
-    reg         w_n2, w_first, w_slinit, w_last;
+    reg         w_n2, w_first, w_slinit, w_last, w_run;
     wire        u_rdy;
     assign      w_rdy = !w_valid || u_rdy;
 
@@ -403,6 +415,7 @@ module h264_cavlc #(
             w_first  <= t_first;
             w_slinit <= t_slinit;
             w_last   <= t_last;
+            w_run    <= t_run;
         end
     end
 
@@ -428,7 +441,7 @@ module h264_cavlc #(
     reg  [16:0] u_lc0, u_lc1;
     reg  [2:0]  u_sl0, u_sl1;
     reg         u_lt0, u_lt1, u_e19_0, u_e19_1;   // normal code / 19-bit escape
-    reg         u_n2, u_last;
+    reg         u_n2, u_last, u_first, u_run;
     reg  [2:0]  slreg;
     wire        v_rdy;
     assign      u_rdy = !u_valid || v_rdy;
@@ -455,6 +468,8 @@ module h264_cavlc #(
             u_e19_1 <= 1'b0;                        // sl1 >= 1 always
             u_n2    <= w_n2;
             u_last  <= w_last;
+            u_first <= w_first;
+            u_run   <= w_run;
             if (w_valid && w_typ == TK_LV)
                 slreg <= sl2;
         end
@@ -482,10 +497,11 @@ module h264_cavlc #(
     endfunction
 
     reg         v_valid;
-    reg  [1:0]  v_typ;
     reg  [12:0] v_c0, v_c1;
     reg  [4:0]  v_l0, v_l1;
-    reg         v_n2, v_fits, v_last;
+    reg  [8:0]  v_ct;
+    reg  [4:0]  v_ctl;
+    reg         v_has0, v_n2, v_hasct, v_run, v_last;
     wire        s_rdy;
     assign      v_rdy = !v_valid || s_rdy;
     wire [17:0] lw0 = lvl_code(u_lc0, u_sl0, u_lt0, u_e19_0);
@@ -496,13 +512,16 @@ module h264_cavlc #(
             v_valid <= 1'b0;
         else if (v_rdy) begin
             v_valid <= u_valid;
-            v_typ   <= u_typ;
-            v_c0    <= (u_typ == TK_LV) ? lw0[12:0] : {4'd0, u_code};
-            v_l0    <= (u_typ == TK_LV) ? lw0[17:13] : u_len;
+            v_c0    <= lw0[12:0];
+            v_l0    <= lw0[17:13];
             v_c1    <= lw1[12:0];
             v_l1    <= lw1[17:13];
+            v_ct    <= u_code;
+            v_ctl   <= u_len;
+            v_has0  <= (u_typ == TK_LV);
             v_n2    <= (u_typ == TK_LV) && u_n2;
-            v_fits  <= ({1'b0, lw0[17:13]} + {1'b0, lw1[17:13]}) <= 6'd32;
+            v_hasct <= u_first;
+            v_run   <= u_run;
             v_last  <= u_last;
         end
     end
@@ -526,66 +545,99 @@ module h264_cavlc #(
 `endif
 
     // =====================================================================
-    // S: output word (pair, split pair, single, or the run word) -> FIFO
+    // S: token pieces {coeff_token, level 0, level 1} -> <= 3 words
+    // (greedy, each <= 32 bits; grouped from the V registers), then the
+    // run piece: appended to the last word if it fits, else one more word
     // =====================================================================
+    // grouping (V -> S): pieces absent have length 0 and value 0
+    wire [5:0]  g_lc = v_hasct ? {1'b0, v_ctl} : 6'd0;
+    wire [5:0]  g_la = v_has0 ? {1'b0, v_l0} : 6'd0;
+    wire [5:0]  g_lb = v_n2 ? {1'b0, v_l1} : 6'd0;
+    wire [31:0] g_c  = v_hasct ? {23'd0, v_ct} : 32'd0;
+    wire [31:0] g_a  = v_has0 ? {19'd0, v_c0} : 32'd0;
+    wire [31:0] g_b  = v_n2 ? {19'd0, v_c1} : 32'd0;
+    wire [6:0]  g_lab = {1'b0, g_la} + {1'b0, g_lb};
+    wire [6:0]  g_lca = {1'b0, g_lc} + {1'b0, g_la};
+    wire [7:0]  g_all = {1'b0, g_lab} + {2'd0, g_lc};
+    wire [31:0] g_ab = (g_a << g_lb) | g_b;
+    reg  [31:0] g_w0, g_w1, g_w2;
+    reg  [5:0]  g_l0, g_l1, g_l2;
+    reg  [1:0]  g_nw;
+    always @* begin
+        g_w1 = 32'd0; g_l1 = 6'd0; g_w2 = 32'd0; g_l2 = 6'd0;
+        if (g_all <= 8'd32) begin                   // one word
+            g_w0 = (g_c << g_lab[5:0]) | g_ab;      g_l0 = g_all[5:0];      g_nw = 2'd1;
+        end else if (g_lca <= 7'd32) begin          // coeff_token + level 0 | level 1
+            g_w0 = (g_c << g_la) | g_a;             g_l0 = g_lca[5:0];
+            g_w1 = g_b;                             g_l1 = g_lb;            g_nw = 2'd2;
+        end else if (g_lab <= 7'd32) begin          // coeff_token | pair
+            g_w0 = g_c;                             g_l0 = g_lc;
+            g_w1 = g_ab;                            g_l1 = g_lab[5:0];      g_nw = 2'd2;
+        end else begin                              // coeff_token | level 0 | level 1
+            g_w0 = g_c;                             g_l0 = g_lc;
+            g_w1 = g_a;                             g_l1 = g_la;
+            g_w2 = g_b;                             g_l2 = g_lb;            g_nw = 2'd3;
+        end
+    end
+
     reg         s_valid;
-    reg  [1:0]  s_typ;
-    reg  [12:0] s_w0, s_w1;
-    reg  [4:0]  s_l0, s_l1;
-    reg  [31:0] s_pw;
-    reg  [5:0]  s_pl;
-    reg         s_n2, s_fits, s_half, s_last;
+    reg  [31:0] s_w0, s_w1, s_w2;
+    reg  [5:0]  s_l0, s_l1, s_l2;
+    reg  [1:0]  s_nw, s_idx;
+    reg         s_run, s_ct, s_last;
 
     wire        rf_empty;           // run FIFO (walker -> S)
     wire [31:0] rf_acc;
     wire [5:0]  rf_len;
     wire        of_full;            // output FIFO (S -> out)
 
-    wire        s_split = s_n2 && !s_fits;
-    wire        s_run = (s_typ == TK_RUN);
-    wire        s_push = s_valid && !of_full && (!s_run || !rf_empty);
-    wire        s_done = s_push && !(s_split && !s_half);
+    wire [31:0] s_cw = (s_idx == 2'd0) ? s_w0 : (s_idx == 2'd1) ? s_w1 : s_w2;
+    wire [5:0]  s_cl = (s_idx == 2'd0) ? s_l0 : (s_idx == 2'd1) ? s_l1 : s_l2;
+    wire        s_atl = (s_idx == s_nw - 2'd1);     // the token's last grouped word
+    wire        s_rw = (s_idx == s_nw);             // the run piece alone
+    wire [6:0]  s_rl = {1'b0, s_cl} + {1'b0, rf_len};
+    wire        s_rfit = (s_rl <= 7'd32) || (BUG == 4);
+    wire        s_needrf = s_run && (s_rw || s_atl);
+    wire        s_push = s_valid && !of_full && (!s_needrf || !rf_empty);
+    wire        s_fin = s_rw || (s_atl && (!s_run || s_rfit));     // token's last word
+    wire        s_done = s_push && s_fin;
     assign s_rdy = !s_valid || s_done
-                 || (BUG == 2 && s_valid && of_full && s_typ == TK_CT);
+                 || (BUG == 2 && s_valid && of_full && s_ct);
     wire        rf_pop = s_done && s_run;
 
     reg  [31:0] s_bits;
     reg  [5:0]  s_len;
     reg         s_lastw;
     always @* begin
-        if (s_run) begin
-            s_bits = rf_acc;            s_len = rf_len;         s_lastw = s_last;
-        end else if (s_n2 && s_fits) begin
-            s_bits = s_pw;              s_len = s_pl;           s_lastw = s_last;
-        end else if (s_split && !s_half) begin
-            s_bits = {19'd0, s_w0};     s_len = {1'b0, s_l0};   s_lastw = 1'b0;
-        end else if (s_split) begin
-            s_bits = {19'd0, s_w1};     s_len = {1'b0, s_l1};   s_lastw = s_last;
+        if (s_rw) begin
+            s_bits = rf_acc;                        s_len = rf_len;
+        end else if (s_atl && s_run && s_rfit) begin
+            s_bits = (s_cw << rf_len) | rf_acc;     s_len = s_rl[5:0];
         end else begin
-            s_bits = {19'd0, s_w0};     s_len = {1'b0, s_l0};   s_lastw = s_last;
+            s_bits = s_cw;                          s_len = s_cl;
         end
+        s_lastw = s_last && s_fin;
     end
 
-    wire [31:0] pw = ({19'd0, v_c0} << v_l1) | {19'd0, v_c1};
     always @(posedge clk) begin
         if (rst) begin
             s_valid <= 1'b0;
-            s_half  <= 1'b0;
+            s_idx   <= 2'd0;
         end else begin
-            if (s_push && s_split && !s_half)
-                s_half <= 1'b1;
+            if ((s_push || (BUG == 3 && s_valid && of_full)) && !s_fin)
+                s_idx <= s_idx + 2'd1;
             if (s_rdy) begin
                 s_valid <= v_valid;
-                s_typ   <= v_typ;
-                s_w0    <= v_c0;
-                s_l0    <= v_l0;
-                s_w1    <= v_c1;
-                s_l1    <= v_l1;
-                s_pw    <= pw;
-                s_pl    <= {1'b0, v_l0} + {1'b0, v_l1};
-                s_n2    <= v_n2;
-                s_fits  <= v_fits;
-                s_half  <= 1'b0;
+                s_w0    <= g_w0;
+                s_w1    <= g_w1;
+                s_w2    <= g_w2;
+                s_l0    <= g_l0;
+                s_l1    <= g_l1;
+                s_l2    <= g_l2;
+                s_nw    <= g_nw;
+                s_idx   <= 2'd0;
+                s_run   <= v_run;
+                s_ct    <= v_hasct;
                 s_last  <= v_last;
             end
         end
@@ -721,15 +773,19 @@ module h264_cavlc #(
 `ifdef SIM
     wire busy_any = lfull || a_full || (pst != P_IDLE) || t_valid || w_valid || u_valid
                     || v_valid || s_valid || out_valid;
+    wire [31:0] e_in, e_out, e_live;
     vr_check #(.W(71), .NAME("h264_cavlc.in")) u_chk_in (
         .clk(clk), .rst(rst), .valid(in_valid), .ready(in_ready),
-        .data({in_kind, in_nc, in_data}), .error(), .n_err(), .n_xfer());
+        .data({in_kind, in_nc, in_data}), .error(), .n_err(e_in), .n_xfer());
     vr_check #(.W(39), .NAME("h264_cavlc.out")) u_chk_out (
         .clk(clk), .rst(rst), .valid(out_valid), .ready(out_ready),
-        .data({out_last, out_len, out_bits}), .error(), .n_err(), .n_xfer());
+        .data({out_last, out_len, out_bits}), .error(), .n_err(e_out), .n_xfer());
     liveness_check #(.N(16), .NAME("h264_cavlc.progress")) u_chk_live (
         .clk(clk), .rst(rst), .start(1'b0), .done(1'b0),
         .busy(busy_any && out_ready), .progress(out_fire),
-        .error(), .n_err(), .outstanding(), .n_done(), .max_lat());
+        .error(), .n_err(e_live), .outstanding(), .n_done(), .max_lat());
+    assign sim_n_err = e_in + e_out + e_live + n_lvl_err;
+`else
+    assign sim_n_err = 32'd0;
 `endif
 endmodule
