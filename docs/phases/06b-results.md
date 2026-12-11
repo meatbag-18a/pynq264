@@ -1578,6 +1578,52 @@ this run's `place_metrics.txt` and `place_hops.txt`.
 - ≤ 50 % LUTs: **not met**. 32,214 LUT sites (60.6 %) measured after
   placement, before A1/A2.
 
+### Timing fixes (families 1 and 4)
+
+These are RTL fixes for families 1 and 4 of the run-2 path table, with
+no P&R yet. Depth is yosys `ltp` on the module alone
+(`sim/h264/tools/r3b/synth.sh`), a proxy only.
+- **Family 1, `h264_cavlc` analysis stage 1** (39a3716): no latency or
+  throughput change.
+  - The block kind is applied at load: `lsig` is masked, and a new
+    `lzero` flag marks the block's zero positions.
+  - zerosLeft is `popc(lzero below j)`, clamped to 7. `popc16` is a
+    gate-level adder tree, with no `+` and so no CARRY4.
+  - The run is a priority select of constants. The "nonzeros above"
+    count and TrailingOnes use thermometer flags.
+  - `cavlc_rb` moves behind the A registers, to the run-walker load.
+  - Depth 19 → 10; the longest path is now in the W/U level stage.
+    CARRY4 121 → 82, LUT 2,532 → 2,623.
+  - Checks: `cavlc` 3/3, `s3` 3/3 (byte-exact, incl. `highrate`).
+    BUG=1..4 are all still caught.
+- **Family 4, `s2_inv` reader** (40170b9):
+  - The candidate set is registered (`cand_q`). The block whose row 3
+    is being read is masked, the only stale case. The pick is a
+    two-level tree.
+  - The decision is registered before the store read (Ra). The read
+    and DC substitution go into a row register, and `e`/`hr` run from
+    it.
+  - Bypass rows (I4x4 loop) skip Ra. Ordering, bounded wait and DC
+    pairing are unchanged.
+  - Depth 22 → 10; the longest path is now `rv` → `e` → `hr` from
+    registers. The store becomes one RAMB36 (was 44 RAM64M), FF +186.
+  - Latency: **L 18 → 19** (bypass +1); store-path blocks +3.
+  - Checks: `s2_xform` 6/6, `s2_ipred` 5/5, `intra` 4/4, `core` 8/8.
+    `s2_broken.py` 5/5 and `ipred_broken.py` 6/6 caught. Verilator
+    `regress.py --quick --profile new` 54/54.
+
+Cycles/MB (before = HEAD `s2_inv` with the rest unchanged):
+
+| | before | after |
+|---|---:|---:|
+| `s2_ipred` t5 I4x4 / I16 (steady) | 112.7 / 133.7 | 116.1 / 138.7 |
+| `s2_xform` t6 P (random / wavefront) | 125.5 / 107.8 | 128.9 / 109.8 |
+| 1080p crowd_run QP 6, IDR (1,751 bits/MB) | 160.6 | 160.8 |
+| 1080p crowd_run QP 12, IDR (1,298 bits/MB) | 136.1 | 137.1 |
+
+The high-rate I frames that set the 1080p60 clock are bitstream-bound,
+so the extra s2 latency is nearly hidden there: +0.1 % at QP 6.
+
 ## P-mode decision tuning (2026-12-11)
 
 The P4 decision has two tuning knobs: the forced-skip threshold
