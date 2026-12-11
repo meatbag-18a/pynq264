@@ -15,7 +15,11 @@
 #                   The harness and XDC always come from the working tree.
 #   STAGE=synth|pack|pnr|all (default all; pack: nextpnr --pack-only, writes
 #   $B/packed.json and runs lut_sites.py on it); OUT=<dir> (default build/h264/pnr_core);
-#   FREQ (default 100, only for clocks without an XDC constraint), SEED (default 1).
+#   FREQ (MHz, default 100): the clock target. The XDC's create_clock wins over
+#   nextpnr's --freq, so for FREQ != 100 a copy of pynq_z1_core_timing.xdc with
+#   the period 1000/FREQ ns is written to $B/clock.xdc and used. SEED (default 1).
+#   PNR_ARGS: extra nextpnr arguments (e.g. -o place-metrics=...).
+#   NEXTPNR_HIMBAECHEL_BIN: the nextpnr binary (read by the nextpnr-xilinx shim).
 #   MIN_AVAIL_MB (default 500): kill the step if MemAvailable drops below it.
 # Each TOP=core step runs under nice -n 19 and logs wall time and peak RSS to
 # $B/runs.txt. It refuses to start while another nextpnr runs.
@@ -115,11 +119,18 @@ if [[ ${STAGE:-all} == pack ]]; then
 	exit 0
 fi
 if [[ ${STAGE:-all} != synth ]]; then
-	NP=$(readlink -f "$(command -v nextpnr-himbaechel)")
-	echo "$(date -Is) nextpnr binary $NP sha256 $(sha256sum "$NP" | cut -c1-64)" | tee -a "$B/runs.txt"
-	run pnr nextpnr-xilinx --chipdb "$DB" --xdc rtl/h264/eval/pynq_z1_core_timing.xdc \
+	NP=$(readlink -f "${NEXTPNR_HIMBAECHEL_BIN:-$(command -v nextpnr-himbaechel)}")
+	XDC=rtl/h264/eval/pynq_z1_core_timing.xdc
+	if [[ ${FREQ:-100} != 100 ]]; then
+		PER=$(python3 -c "print(f'{1000 / ${FREQ}:.3f}')")
+		sed "s/-period 10.00/-period $PER/" "$XDC" >"$B/clock.xdc"
+		XDC=$B/clock.xdc
+	fi
+	echo "$(date -Is) nextpnr binary $NP sha256 $(sha256sum "$NP" | cut -c1-64); FREQ ${FREQ:-100} ($XDC)" | tee -a "$B/runs.txt"
+	# shellcheck disable=SC2086
+	run pnr nextpnr-xilinx --chipdb "$DB" --xdc "$XDC" \
 		--json "$B/top.json" --fasm "$B/top.fasm" --freq "${FREQ:-100}" --seed "${SEED:-1}" \
-		--write "$B/routed.json" >"$B/pnr.log" 2>&1 || true
+		--write "$B/routed.json" ${PNR_ARGS:-} >"$B/pnr.log" 2>&1 || true
 	grep -E "Max frequency" "$B/pnr.log" | tail -1
 	grep -A40 "Device utilisation" "$B/pnr.log" | grep -vE ":\s+0/" | sed -n 2,14p
 fi

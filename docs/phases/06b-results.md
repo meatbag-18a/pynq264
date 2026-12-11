@@ -1757,6 +1757,74 @@ Pack of the same netlist:
    - `p_mc.v`;
    - `s1_intra.v`.
 
+### Run 4 (timing fixes, A1/A2, heap beta 0.5, old binary) (2026-12-11)
+
+**Inputs**
+- RTL: HEAD 8a09b13, resynthesised. It has all four timing-family fixes:
+  - 39a3716 (CAVLC);
+  - 40170b9 (`s2_inv`);
+  - 53199ae (`s1_intra`, with A1);
+  - 5122988 (`s2_ldc`, A2).
+- Harness: `rst` and `start` registered.
+- Binary: the old openXC7 one, `pynq/opt/bin/nextpnr-himbaechel.orig`
+  (sha256 `a982ec4a…`).
+- Options:
+  - `--freq 91`, with a 10.989 ns XDC (`pnr.sh` `FREQ=91` writes
+    `clock.xdc`, since the XDC's `create_clock` overrides `--freq`);
+  - **`--placer-heap-beta 0.5`** (the default is 0.9). HeAP's density model
+    counts 5LUT and 6LUT bels, so 0.9 packs regions to 90–100 % of their
+    LUT sites; 0.5 is about one cell per LUT position;
+  - seed 1, place-metrics on.
+- Run conditions: no memory guard, nice 19. Output is in
+  `build/h264/pnr_core_r4/`.
+
+**Synthesis** (327 s, 994 MB):
+
+| LUT1–6 | INV | FF | CARRY4 | RAM32M | RAM64M | RAM128X1S | SRL16E | BRAM | DSP |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 27,035 | 448 | 21,906 | 2,857 | 329 (run 2: 659) | 1 (45) | 65 | 48 | 54 RAMB36 + 5 RAMB18 (run 2: 47 + 2) | 25 |
+
+**Packing:** 46,374 `SLICE_LUTX` cells (87 % in nextpnr's cell count; run 2:
+49,968). The placed LUT-site count is not available yet: the run has not
+written the design.
+
+**Placement**
+- HeAP took 1,101 s, of which 1,050 s strict legalisation (run 2:
+  1,281 s). Annealing took 374 s.
+- **Post-placement estimate: 69.51 MHz.** Run 2 was 57.65 MHz and run 3
+  52.94 MHz. Against the step's clock lines:
+  - the 72 MHz pass line (1deb55b): short by ~0.5 ns;
+  - 91 MHz: worst slack −3.40 ns;
+  - 100 MHz: worst slack about −4.4 ns.
+- Failing connections at 91 MHz: **3,453** (run 2 at 100 MHz: 23,462).
+  - 911 are worse than −1.1 ns (the 83 MHz line);
+  - 277 are worse than −2.2 ns (76 MHz);
+  - 32 are worse than −3.3 ns (70 MHz);
+  - none are worse than −4.4 ns.
+- 200 worst paths:
+  - mean detour ratio **7.0** (run 2: 15.0);
+  - mean start-to-end distance 69 tiles (run 2: 27);
+  - routing ~63 % of the delay.
+  
+  The paths are now long rather than meandering: the critical logic is
+  spread over the die.
+
+**Routing (router2), overused wires against run 2:**
+
+| iteration | 1 | 2 |
+|---|---:|---:|
+| run 2 | 69,465 | 24,126 |
+| run 4 | 72,014 | 31,878 |
+
+Iterations took ~5–10 min each on the loaded VM.
+
+**Status: paused and handed off for a re-run on another machine.**
+- nextpnr (PID 713947) was stopped with SIGSTOP at router iteration 2,
+  when the user ended the session.
+- The run is packaged in `build/handoff/run4.tgz` (README inside).
+- Pending: the routed Fmax against the 72 MHz pass line (91 and 100 MHz
+  for reference), the placed LUT sites, and the routed critical paths.
+
 ### Open
 
 - Fmax ≥ 100 MHz: **not met** (post-placement estimate 57.65 MHz; routing
