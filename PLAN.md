@@ -173,6 +173,15 @@ game and film/VHS clips.
   reconstruction = prediction): only if 1080p60 (Phase 11) or a later
   feature needs the cycles; not in v1.
 
+### Later TODOs (verification)
+- **Formal equivalence check of the S2 quantiser-arbiter refactor**
+  (`s2_qarb` extracted from `s2_xform`, 0e0a5e5, against 38a1c62). A
+  yosys equivalence run did not converge in ~30 min on the shared dev VM
+  (2 vCPUs, other jobs running), so for now the refactor rests on the S2
+  bench passing unchanged plus a cycle-identical A/B trace compare.
+  Re-run it on a quiet machine (or with `eqy` per submodule) before
+  Phase 7 puts S2 on hardware.
+
 ### Recording on the PC
 Use `mirrorctl` (§4a). The stream is also playable live with
 `vlc udp://@:5004` or mpv, once `mirrorctl start` has asked the board to
