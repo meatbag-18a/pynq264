@@ -724,7 +724,7 @@ phase; cycles/MB vs bits/MB compared with this model (step 8).
 
 ## 8. Decisions (2026-12-11)
 
-Reviewed by the user on 2026-12-11; D4, D5 and D9 were left to the
+Reviewed by the user on 2026-12-11; D4 and D5 were left to the
 orchestrator, which took the recommendation.
 
 1. **D1 — I4x4 issue order: wavefront** (user). Dynamic list scheduling
@@ -755,11 +755,15 @@ orchestrator, which took the recommendation.
    no source-line-rate coupling (§3.7), the core can average over a GOP
    at 60 fps (§3.8), ~20 of the 23 BRAM36 of the 16-line buffer freed,
    +~187 MB/s of DDR at 30 encoded frames/s.
-9. **D9 — LUT limit measured as nextpnr-xilinx LUT sites** (orchestrator),
-   as reported by `rtl/h264/eval/pnr.sh`, checked early on the first
-   synthesised S2 + S3 blocks before S1 is written. If sites run ~1.6×
-   logic LUTs as for the old core, the ME aligner is the first to trim (2
-   rows × 16 px per cycle: P-frame S1 ≈ 230 cycles, fine for 1080p30).
+9. **D9 — timing before area** (user: "area isn't really the concern
+   here — timing is"). Spend LUTs and FFs on pipeline registers, duplicated
+   logic and registered BRAM outputs whenever that helps reach 100 MHz;
+   don't save area at the cost of logic depth. The LUT count is still
+   measured as nextpnr-xilinx LUT sites (`rtl/h264/eval/pnr.sh`), checked
+   early on the first synthesised S2 + S3 blocks, as a sanity check against
+   the ~26k target, not as the main constraint. Trimming the ME aligner (2
+   rows × 16 px per cycle, P-frame S1 ≈ 230 cycles) is a last resort: it
+   fits 1080p30 but loses the 1080p60 headroom (§3.8).
 10. **D10 — one 100 MHz clock; Phase 6b's exit criterion stays 1080p30,
     but the core is built for 1080p60 headroom** (user: "I insist on
     1080p60"): K = 2 (D11), input via DDR (D8). 75 MHz (306 cycles/MB at
