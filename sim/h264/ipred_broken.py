@@ -4,7 +4,7 @@ deliberately broken variant and check that the bench fails on it.
 
     source pynq/env.sh
     nice sim/h264/ipred_broken.py              # all variants
-    nice sim/h264/ipred_broken.py DC STALE     # some
+    nice sim/h264/ipred_broken.py DC OVL       # some
 
 Variants (defines in the RTL, simulation self-test only):
   IP_BROKEN_DC     s2_ipred: I4x4 / chroma DC with only the left neighbour
@@ -14,6 +14,9 @@ Variants (defines in the RTL, simulation self-test only):
                    the MB (issues a block before its left neighbour's recon)
   IP_BROKEN_STALE  s2_ipred: x = 0 blocks and the MB-level parameters do not
                    wait for the left MB's reconstruction (stale edge data)
+  IP_BROKEN_OVL    s2_ipred: an x = 0 I4x4 block of the newer of the two
+                   issuing MBs waits only for the older MB's (3, y) block to
+                   be issued, not reconstructed (cross-MB overlap rule)
   S1_BROKEN_PM     s1_intra: predicted I4x4 mode ignores the MB above
 Builds go to build/h264/cocotb/ipred_broken_<variant>/. Exit status 0 iff
 every variant fails at least one test.
@@ -34,6 +37,7 @@ VARIANTS = {
     "HV": ("IP_BROKEN_HV", "s2_ipred", "t2_random_modes"),
     "DEP": ("IP_BROKEN_DEP", "s2_ipred", "t2_random_modes"),
     "STALE": ("IP_BROKEN_STALE", "s2_ipred", "t2_random_modes"),
+    "OVL": ("IP_BROKEN_OVL", "s2_ipred", "t2_random_modes|t5_throughput"),
     "PM": ("S1_BROKEN_PM", "intra", "t1_smoke|t2_pictures"),
 }
 

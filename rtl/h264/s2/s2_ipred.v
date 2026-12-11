@@ -1,5 +1,6 @@
 // s2_ipred: S2 intra prediction and wavefront issue scheduler of the mode A
-// core (Phase 6b R3; docs/h264-core.md sections 1, 2, 3.2, 5; D1, D4, D9).
+// core (Phase 6b R3, R3b: two issuing MBs, compact plane parameters;
+// docs/h264-core.md sections 1, 2, 3.2, 5; D1, D4, D9).
 //
 // Feeds s2_xform (out_* -> in_*) with one 4-sample row per beat: source
 // and prediction, the prediction formed from RECONSTRUCTED neighbours,
@@ -24,15 +25,27 @@
 //   Top-left samples: the last sample of the previous MB's top row, kept
 //   from its setup (the store entry is overwritten by then).
 //
-// Scheduling (D1): per-block ready flags and a priority picker (wavefront
-// rank: anti-diagonal x + y, then y; then chroma). I4x4 block (x, y) is
-// ready when (x-1, y) and (x, y-1) are reconstructed (x = 0: the left MB's
-// (3, y), tracked by MB generation tags); I16 luma and chroma blocks when
-// their MB-level parameters (DC, plane) are computed, which waits for the
-// left MB's right column. A block is never issued while its s2_xform slot
-// is still owned by the previous MB's block of the same index, and the
-// next MB issues only after every block of the current one has been issued
-// (this keeps s2_xform's I16 / chroma DC-set input contract).
+// MB setup (next MB, before it issues): top row read, then (serial, 18
+// cycles) the parameters that depend on the top row only: top sums, plane
+// b / b_c and the column terms b(x - 7) / b_c(x - 3). The left-dependent
+// parameters (left sums, c, a, DC; plane row bases a + c(4y - 7)) are
+// computed when the left MB's right column is reconstructed (3 cycles).
+//
+// Scheduling (D1): two issuing MBs (contexts), the older one first; per
+// block ready flags and a priority picker (wavefront rank: anti-diagonal
+// x + y, then y; then chroma). I4x4 block (x, y) is ready when (x-1, y) and
+// (x, y-1) are reconstructed (x = 0: the left MB's (3, y), tracked by MB
+// generation tags); I16 luma and chroma blocks when their MB-level
+// parameters are computed (they wait for the left MB's right column) and
+// the block to their left in the same MB has been issued (its H prediction
+// reads the left MB's column from the shared edge registers, which the
+// MB's own right column overwrites). A block is never issued while its
+// s2_xform slot is still owned (by the previous MB's block of the same
+// index). A block of the newer MB also waits until the older MB has
+// issued the blocks of the same index and those whose prediction reads its
+// edge registers (right: x + 1; below: y + 1), so the per-index MB order
+// (s2_xform's I16 / chroma DC-set input contract) and the shared edge
+// registers stay exact. A context retires when all 24 blocks are issued.
 //
 // Loop timing: recon transferred on ro_* at edge e -> edge registers and
 // ready flags at e; picker + neighbour mux -> P0 at e+1; prediction ->
@@ -117,6 +130,27 @@ module s2_ipred #(
             default: rank_blk = k;  // chroma 16..23
         endcase
     endfunction
+    function [7:0] px;              // sample i of a packed row
+        input [127:0] v;
+        input integer k;
+        px = v[8*k +: 8];
+    endfunction
+    // DC of 4 + 4 / 4 / no samples as one adder: (A + B + 4) >> 3 with A, B
+    // the top / left sums (both available), the same sum twice (one), 128
+    function [7:0] dc4;
+        input [9:0] st, sl;
+        input       t, l;
+        reg   [10:0] s;
+        begin
+`ifdef IP_BROKEN_DC
+            // deliberately broken: "left only" treated as "both" (wrong availability rule)
+            s = ((t || l) ? st : sl) + (l ? sl : st) + 11'd4;
+`else
+            s = (t ? st : sl) + (l ? sl : st) + 11'd4;
+`endif
+            dc4 = (t || l) ? s[10:3] : 8'd128;
+        end
+    endfunction
     localparam [3:0] X3_0 = 4'd5, X3_1 = 4'd7, X3_2 = 4'd13, X3_3 = 4'd15;   // blocks with x = 3, y = 0..3
 
     // ================================================================ source buffer (4 MBs, LUT-RAM)
@@ -140,10 +174,10 @@ module s2_ipred #(
     end
 
     // ================================================================ MB setup (next MB)
-    localparam S_IDLE = 3'd0, S_HZ = 3'd1, S_RD = 3'd2, S_WT = 3'd3, S_FULL = 3'd4;
+    localparam S_IDLE = 3'd0, S_HZ = 3'd1, S_RD = 3'd2, S_WT = 3'd3, S_TOP = 3'd4, S_FULL = 3'd5;
     reg  [2:0]  st;
     reg  [6:0]  nx_x, nx_y;
-    reg         nx_i16, nx_hz;
+    reg         nx_i16;
     reg  [31:0] nx_modes;
     reg  [1:0]  nx_i16m, nx_cm;
     reg  [5:0]  nx_qp;
@@ -155,16 +189,16 @@ module s2_ipred #(
     reg  [CX_LAT-1:0] rd_pipe_v;
     reg  [2*CX_LAT-1:0] rd_pipe_k;
     reg  [2:0]  rd_got;
+    reg  [4:0]  ns;                 // S_TOP step
 
-    wire        cur_free;
     wire        hz_clear;
+    wire        nx_load;            // the next MB enters an issuing context
     assign mb_ready = st == S_IDLE;
     wire        mb_acc = mb_valid && mb_ready;
     assign cxr_en   = st == S_RD;
     assign cxr_addr = {nx_x, rd_k};
     wire        rd_ret = rd_pipe_v[CX_LAT-1];
     wire [1:0]  rd_ret_k = rd_pipe_k[2*CX_LAT-1 -: 2];
-    wire        nx_to_cur;
 
     always @(posedge clk) begin
         if (rst) begin
@@ -179,13 +213,14 @@ module s2_ipred #(
                         nx_i16m <= mb_i16mode; nx_cm <= mb_cmode; nx_qp <= mb_qp;
                         rd_k <= 2'd0;
                         rd_got <= 3'd0;
+                        ns <= 5'd0;
                         if (mb_y == 7'd0) begin         // no row above: defined (unused) values
                             nx_top <= 128'd0;
                             nx_ctop <= 128'd0;
                             nx_tl <= 24'd0;
                         end
                         // the MB above may still be in flight (narrow pictures): S_HZ waits for its bottom row
-                        st <= mb_y == 7'd0 ? S_FULL : S_HZ;
+                        st <= mb_y == 7'd0 ? S_TOP : S_HZ;
                     end
                 S_HZ:
                     if (hz_clear) st <= S_RD;
@@ -195,12 +230,16 @@ module s2_ipred #(
                 end
                 S_WT:
                     if (rd_got == 3'd4) begin
-                        st <= S_FULL;
+                        st <= S_TOP;
                         nx_tl <= tl_save;
                         tl_save <= {nx_ctop[127:120], nx_ctop[63:56], nx_top[127:120]};
                     end
+                S_TOP: begin
+                    ns <= ns + 1'b1;
+                    if (ns == 5'd17) st <= S_FULL;
+                end
                 S_FULL:
-                    if (nx_to_cur) st <= S_IDLE;
+                    if (nx_load) st <= S_IDLE;
                 default: st <= S_IDLE;
             endcase
             if (rd_ret) rd_got <= rd_got + 1'b1;
@@ -214,31 +253,128 @@ module s2_ipred #(
                 2'd3: nx_ctop[127:64] <= cxr_data;
             endcase
     end
-    wire nx_full = st == S_FULL;
-    assign nx_to_cur = nx_full && cur_free;
 
-    // ================================================================ current MB
-    reg         cur_v;
-    reg  [6:0]  cur_x, cur_y;
-    reg         cur_i16;
-    reg  [31:0] cur_modes;
-    reg  [1:0]  cur_i16m, cur_cm;
-    reg  [5:0]  cur_qp;
-    reg  [127:0] cur_top;
-    reg  [127:0] cur_ctop;
-    reg  [23:0] cur_tl;
-    reg  [2:0]  cur_seq;            // MB count (mod 8): source slot, generation tags
-    reg  [23:0] iss;                // block issued (current MB)
-    reg  [23:0] dn;                 // block reconstructed (current MB)
+    // ---------------------------------------------------------------- top-row parameters (S_TOP, serial)
+    // Steps 0..7 (x = 7 - step): top sum, H = sum (x + 1) d(x) as running
+    // suffix sums (sh += d; H += sh); chroma the same at steps 4..7
+    // (x = 3..0) with the two 4-sample top sums; step 8: the last H += sh;
+    // step 9: b = (5H + 32) >> 6, b_c = (34H_c + 32) >> 6; steps 10..17:
+    // column terms b(x - 7), b_c(x - 3) from 0 up / down as running sums
+    // into shift registers.
+    wire [2:0]  nsx = 3'd7 - ns[2:0];
+    wire [1:0]  nsc = nsx[1:0];
+    reg  [7:0]  tA, tB, tS;
+    reg  [7:0]  bA [0:1], bB [0:1], bS [0:1];
+    reg  [63:0] ctc;
+    reg  [7:0]  ctlc;
+    integer c0;
+    always @* begin
+        tA = px(nx_top, 8 + nsx);
+        tB = nsx == 3'd7 ? nx_tl[7:0] : px(nx_top, 6 - nsx);
+        tS = nsx == 3'd7 ? px(nx_top, 7) : px(nx_top, 6 - nsx);
+        for (c0 = 0; c0 < 2; c0 = c0 + 1) begin
+            ctc = c0 ? nx_ctop[127:64] : nx_ctop[63:0];
+            ctlc = c0 ? nx_tl[23:16] : nx_tl[15:8];
+            bA[c0] = px(ctc, 4 + nsc);
+            bB[c0] = nsc == 2'd3 ? ctlc : px(ctc, 2 - nsc);
+            bS[c0] = nsc == 2'd3 ? px(ctc, 3) : px(ctc, 2 - nsc);
+        end
+    end
+    reg  [11:0] nx_st;
+    reg  [9:0]  nx_cs [0:3];        // chroma top sums [2 comp + half]
+    reg  signed [11:0] n_sh;
+    reg  signed [15:0] n_H;
+    reg  signed [10:0] n_csh [0:1];
+    reg  signed [13:0] n_cH [0:1];
+    reg  signed [15:0] n_b, n_cb [0:1];
+    reg  signed [15:0] n_vu, n_vd, n_cvu [0:1], n_cvd [0:1];
+    reg  signed [15:0] nx_lcb [0:15];       // b(x - 7)
+    reg  signed [15:0] nx_ccb [0:15];       // [8 comp + x] b_c(x - 3)
+    reg  signed [19:0] t5h;
+    reg  signed [21:0] t34h;
+    integer c1, k1;
+    always @(posedge clk) begin
+        if (mb_acc) begin
+            nx_st <= 12'd0; n_sh <= 12'sd0; n_H <= 16'sd0; n_vu <= 16'sd0; n_vd <= 16'sd0;
+            for (c1 = 0; c1 < 2; c1 = c1 + 1) begin
+                nx_cs[2*c1] <= 10'd0; nx_cs[2*c1 + 1] <= 10'd0;
+                n_csh[c1] <= 11'sd0; n_cH[c1] <= 14'sd0; n_cvu[c1] <= 16'sd0; n_cvd[c1] <= 16'sd0;
+            end
+        end else if (st == S_TOP) begin
+            if (ns < 5'd8) begin
+                nx_st <= nx_st + tA + tS;
+                n_sh <= n_sh + $signed({4'd0, tA}) - $signed({4'd0, tB});
+            end
+            if (ns < 5'd9) n_H <= n_H + n_sh;
+            if (ns >= 5'd4 && ns < 5'd8)
+                for (c1 = 0; c1 < 2; c1 = c1 + 1) begin
+                    nx_cs[2*c1 + 1] <= nx_cs[2*c1 + 1] + bA[c1];
+                    nx_cs[2*c1] <= nx_cs[2*c1] + bS[c1];
+                    n_csh[c1] <= n_csh[c1] + $signed({3'd0, bA[c1]}) - $signed({3'd0, bB[c1]});
+                end
+            if (ns >= 5'd4 && ns < 5'd9)
+                for (c1 = 0; c1 < 2; c1 = c1 + 1) n_cH[c1] <= n_cH[c1] + n_csh[c1];
+            if (ns == 5'd9) begin
+                t5h = (n_H <<< 2) + n_H + 32;
+                n_b <= t5h >>> 6;
+                for (c1 = 0; c1 < 2; c1 = c1 + 1) begin
+                    t34h = (n_cH[c1] <<< 5) + (n_cH[c1] <<< 1) + 32;
+                    n_cb[c1] <= t34h >>> 6;
+                end
+            end
+            if (ns >= 5'd10) begin
+                // x = 8..15 <- b, 2b, .., 8b; x = 7..0 <- 0, -b, .., -7b
+                for (k1 = 8; k1 < 15; k1 = k1 + 1) nx_lcb[k1] <= nx_lcb[k1 + 1];
+                nx_lcb[15] <= n_vu + n_b;
+                n_vu <= n_vu + n_b;
+                for (k1 = 1; k1 < 8; k1 = k1 + 1) nx_lcb[k1] <= nx_lcb[k1 - 1];
+                nx_lcb[0] <= n_vd;
+                n_vd <= n_vd - n_b;
+            end
+            if (ns >= 5'd10 && ns < 5'd14)
+                for (c1 = 0; c1 < 2; c1 = c1 + 1) begin
+                    // x = 4..7 <- b_c .. 4b_c; x = 3..0 <- 0 .. -3b_c
+                    for (k1 = 4; k1 < 7; k1 = k1 + 1) nx_ccb[8*c1 + k1] <= nx_ccb[8*c1 + k1 + 1];
+                    nx_ccb[8*c1 + 7] <= n_cvu[c1] + n_cb[c1];
+                    n_cvu[c1] <= n_cvu[c1] + n_cb[c1];
+                    for (k1 = 1; k1 < 4; k1 = k1 + 1) nx_ccb[8*c1 + k1] <= nx_ccb[8*c1 + k1 - 1];
+                    nx_ccb[8*c1] <= n_cvd[c1];
+                    n_cvd[c1] <= n_cvd[c1] - n_cb[c1];
+                end
+        end
+    end
+    wire nx_full = st == S_FULL;
+
+    // ================================================================ issuing contexts
+    // Context k holds MB seq kseq[k]; MBs alternate between the two (k =
+    // seq[0]); the head (oldest issuing MB) is context hseq[0].
+    reg         kv [0:1];
+    reg  [2:0]  kseq [0:1];
+    reg  [6:0]  kx [0:1], ky [0:1];
+    reg         ki16 [0:1];
+    reg  [31:0] kmodes [0:1];
+    reg  [1:0]  ki16m [0:1], kcm [0:1];
+    reg  [5:0]  kqp [0:1];
+    reg  [127:0] ktop [0:1], kctop [0:1];
+    reg  [23:0] ktl [0:1];
+    reg  [11:0] kst [0:1];
+    reg  [9:0]  kcs [0:7];          // [4k + 2 comp + half]
+    reg  [7:0]  kt15 [0:1], kct7 [0:3];     // [2k + comp]
+    reg  signed [15:0] klcb [0:31];         // [16k + x]
+    reg  signed [15:0] kccb [0:31];         // [16k + 8 comp + x]
+    reg  [23:0] kiss [0:1];         // blocks issued
+    reg  [23:0] kdn [0:1];          // blocks reconstructed
+    reg         klpd [0:1], kcpd [0:1];     // luma / chroma MB parameters taken
+    reg  [2:0]  hseq;               // seq of the head MB
+    reg  [2:0]  lseq;               // seq of the next MB to load
+    wire        h = hseq[0], n = ~hseq[0];
+    wire        lt = lseq[0];       // context the next MB loads into
+    wire        k_ret = kv[h] && &kiss[h];
+    assign nx_load = nx_full && (!kv[lt] || (k_ret && lt == h));
+
     reg  [23:0] outs;               // s2_xform slot outstanding (any MB)
     reg  [1:0]  own [0:23];         // generation of the MB that issued the slot
     reg  [6:0]  tab_x [0:3], tab_y [0:3];
-    wire        top_av = cur_y != 7'd0, left_av = cur_x != 7'd0;
-    wire [1:0]  seq2 = cur_seq[1:0];
-    wire [1:0]  seqm1 = seq2 - 1'b1;
-    assign cur_free = !cur_v || &iss;
-    wire [2:0]  src_d = sw_mb - cur_seq;
-    wire        src_ok = src_d != 3'd0 && src_d != 3'd7;
 
     // edge registers: right column (R) and bottom row (B) of each reconstructed block
     reg  [31:0] R [0:23];
@@ -295,9 +431,9 @@ module s2_ipred #(
         end
     end
 
-    // MBs in flight (taken as current, not yet completely reconstructed), by
-    // generation: the setup of an MB reads its context-store column only when
-    // no MB in flight in the same column has bottom-row writes pending
+    // MBs in flight (loaded into a context, not yet completely reconstructed),
+    // by generation: the setup of an MB reads its context-store column only
+    // when no MB in flight in the same column has bottom-row writes pending
     reg  [3:0]  tab_busy;
     reg  [1:0]  done_gen;
     reg         hz_col;
@@ -326,12 +462,39 @@ module s2_ipred #(
         end
     end
 
-    // ---------------------------------------------------------------- MB parameters (I16 luma, chroma)
-    // Luma (I16 only): DC, plane row bases a + c(y-7) + 16 and column terms
-    // b(x-7). Chroma (both components): DC per 4x4 block, plane terms. Each
-    // starts when the left MB's right column is in R (generation tags).
-    // v * m for a constant m in -8..8, as shifts and adds (no DSP48 for
-    // constant multiplies, D9: these are small and off the critical loop)
+    // per-context derived flags
+    wire [1:0]  k_top_av, k_left_av;
+    wire [3:0]  k_gm1v;             // generation of the MB to the left, [2k +: 2]
+    wire [1:0]  k_src_ok;
+    wire [1:0]  k_lgen_ok, k_cgen_ok;
+    genvar gk;
+    generate
+        for (gk = 0; gk < 2; gk = gk + 1) begin : g_k
+            wire [2:0] src_d = sw_mb - kseq[gk];
+            assign k_top_av[gk] = ky[gk] != 7'd0;
+            assign k_left_av[gk] = kx[gk] != 7'd0;
+            assign k_gm1v[2*gk +: 2] = kseq[gk][1:0] - 1'b1;
+            assign k_src_ok[gk] = src_d != 3'd0 && src_d != 3'd7;
+`ifdef IP_BROKEN_STALE
+            // deliberately broken: MB-level parameters do not wait for the left MB's recon
+            assign k_lgen_ok[gk] = 1'b1;
+            assign k_cgen_ok[gk] = 1'b1;
+`else
+            assign k_lgen_ok[gk] = !k_left_av[gk] || (lgen[0] == k_gm1v[2*gk +: 2] && lgen[1] == k_gm1v[2*gk +: 2] &&
+                                                     lgen[2] == k_gm1v[2*gk +: 2] && lgen[3] == k_gm1v[2*gk +: 2]);
+            assign k_cgen_ok[gk] = !k_left_av[gk] || (cgen[0] == k_gm1v[2*gk +: 2] && cgen[1] == k_gm1v[2*gk +: 2] &&
+                                                     cgen[2] == k_gm1v[2*gk +: 2] && cgen[3] == k_gm1v[2*gk +: 2]);
+`endif
+        end
+    endgenerate
+
+    // ---------------------------------------------------------------- MB parameters (left-dependent)
+    // One luma (I16) and one chroma parameter set, computed for one MB at a
+    // time, the head first; the newer MB's only once the head no longer
+    // needs them (all its blocks of that kind issued). Luma: DC, plane row
+    // bases a + c(4y - 7) + 16 (block rows y) and c; chroma per component:
+    // DC per 4x4 block, plane row bases a + c(4y - 3) + 16 and c.
+    // v * m for a constant m in -8..8, as shifts and adds
     function signed [19:0] cmul;
         input signed [17:0] v;
         input integer m;
@@ -354,197 +517,206 @@ module s2_ipred #(
             cmul = m < 0 ? -p : p;
         end
     endfunction
-    function [7:0] px;              // sample i of a packed row
-        input [127:0] v;
-        input integer k;
-        px = v[8*k +: 8];
-    endfunction
     wire [127:0] lcol = {R[X3_3], R[X3_2], R[X3_1], R[X3_0]};     // left column, sample y at [8y]
     wire [63:0]  lcol_cb = {R[19], R[17]}, lcol_cr = {R[23], R[21]};
-    wire lgen_ok = lgen[0] == seqm1 && lgen[1] == seqm1 && lgen[2] == seqm1 && lgen[3] == seqm1;
-    wire cgen_ok = cgen[0] == seqm1 && cgen[1] == seqm1 && cgen[2] == seqm1 && cgen[3] == seqm1;
-`ifdef IP_BROKEN_STALE
-    // deliberately broken: MB-level parameters do not wait for the left MB's recon
-    wire lp_go_ok = 1'b1, cp_go_ok = 1'b1;
-`else
-    wire lp_go_ok = !left_av || lgen_ok, cp_go_ok = !left_av || cgen_ok;
-`endif
 
+    wire        lp_need_h = kv[h] && ki16[h] && !klpd[h];
+    wire        lp_k = lp_need_h ? h : n;
+    wire        lp_need = kv[lp_k] && ki16[lp_k] && !klpd[lp_k];
+    wire        cp_need_h = kv[h] && !kcpd[h];
+    wire        cp_k = cp_need_h ? h : n;
+    wire        cp_need = kv[cp_k] && !kcpd[cp_k];
     reg  [1:0]  lp_st, cp_st;       // 0 idle, 1..2 computing, 3 done
-    wire        lp_ok = lp_st == 2'd3, cp_ok = cp_st == 2'd3;
-    wire        lp_go = cur_v && cur_i16 && lp_st == 2'd0 && lp_go_ok;
-    wire        cp_go = cur_v && cp_st == 2'd0 && cp_go_ok;
+    reg         lp_own, cp_own;     // context of the parameters
+    // the head still needs its parameters until all its blocks of the kind are issued
+    wire        lp_held = kv[h] && ki16[h] && !(&kiss[h][15:0]);
+    wire        cp_held = kv[h] && !(&kiss[h][23:16]);
+    wire        lp_go = lp_need && lp_st[0] == lp_st[1] && k_lgen_ok[lp_k] && (lp_k == h || !lp_held);
+    wire        cp_go = cp_need && cp_st[0] == cp_st[1] && k_cgen_ok[cp_k] && (cp_k == h || !cp_held);
+    wire [1:0]  lp_ok = {lp_st == 2'd3 && lp_own == 1'b1 && klpd[1], lp_st == 2'd3 && lp_own == 1'b0 && klpd[0]};
+    wire [1:0]  cp_ok = {cp_st == 2'd3 && cp_own == 1'b1 && kcpd[1], cp_st == 2'd3 && cp_own == 1'b0 && kcpd[0]};
 
-    // luma stage 1
-    reg  [11:0] l_st, l_sl;
-    reg  signed [15:0] l_H, l_V;
-    reg  [8:0]  l_a0;
-    reg  [7:0]  l_dc;
-    reg  signed [15:0] l_b, l_c, l_a;
-    reg  signed [15:0] l_rb [0:15];
-    reg  signed [15:0] l_cb [0:15];
-    reg  [11:0] s_t, s_l;
-    reg  signed [15:0] h_acc, v_acc;
+    // luma
+    reg  [11:0] s_l;
+    reg  signed [15:0] v_acc;
+    reg  [7:0]  tl_y;
     integer k3;
     always @* begin
-        s_t = 0; s_l = 0; h_acc = 0; v_acc = 0;
-        for (k3 = 0; k3 < 16; k3 = k3 + 1) begin
-            s_t = s_t + px(cur_top, k3);
+        tl_y = ktl[lp_k][7:0];
+        s_l = 0; v_acc = 0;
+        for (k3 = 0; k3 < 16; k3 = k3 + 1)
             s_l = s_l + px(lcol, k3);
-        end
-        for (k3 = 0; k3 < 8; k3 = k3 + 1) begin
-            h_acc = h_acc + cmul($signed({8'd0, px(cur_top, 8 + k3)})
-                    - $signed({8'd0, (k3 == 7) ? cur_tl[7:0] : px(cur_top, 6 - k3)}), k3 + 1);
+        for (k3 = 0; k3 < 8; k3 = k3 + 1)
             v_acc = v_acc + cmul($signed({8'd0, px(lcol, 8 + k3)})
-                    - $signed({8'd0, (k3 == 7) ? cur_tl[7:0] : px(lcol, 6 - k3)}), k3 + 1);
-        end
+                    - $signed({8'd0, (k3 == 7) ? tl_y : px(lcol, 6 - k3)}), k3 + 1);
     end
-    reg signed [19:0] t5h, t5v;
-    integer k4;
+    reg  [11:0] l_st, l_sl;
+    reg  signed [15:0] l_V;
+    reg  [8:0]  l_a0;
+    reg         l_tav, l_lav;
+    reg  [7:0]  l_dc;
+    reg  signed [15:0] l_c, l_a;
+    reg  signed [15:0] l_rb4 [0:3];         // a + c(4y - 7) + 16, block rows y
+    reg  [12:0] dcs16;
+    reg  signed [19:0] t5v;
     always @(posedge clk) begin
-        if (rst || nx_to_cur)
+        if (rst)
             lp_st <= 2'd0;
-        else if (lp_go || (lp_st != 2'd0 && lp_st != 2'd3))
+        else if (lp_go)
+            lp_st <= 2'd1;
+        else if (lp_st == 2'd1 || lp_st == 2'd2)
             lp_st <= lp_st + 1'b1;
         if (lp_go) begin                                    // stage 1: sums
-            l_st <= s_t; l_sl <= s_l; l_H <= h_acc; l_V <= v_acc;
-            l_a0 <= px(cur_top, 15) + px(lcol, 15);
+            lp_own <= lp_k;
+            l_st <= kst[lp_k]; l_sl <= s_l; l_V <= v_acc;
+            l_a0 <= kt15[lp_k] + px(lcol, 15);
+            l_tav <= k_top_av[lp_k]; l_lav <= k_left_av[lp_k];
         end
-        if (lp_st == 2'd1) begin                            // stage 2: DC, a, b, c
-            if (top_av && left_av) l_dc <= ({1'b0, l_st} + l_sl + 13'd16) >> 5;
-            else if (top_av)       l_dc <= (l_st + 12'd8) >> 4;
-            else if (left_av)      l_dc <= (l_sl + 12'd8) >> 4;
-            else                   l_dc <= 8'd128;
-            t5h = (l_H <<< 2) + l_H + 32; t5v = (l_V <<< 2) + l_V + 32;
-            l_b <= t5h >>> 6;
+        if (lp_st == 2'd1) begin                            // stage 2: DC, a, c
+            dcs16 = (l_tav ? {1'b0, l_st} : {1'b0, l_sl}) + (l_lav ? {1'b0, l_sl} : {1'b0, l_st}) + 13'd16;
+            l_dc <= (l_tav || l_lav) ? dcs16[12:5] : 8'd128;
+            t5v = (l_V <<< 2) + l_V + 32;
             l_c <= t5v >>> 6;
             l_a <= $signed({3'd0, l_a0, 4'd0}) + 16'sd16;
         end
-        if (lp_st == 2'd2)                                  // stage 3: plane terms
-            for (k4 = 0; k4 < 16; k4 = k4 + 1) begin
-                l_rb[k4] <= l_a + cmul(l_c, k4 - 7);
-                l_cb[k4] <= cmul(l_b, k4 - 7);
-            end
+        if (lp_st == 2'd2) begin                            // stage 3: row bases
+            l_rb4[0] <= l_a - (l_c <<< 3) + l_c;
+            l_rb4[1] <= l_a - (l_c <<< 1) - l_c;
+            l_rb4[2] <= l_a + l_c;
+            l_rb4[3] <= l_a + (l_c <<< 2) + l_c;
+        end
     end
 
     // chroma: both components in parallel
-    reg  [7:0]  c_dc [0:7];         // [comp*4 + blk]
-    reg  signed [15:0] c_rb [0:15]; // [comp*8 + y]
-    reg  signed [15:0] c_cb [0:15]; // [comp*8 + x]
-    reg  [9:0]  c_s [0:7];          // [comp*4 + {t0, t1, l0, l1}]
-    reg  signed [15:0] c_H [0:1], c_V [0:1], c_b [0:1], c_c [0:1], c_a [0:1];
-    reg  [8:0]  c_a0 [0:1];
-    reg  [63:0] ct, cl;
+    reg  [63:0] cl;
     reg  [7:0]  ctl;
-    reg  [9:0]  cs [0:7];
-    reg  signed [15:0] ch [0:1], cv [0:1];
+    reg  [9:0]  cls [0:3];          // left sums [2 comp + half]
+    reg  signed [15:0] cv [0:1];
     reg  [8:0]  ca0 [0:1];
     integer c5, k5;
     always @* begin
         for (c5 = 0; c5 < 2; c5 = c5 + 1) begin
-            ct = c5 ? cur_ctop[127:64] : cur_ctop[63:0];
             cl = c5 ? lcol_cr : lcol_cb;
-            ctl = c5 ? cur_tl[23:16] : cur_tl[15:8];
-            cs[4*c5+0] = px(ct, 0) + px(ct, 1) + px(ct, 2) + px(ct, 3);
-            cs[4*c5+1] = px(ct, 4) + px(ct, 5) + px(ct, 6) + px(ct, 7);
-            cs[4*c5+2] = px(cl, 0) + px(cl, 1) + px(cl, 2) + px(cl, 3);
-            cs[4*c5+3] = px(cl, 4) + px(cl, 5) + px(cl, 6) + px(cl, 7);
-            ch[c5] = 0; cv[c5] = 0;
-            for (k5 = 0; k5 < 4; k5 = k5 + 1) begin
-                ch[c5] = ch[c5] + cmul($signed({8'd0, px(ct, 4 + k5)})
-                        - $signed({8'd0, (k5 == 3) ? ctl : px(ct, 2 - k5)}), k5 + 1);
+            ctl = c5 ? ktl[cp_k][23:16] : ktl[cp_k][15:8];
+            cls[2*c5] = px(cl, 0) + px(cl, 1) + px(cl, 2) + px(cl, 3);
+            cls[2*c5 + 1] = px(cl, 4) + px(cl, 5) + px(cl, 6) + px(cl, 7);
+            cv[c5] = 0;
+            for (k5 = 0; k5 < 4; k5 = k5 + 1)
                 cv[c5] = cv[c5] + cmul($signed({8'd0, px(cl, 4 + k5)})
                         - $signed({8'd0, (k5 == 3) ? ctl : px(cl, 2 - k5)}), k5 + 1);
-            end
-            ca0[c5] = px(ct, 7) + px(cl, 7);
+            ca0[c5] = kct7[{cp_k, c5[0]}] + px(cl, 7);
         end
     end
-    function [7:0] dc4;             // DC of 4 + 4 / 4 / none samples
-        input [9:0] st, sl;
-        input       t, l;
-        begin
-            if (t && l)  dc4 = ({1'b0, st} + sl + 11'd4) >> 3;
-`ifdef IP_BROKEN_DC
-            // deliberately broken: "left only" treated as "both" (wrong availability rule)
-            else if (l)  dc4 = ({1'b0, st} + sl + 11'd4) >> 3;
-            else if (t)  dc4 = (st + 10'd2) >> 2;
-`else
-            else if (t)  dc4 = (st + 10'd2) >> 2;
-            else if (l)  dc4 = (sl + 10'd2) >> 2;
-`endif
-            else         dc4 = 8'd128;
-        end
-    endfunction
-    reg signed [21:0] t34h, t34v;
-    integer c6, k6;
+    reg  [7:0]  c_dc [0:7];         // [comp*4 + blk]
+    reg  [9:0]  c_s [0:7];          // [comp*4 + {t0, t1, l0, l1}]
+    reg  signed [15:0] c_V [0:1], c_c [0:1], c_a [0:1];
+    reg  [8:0]  c_a0 [0:1];
+    reg         c_tav, c_lav;
+    reg  signed [15:0] c_rb2 [0:3];         // [2 comp + y] a + c(4y - 3) + 16
+    reg  signed [21:0] t34v;
+    integer c6;
     always @(posedge clk) begin
-        if (rst || nx_to_cur)
+        if (rst)
             cp_st <= 2'd0;
-        else if (cp_go || (cp_st != 2'd0 && cp_st != 2'd3))
+        else if (cp_go)
+            cp_st <= 2'd1;
+        else if (cp_st == 2'd1 || cp_st == 2'd2)
             cp_st <= cp_st + 1'b1;
-        if (cp_go)
+        if (cp_go) begin
+            cp_own <= cp_k;
+            c_tav <= k_top_av[cp_k]; c_lav <= k_left_av[cp_k];
             for (c6 = 0; c6 < 2; c6 = c6 + 1) begin
-                for (k6 = 0; k6 < 4; k6 = k6 + 1) c_s[4*c6+k6] <= cs[4*c6+k6];
-                c_H[c6] <= ch[c6]; c_V[c6] <= cv[c6]; c_a0[c6] <= ca0[c6];
+                c_s[4*c6] <= kcs[{cp_k, c6[0], 1'b0}]; c_s[4*c6 + 1] <= kcs[{cp_k, c6[0], 1'b1}];
+                c_s[4*c6 + 2] <= cls[2*c6]; c_s[4*c6 + 3] <= cls[2*c6 + 1];
+                c_V[c6] <= cv[c6]; c_a0[c6] <= ca0[c6];
             end
+        end
         if (cp_st == 2'd1)
             for (c6 = 0; c6 < 2; c6 = c6 + 1) begin
                 // 8.3.4.1-3: blocks 0 and 3 top + left, 1 top first, 2 left first
-                c_dc[4*c6+0] <= dc4(c_s[4*c6+0], c_s[4*c6+2], top_av, left_av);
-                c_dc[4*c6+1] <= top_av ? dc4(c_s[4*c6+1], 10'd0, 1'b1, 1'b0) : dc4(10'd0, c_s[4*c6+2], 1'b0, left_av);
-                c_dc[4*c6+2] <= left_av ? dc4(10'd0, c_s[4*c6+3], 1'b0, 1'b1) : dc4(c_s[4*c6+0], 10'd0, top_av, 1'b0);
-                c_dc[4*c6+3] <= dc4(c_s[4*c6+1], c_s[4*c6+3], top_av, left_av);
-                t34h = (c_H[c6] <<< 5) + (c_H[c6] <<< 1) + 32; t34v = (c_V[c6] <<< 5) + (c_V[c6] <<< 1) + 32;
-                c_b[c6] <= t34h >>> 6;
+                c_dc[4*c6+0] <= dc4(c_s[4*c6+0], c_s[4*c6+2], c_tav, c_lav);
+                c_dc[4*c6+1] <= dc4(c_s[4*c6+1], c_s[4*c6+2], c_tav, !c_tav && c_lav);
+                c_dc[4*c6+2] <= dc4(c_s[4*c6+0], c_s[4*c6+3], !c_lav && c_tav, c_lav);
+                c_dc[4*c6+3] <= dc4(c_s[4*c6+1], c_s[4*c6+3], c_tav, c_lav);
+                t34v = (c_V[c6] <<< 5) + (c_V[c6] <<< 1) + 32;
                 c_c[c6] <= t34v >>> 6;
                 c_a[c6] <= $signed({3'd0, c_a0[c6], 4'd0}) + 16'sd16;
             end
         if (cp_st == 2'd2)
-            for (c6 = 0; c6 < 2; c6 = c6 + 1)
-                for (k6 = 0; k6 < 8; k6 = k6 + 1) begin
-                    c_rb[8*c6+k6] <= c_a[c6] + cmul(c_c[c6], k6 - 3);
-                    c_cb[8*c6+k6] <= cmul(c_b[c6], k6 - 3);
-                end
+            for (c6 = 0; c6 < 2; c6 = c6 + 1) begin
+                c_rb2[2*c6] <= c_a[c6] - (c_c[c6] <<< 1) - c_c[c6];
+                c_rb2[2*c6 + 1] <= c_a[c6] + c_c[c6];
+            end
     end
 
     // ---------------------------------------------------------------- ready flags + picker
-    reg  [23:0] rdy;
-    reg  [3:0]  bl, bt;
+    reg  [23:0] rdy [0:1];
+    reg  [3:0]  bl, bt, br, bd;
     reg  [1:0]  xx, yy;
-    integer k7;
+    reg         o;                  // the other context is older and issuing
+    reg         ld;                 // left dependency of an I4x4 block
+    integer k7, kk;
     always @* begin
-        for (k7 = 0; k7 < 16; k7 = k7 + 1) begin
-            xx = bx_of(k7); yy = by_of(k7);
-            bl = blk_of(xx - 1'b1, yy);
-            bt = blk_of(xx, yy - 1'b1);
-            if (cur_i16)
-                rdy[k7] = lp_ok;
-            else
-                rdy[k7] =
-`ifdef IP_BROKEN_DEP
-                    // deliberately broken: ignores the left neighbour inside the MB
-                         (xx == 2'd0 ? (!left_av || lgen[yy] == seqm1) : 1'b1) &&
-`elsif IP_BROKEN_STALE
-                         (xx == 2'd0 ? 1'b1 : dn[bl]) &&
+        for (kk = 0; kk < 2; kk = kk + 1) begin
+            o = kk[0] == n && kv[h];
+            for (k7 = 0; k7 < 16; k7 = k7 + 1) begin
+                xx = bx_of(k7); yy = by_of(k7);
+                bl = blk_of(xx - 1'b1, yy);
+                bt = blk_of(xx, yy - 1'b1);
+                br = blk_of(xx + 1'b1, yy);
+                bd = blk_of(xx, yy + 1'b1);
+`ifdef IP_BROKEN_OVL
+                // deliberately broken: an x = 0 block of the newer MB waits only for the
+                // older MB's (3, y) to be issued, not reconstructed
+                if (xx == 2'd0)
+                    ld = !k_left_av[kk] || (o ? kiss[h][blk_of(2'd3, yy)] : lgen[yy] == k_gm1v[2*kk +: 2]);
 `else
-                         (xx == 2'd0 ? (!left_av || lgen[yy] == seqm1) : dn[bl]) &&
+                if (xx == 2'd0)
+                    ld = !k_left_av[kk] || lgen[yy] == k_gm1v[2*kk +: 2];
 `endif
-                         (yy == 2'd0 ? 1'b1 : dn[bt]);
-        end
-        for (k7 = 16; k7 < 24; k7 = k7 + 1)
-            rdy[k7] = cp_ok;
-        rdy = rdy & ~iss & ~outs & {24{cur_v && src_ok}};
-    end
-    reg  [4:0]  pick;
-    reg         pick_any;
-    integer k8;
-    always @* begin
-        pick = 5'd0; pick_any = 1'b0;
-        for (k8 = 23; k8 >= 0; k8 = k8 - 1)
-            if (rdy[rank_blk(k8)]) begin
-                pick = rank_blk(k8);
-                pick_any = 1'b1;
+`ifdef IP_BROKEN_DEP
+                // deliberately broken: ignores the left neighbour inside the MB
+                else ld = 1'b1;
+`elsif IP_BROKEN_STALE
+                else ld = kdn[kk][bl];
+`else
+                else ld = kdn[kk][bl];
+`endif
+`ifdef IP_BROKEN_STALE
+                if (xx == 2'd0) ld = 1'b1;
+`endif
+                if (ki16[kk])
+                    rdy[kk][k7] = lp_ok[kk] && (xx == 2'd0 || kiss[kk][bl]);
+                else
+                    rdy[kk][k7] = ld && (yy == 2'd0 || kdn[kk][bt]);
+                // the older MB first: the same block, and the blocks reading this one's edges
+                if (o)
+                    rdy[kk][k7] = rdy[kk][k7] && kiss[h][k7] && (xx == 2'd3 || kiss[h][br])
+                                  && (yy == 2'd3 || kiss[h][bd]);
             end
+            for (k7 = 16; k7 < 24; k7 = k7 + 1) begin
+                rdy[kk][k7] = cp_ok[kk] && (k7 % 2 == 0 || kiss[kk][k7 - 1]);
+                if (o) rdy[kk][k7] = rdy[kk][k7] && kiss[h][k7];
+            end
+            rdy[kk] = rdy[kk] & ~kiss[kk] & ~outs & {24{kv[kk] && k_src_ok[kk]}};
+        end
+    end
+    reg  [4:0]  pick, pk_b [0:1];
+    reg         pick_any, pk_any [0:1];
+    reg         pk;                 // context of the picked block
+    integer k8, k9b;
+    always @* begin
+        for (k9b = 0; k9b < 2; k9b = k9b + 1) begin
+            pk_b[k9b] = 5'd0; pk_any[k9b] = 1'b0;
+            for (k8 = 23; k8 >= 0; k8 = k8 - 1)
+                if (rdy[k9b][rank_blk(k8)]) begin
+                    pk_b[k9b] = rank_blk(k8);
+                    pk_any[k9b] = 1'b1;
+                end
+        end
+        pk = pk_any[h] ? h : n;
+        pick = pk_b[pk];
+        pick_any = pk_any[pk];
     end
 
     // ---------------------------------------------------------------- P0: picked block, rows 0..3
@@ -559,8 +731,8 @@ module s2_ipred #(
     reg  [31:0] p0_vtop, p0_vleft;
     reg         p0_tav, p0_lav;
     reg  [7:0]  p0_dcv;
-    reg  signed [15:0] p0_rb [0:3];
-    reg  signed [15:0] p0_cb [0:3];
+    reg  signed [15:0] p0_rowb, p0_c;       // plane: row base of the current row, row step
+    reg  signed [15:0] p0_cb [0:3];         // plane: column terms
 
     wire        adv = !out_valid || out_ready;
     wire        p0_free = !p0_v || (p0_row == 2'd3 && adv);
@@ -571,9 +743,9 @@ module s2_ipred #(
     reg  [31:0] m_vtop, m_vleft;
     reg         m_tav, m_lav;
     reg  [7:0]  m_dcv;
-    reg  signed [15:0] m_rb [0:3];
+    reg  signed [15:0] m_rb, m_c;
     reg  signed [15:0] m_cb [0:3];
-    reg  [1:0]  px_, py_, cm_;
+    reg  [1:0]  px_, py_;
     reg         ccr;
     reg  [1:0]  ci;
     integer k9;
@@ -581,80 +753,96 @@ module s2_ipred #(
         px_ = bx_of(pick[3:0]); py_ = by_of(pick[3:0]);
         ci = pick[1:0]; ccr = pick >= 5'd20;
         m_tav = 1'b0; m_lav = 1'b0; m_dcv = 8'd0; m_mode = 3'd0;
-        m_vtop = 32'd0; m_vleft = 32'd0;
-        for (k9 = 0; k9 < 4; k9 = k9 + 1) begin m_rb[k9] = 16'sd0; m_cb[k9] = 16'sd0; end
+        m_vtop = 32'd0; m_vleft = 32'd0; m_rb = 16'sd0; m_c = 16'sd0;
+        for (k9 = 0; k9 < 4; k9 = k9 + 1) m_cb[k9] = 16'sd0;
         if (pick < 5'd16) begin
-            if (cur_i16) begin
-                m_vtop = cur_top[32*px_ +: 32];
+            if (ki16[pk]) begin
+                m_vtop = ktop[pk][32*px_ +: 32];
                 m_vleft = R[blk_of(2'd3, py_)];
                 m_dcv = l_dc;
-                for (k9 = 0; k9 < 4; k9 = k9 + 1) begin
-                    m_rb[k9] = l_rb[4*py_ + k9];
-                    m_cb[k9] = l_cb[4*px_ + k9];
-                end
-                m_mode = cur_i16m == 2'd0 ? 3'd0 : cur_i16m == 2'd1 ? 3'd1 : cur_i16m == 2'd2 ? 3'd3 : 3'd4;
+                m_rb = l_rb4[py_];
+                m_c = l_c;
+                for (k9 = 0; k9 < 4; k9 = k9 + 1) m_cb[k9] = klcb[{pk, px_, k9[1:0]}];
+                m_mode = ki16m[pk] == 2'd0 ? 3'd0 : ki16m[pk] == 2'd1 ? 3'd1 : ki16m[pk] == 2'd2 ? 3'd3 : 3'd4;
             end else begin
-                m_vtop = py_ == 2'd0 ? cur_top[32*px_ +: 32] : B[blk_of(px_, py_ - 1'b1)];
+                m_vtop = py_ == 2'd0 ? ktop[pk][32*px_ +: 32] : B[blk_of(px_, py_ - 1'b1)];
                 m_vleft = R[blk_of(px_ - 1'b1, py_)];
-                m_tav = py_ != 2'd0 || top_av;
-                m_lav = px_ != 2'd0 || left_av;
-                m_mode = {1'b0, cur_modes[2*pick +: 2]};
+                m_tav = py_ != 2'd0 || k_top_av[pk];
+                m_lav = px_ != 2'd0 || k_left_av[pk];
+                m_mode = {1'b0, kmodes[pk][2*pick +: 2]};
             end
         end else begin
-            m_vtop = ccr ? cur_ctop[64 + 32*ci[0] +: 32] : cur_ctop[32*ci[0] +: 32];
+            m_vtop = ccr ? kctop[pk][64 + 32*ci[0] +: 32] : kctop[pk][32*ci[0] +: 32];
             m_vleft = R[{2'b10, ccr, ci[1], 1'b1}];
             m_dcv = c_dc[{ccr, ci}];
-            for (k9 = 0; k9 < 4; k9 = k9 + 1) begin
-                m_rb[k9] = c_rb[{ccr, ci[1], 2'b00} + k9];
-                m_cb[k9] = c_cb[{ccr, ci[0], 2'b00} + k9];
-            end
+            m_rb = c_rb2[{ccr, ci[1]}];
+            m_c = c_c[ccr];
+            for (k9 = 0; k9 < 4; k9 = k9 + 1) m_cb[k9] = kccb[{pk, ccr, ci[0], k9[1:0]}];
 `ifdef IP_BROKEN_HV
             // deliberately broken: chroma H and V swapped
-            m_mode = cur_cm == 2'd0 ? 3'd3 : cur_cm == 2'd1 ? 3'd0 : cur_cm == 2'd2 ? 3'd1 : 3'd4;
+            m_mode = kcm[pk] == 2'd0 ? 3'd3 : kcm[pk] == 2'd1 ? 3'd0 : kcm[pk] == 2'd2 ? 3'd1 : 3'd4;
 `else
-            m_mode = cur_cm == 2'd0 ? 3'd3 : cur_cm == 2'd1 ? 3'd1 : cur_cm == 2'd2 ? 3'd0 : 3'd4;
+            m_mode = kcm[pk] == 2'd0 ? 3'd3 : kcm[pk] == 2'd1 ? 3'd1 : kcm[pk] == 2'd2 ? 3'd0 : 3'd4;
 `endif
         end
     end
 
-    // issue bookkeeping
+    // context load / retire and issue bookkeeping
     wire [23:0] pick_oh = 24'd1 << pick;
+    integer k10, k11;
     always @(posedge clk) begin
         if (rst) begin
-            cur_v <= 1'b0;
-            cur_seq <= 3'd0;
+            kv[0] <= 1'b0; kv[1] <= 1'b0;
+            hseq <= 3'd0; lseq <= 3'd0;
             outs <= 24'd0;
-            iss <= 24'd0;
-            dn <= 24'd0;
         end else begin
-            if (nx_to_cur) begin
-                cur_v <= 1'b1;
-                if (cur_v) cur_seq <= cur_seq + 1'b1;
-                iss <= 24'd0;
-                dn <= 24'd0;
-            end else begin
-                if (p0_load) iss <= iss | pick_oh;
-                if (cap && cap_own == seq2 && cur_v) dn <= dn | (24'd1 << ro_blk);
+            if (k_ret) begin
+                kv[h] <= 1'b0;
+                hseq <= hseq + 1'b1;
+            end
+            if (nx_load) begin
+                kv[lt] <= 1'b1;
+                lseq <= lseq + 1'b1;
             end
             outs <= (outs | (p0_load ? pick_oh : 24'd0)) & ~(cap ? (24'd1 << ro_blk) : 24'd0);
         end
-        if (nx_to_cur) begin
-            cur_x <= nx_x; cur_y <= nx_y; cur_i16 <= nx_i16; cur_modes <= nx_modes;
-            cur_i16m <= nx_i16m; cur_cm <= nx_cm; cur_qp <= nx_qp;
-            cur_top <= nx_top; cur_ctop <= nx_ctop; cur_tl <= nx_tl;
-            tab_x[cur_v ? cur_seq[1:0] + 1'b1 : cur_seq[1:0]] <= nx_x;
-            tab_y[cur_v ? cur_seq[1:0] + 1'b1 : cur_seq[1:0]] <= nx_y;
+        for (k10 = 0; k10 < 2; k10 = k10 + 1) begin
+            if (nx_load && lt == k10[0]) begin
+                kiss[k10] <= 24'd0;
+                kdn[k10] <= 24'd0;
+                klpd[k10] <= 1'b0;
+                kcpd[k10] <= 1'b0;
+            end else begin
+                if (p0_load && pk == k10[0]) kiss[k10] <= kiss[k10] | pick_oh;
+                if (cap && kv[k10] && cap_own == kseq[k10][1:0]) kdn[k10] <= kdn[k10] | (24'd1 << ro_blk);
+                if (lp_go && lp_k == k10[0]) klpd[k10] <= 1'b1;
+                if (cp_go && cp_k == k10[0]) kcpd[k10] <= 1'b1;
+            end
+        end
+        if (nx_load) begin
+            kseq[lt] <= lseq;
+            kx[lt] <= nx_x; ky[lt] <= nx_y; ki16[lt] <= nx_i16; kmodes[lt] <= nx_modes;
+            ki16m[lt] <= nx_i16m; kcm[lt] <= nx_cm; kqp[lt] <= nx_qp;
+            ktop[lt] <= nx_top; kctop[lt] <= nx_ctop; ktl[lt] <= nx_tl;
+            kst[lt] <= nx_st; kt15[lt] <= px(nx_top, 15);
+            kct7[{lt, 1'b0}] <= px(nx_ctop, 7); kct7[{lt, 1'b1}] <= px(nx_ctop, 15);
+            for (k11 = 0; k11 < 4; k11 = k11 + 1) kcs[{lt, k11[1:0]}] <= nx_cs[k11];
+            for (k11 = 0; k11 < 16; k11 = k11 + 1) begin
+                klcb[{lt, k11[3:0]}] <= nx_lcb[k11];
+                kccb[{lt, k11[3:0]}] <= nx_ccb[k11];
+            end
+            tab_x[lseq[1:0]] <= nx_x;
+            tab_y[lseq[1:0]] <= nx_y;
         end
         if (rst)
             tab_busy <= 4'd0;
         else
             tab_busy <= (tab_busy & ~(mb_done ? 4'd1 << done_gen : 4'd0))
-                        | (nx_to_cur ? 4'd1 << (cur_v ? cur_seq[1:0] + 1'b1 : cur_seq[1:0]) : 4'd0);
+                        | (nx_load ? 4'd1 << lseq[1:0] : 4'd0);
         if (p0_load)
-            own[pick] <= seq2;
+            own[pick] <= kseq[pk][1:0];
     end
 
-    integer k10;
     always @(posedge clk) begin
         if (rst) begin
             p0_v <= 1'b0;
@@ -665,15 +853,14 @@ module s2_ipred #(
         end else if (p0_v && adv)
             p0_row <= p0_row + 1'b1;
         if (p0_load) begin
-            p0_blk <= pick; p0_seq <= cur_seq; p0_qp <= cur_qp; p0_i16 <= cur_i16 && pick < 5'd16;
-            p0_last <= (iss | pick_oh) == 24'hffffff;
+            p0_blk <= pick; p0_seq <= kseq[pk]; p0_qp <= kqp[pk]; p0_i16 <= ki16[pk] && pick < 5'd16;
+            p0_last <= (kiss[pk] | pick_oh) == 24'hffffff;
             p0_mode <= m_mode; p0_vtop <= m_vtop; p0_vleft <= m_vleft;
             p0_tav <= m_tav; p0_lav <= m_lav; p0_dcv <= m_dcv;
-            for (k10 = 0; k10 < 4; k10 = k10 + 1) begin
-                p0_rb[k10] <= m_rb[k10];
-                p0_cb[k10] <= m_cb[k10];
-            end
-        end
+            p0_rowb <= m_rb; p0_c <= m_c;
+            for (k10 = 0; k10 < 4; k10 = k10 + 1) p0_cb[k10] <= m_cb[k10];
+        end else if (p0_v && adv)
+            p0_rowb <= p0_rowb + p0_c;
     end
 
     // source slot release (reader side): after the last row of an MB's last block
@@ -687,7 +874,7 @@ module s2_ipred #(
     reg  [7:0]  d_dc;
     reg  [31:0] pr;
     reg  signed [16:0] pv;
-    integer k11;
+    integer k12;
     always @* begin
         if (p0_blk < 5'd16)
             sbeat = {by_of(p0_blk[3:0]), p0_row, bx_of(p0_blk[3:0])};          // (4y + row) * 4 + x
@@ -696,14 +883,14 @@ module s2_ipred #(
         d_st = px(p0_vtop, 0) + px(p0_vtop, 1) + px(p0_vtop, 2) + px(p0_vtop, 3);
         d_sl = px(p0_vleft, 0) + px(p0_vleft, 1) + px(p0_vleft, 2) + px(p0_vleft, 3);
         d_dc = dc4(d_st, d_sl, p0_tav, p0_lav);
-        for (k11 = 0; k11 < 4; k11 = k11 + 1) begin
-            pv = p0_rb[p0_row] + p0_cb[k11];
+        for (k12 = 0; k12 < 4; k12 = k12 + 1) begin
+            pv = p0_rowb + p0_cb[k12];
             case (p0_mode)
-                3'd0: pr[8*k11 +: 8] = px(p0_vtop, k11);
-                3'd1: pr[8*k11 +: 8] = px(p0_vleft, p0_row);
-                3'd2: pr[8*k11 +: 8] = d_dc;
-                3'd3: pr[8*k11 +: 8] = p0_dcv;
-                default: pr[8*k11 +: 8] = pv < 0 ? 8'd0 : pv > 17'sd8191 ? 8'd255 : pv[12:5];
+                3'd0: pr[8*k12 +: 8] = px(p0_vtop, k12);
+                3'd1: pr[8*k12 +: 8] = px(p0_vleft, p0_row);
+                3'd2: pr[8*k12 +: 8] = d_dc;
+                3'd3: pr[8*k12 +: 8] = p0_dcv;
+                default: pr[8*k12 +: 8] = pv[16] ? 8'd0 : |pv[15:13] ? 8'd255 : pv[12:5];
             endcase
         end
     end
@@ -742,10 +929,12 @@ module s2_ipred #(
     // no 400 cycles without progress while blocks are outstanding and nothing is back-pressured
     liveness_check #(.N(400), .NAME("ipred.progress")) u_chk_prog (
         .clk(clk), .rst(rst), .start(1'b0), .done(1'b0),
-        .busy((outs != 24'd0 || (cur_v && !(&iss))) && out_ready && rec_ready),
-        .progress((out_valid && out_ready) || cap || nx_to_cur),
+        .busy((outs != 24'd0 || (kv[0] && !(&kiss[0])) || (kv[1] && !(&kiss[1]))) && out_ready && rec_ready),
+        .progress((out_valid && out_ready) || cap || nx_load),
         .error(), .n_err(e_live), .outstanding(), .n_done(), .max_lat());
-    // internal invariants: a picked block's slot is free; a recon comes only for an outstanding slot
+    // internal invariants: a picked block's slot is free; a recon comes only for an
+    // outstanding slot; MBs finish issuing in MB order (the source slots are released
+    // in that order); the two contexts hold consecutive MBs
     always @(posedge clk)
         if (rst)
             e_int <= 0;
@@ -756,6 +945,14 @@ module s2_ipred #(
             end
             if (cap && !outs[ro_blk]) begin
                 $display("%0t ps: ipred: ERROR: recon of block %0d not outstanding", $time, ro_blk);
+                e_int <= e_int + 1;
+            end
+            if (p0_load && (kiss[pk] | pick_oh) == 24'hffffff && pk != h) begin
+                $display("%0t ps: ipred: ERROR: newer MB finished issuing before the older one", $time);
+                e_int <= e_int + 1;
+            end
+            if (kv[0] && kv[1] && kseq[n] != hseq + 1'b1) begin
+                $display("%0t ps: ipred: ERROR: issuing contexts out of order", $time);
                 e_int <= e_int + 1;
             end
         end
