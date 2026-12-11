@@ -12,10 +12,10 @@
 //
 // Prediction buffer: 2 slots x 24 rows x 128 bit, in the S1 source layout
 // (AB12): rows 0-15 luma (sample x at [8x +: 8]), rows 16-23 chroma line
-// l = row - 16 as {Cr, Cb} (Cb at [63:0]). 4 banks by row mod 4, 6 words
-// per slot per bank (LUT-RAM, 12 x 128 per bank): a luma result (4 rows)
-// is written in one cycle, a chroma result as one 64-bit half. Read port
-// (S2): pb_row, pb_slot -> pb_data the next cycle (registered).
+// l = row - 16 as {Cr, Cb} (Cb at [63:0]). LUT-RAM with one write port
+// each: luma 4 banks by row mod 4 (8 x 128: a luma result = 4 rows in one
+// cycle), Cb and Cr 16 x 64 (a chroma result = one line). Read port (S2):
+// pb_row, pb_slot -> pb_data the next cycle (registered).
 // Slot ownership (who may overwrite a slot) is the caller's (p_s1).
 `timescale 1ps / 1ps
 module p_mc #(
@@ -107,27 +107,28 @@ module p_mc #(
     end
 
     // ---------------------------------------------------------------- buffer
-    // row r, slot s -> bank r & 3, word 6 s + (r < 16 ? r >> 2 : 4 + ((r - 16) >> 2))
+    // single write port per memory (LUT-RAM): luma 4 banks (row mod 4) x
+    // 8 words (slot, row >> 2) x 128 bit; Cb, Cr 16 words (slot, line) x 64
     genvar g;
     wire [127:0] bq [0:3];
-    wire [3:0]  ra = {pb_slot, 3'd0} - {pb_slot, 1'b0} + (pb_row < 5'd16 ? {2'd0, pb_row[3:2]} : 4'd4 + pb_row[2]);
-    wire [3:0]  la = {sl, 3'd0} - {sl, 1'b0} + ly_tag_out[1:0];
-    wire [3:0]  ca = {sl, 3'd0} - {sl, 1'b0} + 4'd4 + c_tag_out[2];
+    wire [2:0]  ra = {pb_slot, pb_row[3:2]};
+    wire [2:0]  la = {sl, ly_tag_out[1:0]};
+    wire [3:0]  ca = {sl, c_tag_out[2:0]};
+    wire [3:0]  cra = {pb_slot, pb_row[2:0]};
     generate
         for (g = 0; g < 4; g = g + 1) begin : bk
-            reg [127:0] m [0:11];
-            always @(posedge clk) begin
-                if (ly_valid) m[la] <= ly_data[128 * g +: 128];
-                if (c_valid && c_tag_out[1:0] == g) begin
-                    if (c_tag_out[3]) m[ca][127:64] <= c_data;
-                    else m[ca][63:0] <= c_data;
-                end
-            end
+            reg [127:0] m [0:7];
+            always @(posedge clk) if (ly_valid) m[la] <= ly_data[128 * g +: 128];
             assign bq[g] = m[ra];
         end
     endgenerate
+    reg  [63:0] mcb [0:15], mcr [0:15];
     always @(posedge clk) begin
-        if (pb_rd) pb_data <= bq[pb_row[1:0]];
+        if (c_valid && !c_tag_out[3]) mcb[ca] <= c_data;
+        if (c_valid && c_tag_out[3]) mcr[ca] <= c_data;
+    end
+    always @(posedge clk) begin
+        if (pb_rd) pb_data <= (pb_row < 5'd16) ? bq[pb_row[1:0]] : {mcr[cra], mcb[cra]};
         if (rst || (!act && go)) nres <= 5'd0;
         else nres <= nres + ly_valid + c_valid;
     end

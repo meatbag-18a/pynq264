@@ -161,7 +161,7 @@ module p_me #(
     reg  [7:0]  todo_r;
     assign busy = ph != P_IDLE;
     assign lambda = lam;
-    integer i;
+    integer i, ip;                  // ip: the combinational picker only
 
     wire [6:0]  rem_x = mb_width - 7'd1 - mb_x, rem_y = mb_height - 7'd1 - mb_y;
 
@@ -171,8 +171,8 @@ module p_me #(
     always @(*) begin
         pick = 3'd0;
         any = 1'b0;
-        for (i = 7; i >= 0; i = i - 1)
-            if ((ph == P_RING) ? todo_r[i] : (i < 7 && todo[i])) begin pick = i; any = 1'b1; end
+        for (ip = 7; ip >= 0; ip = ip - 1)
+            if ((ph == P_RING) ? todo_r[ip] : (ip < 7 && todo[ip])) begin pick = ip; any = 1'b1; end
     end
     wire signed [7:0] px = (ph == P_RING) ? rx[pick] : cx[pick];
     wire signed [7:0] py = (ph == P_RING) ? ry[pick] : cy[pick];

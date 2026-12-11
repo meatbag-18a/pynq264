@@ -317,7 +317,7 @@ module p_refwin #(
     reg  [3:0]  l1_lq [0:3];        // (line_j mod 48) >> 2
     wire [7:0]  l0_w = l0_x[10:3];
     wire [7:0]  l0_w3 = div3({1'b0, l0_w});
-    integer j, k, i;
+    integer j1, j2, k2, i5, k5, i6, i7;    // one loop variable per always block (synthesis)
     reg  [10:0] ln;
     reg  [6:0]  tr, tr3;
     reg  [1:0]  sl;
@@ -326,21 +326,21 @@ module p_refwin #(
         l1_m <= l0_w - {l0_w3[6:0], 1'b0} - l0_w3;
         l1_y2 <= l0_y[1:0];
         l1_x <= l0_x[2:0];
-        for (j = 0; j < 4; j = j + 1) begin
-            ln = l0_y + ((j - l0_y[1:0]) & 2'd3);
+        for (j1 = 0; j1 < 4; j1 = j1 + 1) begin
+            ln = l0_y + ((j1 - l0_y[1:0]) & 2'd3);
             tr = ln[10:4];
             tr3 = div3({2'b0, tr});
             sl = tr - {tr3[5:0], 1'b0} - tr3;
-            l1_lq[j] <= {sl, ln[3:2]};
+            l1_lq[j1] <= {sl, ln[3:2]};
         end
     end
     // stage 2: bank addresses lq_j * wpl + q + (k < m)
     reg  [2:0]  l2_x;
     reg  [1:0]  l2_m, l2_y2;
     always @(posedge clk) begin
-        for (j = 0; j < 4; j = j + 1)
-            for (k = 0; k < 3; k = k + 1)
-                l_ra[3 * j + k] <= l1_lq[j] * wpl + l1_q + (k < l1_m);
+        for (j2 = 0; j2 < 4; j2 = j2 + 1)
+            for (k2 = 0; k2 < 3; k2 = k2 + 1)
+                l_ra[3 * j2 + k2] <= l1_lq[j2] * wpl + l1_q + (k2 < l1_m);
         l2_x <= l1_x; l2_m <= l1_m; l2_y2 <= l1_y2;
     end
     // stages 3, 4: BRAM read, BRAM out reg (in the banks)
@@ -355,11 +355,11 @@ module p_refwin #(
     reg  [2:0]  l5_x;
     reg  [1:0]  kb;
     always @(posedge clk) begin
-        for (i = 0; i < 4; i = i + 1)
-            for (k = 0; k < 3; k = k + 1) begin
-                kb = (l4_m + k) % 3;
-                if (BUG == 3 && l4_m == 2'd2) kb = k;
-                l5_r[i][64 * k +: 64] <= l_q[3 * ((l4_y2 + i) & 3) + kb];
+        for (i5 = 0; i5 < 4; i5 = i5 + 1)
+            for (k5 = 0; k5 < 3; k5 = k5 + 1) begin
+                kb = (l4_m + k5) % 3;
+                if (BUG == 3 && l4_m == 2'd2) kb = k5;
+                l5_r[i5][64 * k5 +: 64] <= l_q[3 * ((l4_y2 + i5) & 3) + kb];
             end
         l5_x <= l4_x;
     end
@@ -367,11 +367,11 @@ module p_refwin #(
     reg  [TW-1:0] lt [1:6];
     reg  [6:1]  lv;
     always @(posedge clk) begin
-        for (i = 0; i < 4; i = i + 1)
-            ly_data[128 * i +: 128] <= l5_r[i] >> {l5_x, 3'd0};
+        for (i6 = 0; i6 < 4; i6 = i6 + 1)
+            ly_data[128 * i6 +: 128] <= l5_r[i6] >> {l5_x, 3'd0};
         lv <= rst ? 6'd0 : {lv[5:1], l0_v};
         lt[1] <= l0_t;
-        for (i = 2; i <= 6; i = i + 1) lt[i] <= lt[i - 1];
+        for (i6 = 2; i6 <= 6; i6 = i6 + 1) lt[i6] <= lt[i6 - 1];
         ly_valid <= !rst && lv[5];
         ly_tag_out <= lt[5];
     end
@@ -420,7 +420,7 @@ module p_refwin #(
         c_data <= c5_r >> {c5_x, 3'd0};
         cv <= rst ? 6'd0 : {cv[5:1], c0_v};
         ct[1] <= c0_t;
-        for (i = 2; i <= 6; i = i + 1) ct[i] <= ct[i - 1];
+        for (i7 = 2; i7 <= 6; i7 = i7 + 1) ct[i7] <= ct[i7 - 1];
         c_valid <= !rst && cv[5];
         c_tag_out <= ct[5];
     end

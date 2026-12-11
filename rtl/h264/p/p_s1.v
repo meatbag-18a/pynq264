@@ -13,7 +13,7 @@
 //   I picture: the MB is intra; the record goes out at once and p_mvpred /
 //     the co-located store get "intra";
 //   P picture: wait for win_ok (window resident, p_refwin), run the ME
-//     (~90 cycles), wait for s1_intra's costs (ic_valid with cost4, cost16,
+//     (72 cycles on average), wait for s1_intra's costs (ic_valid with cost4, cost16,
 //     i16mode; may come any time after mb_go), decide (p_pdec); for an inter
 //     MB wait for a free prediction slot, then fetch (p_mc, 24 cycles);
 //     s1_done to p_refwin after the MB's last window read;
