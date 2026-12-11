@@ -36,6 +36,7 @@ class Bench:
         dut.rflush.value = 0
         dut.m_ready.value = 0
         dut.fs_code.value = 3
+        dut.s_brk.value = 0
         dut.pts.value = 0
         cocotb.start_soon(Clock(dut.wclk, 6734, unit="ps").start())
         cocotb.start_soon(Clock(dut.rclk, 8000, unit="ps").start())

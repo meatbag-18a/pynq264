@@ -53,8 +53,17 @@ module hdmi_rx_core #(
 	rx_deskew dsk (.clk(clk), .rst(rst | ~&lane_locked), .w0(w[0]), .w1(w[1]), .w2(w[2]), .ctrl(wctrl),
 		.s0(s0), .s1(s1), .s2(s2), .s_ctrl(sc), .locked(s_valid), .delays(delays), .relocks(relocks));
 
+	// tap-side copy of the deskewed symbols, one clock later: rx_decode's
+	// classification then starts from a register (timing), while the repeater
+	// keeps taking s0..s2 straight from rx_deskew
+	reg  [9:0] d_s0 = 10'd0, d_s1 = 10'd0, d_s2 = 10'd0;
+	reg        d_valid = 1'b0;
+	always @(posedge clk) begin
+		d_s0 <= s0;  d_s1 <= s1;  d_s2 <= s2;
+		d_valid <= s_valid;
+	end
 	wire [2:0] e_inv, e_disp;
-	rx_decode dec (.clk(clk), .en(s_valid), .s0(s0), .s1(s1), .s2(s2), .de(tap_de), .hsync(tap_hsync),
+	rx_decode dec (.clk(clk), .en(d_valid), .s0(d_s0), .s1(d_s1), .s2(d_s2), .de(tap_de), .hsync(tap_hsync),
 		.vsync(tap_vsync), .rgb(tap_rgb), .isl(tap_isl), .isl_nib(tap_isl_nib), .isl_start(tap_isl_start),
 		.hdmi_mode(tap_hdmi), .err_invalid(e_inv), .err_disp(e_disp));
 

@@ -121,8 +121,25 @@ module hdmi_audio #(
 	wire [FIFO_AW:0]   f_wlevel, f_wmax, f_rlevel;
 	wire               m_valid, m_ready;
 	wire [63:0]        m_data;
-	aud_fifo #(.AW(FIFO_AW)) fifo (.wclk(clk_px), .wrst(rst_px), .wclr(clr_dec),
-		.s_valid(aud_valid), .s_l(aud_l), .s_r(aud_r), .s_flags(aud_flags), .fs_code(fs_code), .pts(pts_px),
+	// samples into sysclk right after the decoder: only the decoder stays in the
+	// pixel domain, the block building runs at 125 MHz with the native PTS
+	wire        c_valid;
+	wire [62:0] c_data;
+	wire [11:0] c_ovf;
+	aud_cdc xs (.wclk(clk_px), .wrst(rst_px), .wclr(clr_dec), .s_valid(aud_valid), .s_l(aud_l), .s_r(aud_r),
+		.s_flags(aud_flags), .fs_code(fs_code), .ovf(c_ovf), .rclk(clk_sys), .m_valid(c_valid), .m_data(c_data));
+	// either clear command, in sysclk (the pixel-domain pulse crosses as a toggle)
+	reg  clr_tog = 1'b0, clr_tog_d = 1'b0, clr_fifo = 1'b0;
+	wire clr_tog_s;
+	always @(posedge clk_px) if (clr_dec) clr_tog <= ~clr_tog;
+	sync_bits scp (.clk(clk_sys), .d(clr_tog), .q(clr_tog_s));
+	always @(posedge clk_sys) begin
+		clr_tog_d <= clr_tog_s;
+		clr_fifo  <= clr_sys | (clr_tog_s != clr_tog_d);
+	end
+	aud_fifo #(.AW(FIFO_AW)) fifo (.wclk(clk_sys), .wrst(1'b0), .wclr(clr_fifo),
+		.s_valid(c_valid), .s_l(c_data[23:0]), .s_r(c_data[47:24]), .s_flags(c_data[58:48]),
+		.fs_code(c_data[61:59]), .s_brk(c_data[62]), .pts(pts_sys),
 		.ovf(f_ovf), .blocks(f_blocks), .wlevel(f_wlevel), .wmax(f_wmax),
 		.rclk(clk_sys), .rflush(upd_sys & ctrl[6]), .m_valid(m_valid), .m_data(m_data), .m_ready(m_ready),
 		.rlevel(f_rlevel));
@@ -141,6 +158,7 @@ module hdmi_audio #(
 	// ---------------- snapshots
 	localparam integer PX0 = 224;            // first bit of the pixel-domain snapshot
 	reg [PX0-1:0] snap_s = 0;
+	reg [95:0]    snap_f = 0;                // bits 384-479: FIFO statistics (sysclk)
 	reg [W-1:PX0] snap_p = 0;
 	reg [7:0]     seq_s = 8'd0, seq_p = 8'd0;
 	wire [PX0-1:0] st_s;
@@ -168,15 +186,13 @@ module hdmi_audio #(
 	assign st_p[246:244]   = fs_code;
 	assign st_p[250:247]   = {aif_valid, avi_valid, acr_valid, cs_valid};
 	assign st_p[255:251]   = 5'd0;
-	assign st_p[287:256]   = acr_n;
+	assign st_p[275:256]   = acr_n;
+	assign st_p[287:276]   = c_ovf;          // pixel -> sysclk sample FIFO drops
 	assign st_p[319:288]   = acr_cts;
 	assign st_p[352:320]   = pts_px;
 	assign st_p[359:353]   = 7'd0;
 	assign st_p[383:360]   = khz_px;
-	assign st_p[415:384]   = f_ovf;
-	assign st_p[447:416]   = f_blocks;
-	assign st_p[463:448]   = f_wlevel;
-	assign st_p[479:464]   = f_wmax;
+	assign st_p[479:384]   = 0;              // FIFO statistics: sysclk snapshot (snap_f)
 	assign st_p[751:480]   = {c_oth, c_null, c_aifb, c_aif, c_avib, c_avi, c_acrb, c_acr, c_l1, c_blk, c_perr,
 	                          c_sb, c_sc, c_hb, c_hc, c_frm, c_pkt};
 	assign st_p[783:752]   = c_smp;
@@ -194,6 +210,7 @@ module hdmi_audio #(
 	always @(posedge clk_sys)
 		if (snap_sys) begin
 			snap_s <= st_s;
+			snap_f <= {{(15 - FIFO_AW){1'b0}}, f_wmax, {(15 - FIFO_AW){1'b0}}, f_wlevel, f_blocks, f_ovf};
 			seq_s  <= seq_s + 8'd1;
 		end
 	// the pixel snapshot is ~1300 flops: one enable copy per 64-bit group
@@ -211,7 +228,7 @@ module hdmi_audio #(
 	always @(posedge clk_px)
 		if (snap_px)
 			seq_p <= seq_p + 8'd1;
-	wire [W-1:0] status = {snap_p, snap_s[PX0-1:64], seq_p, snap_s[55:0]};
+	wire [W-1:0] status = {snap_p[W-1:480], snap_f, snap_p[383:PX0], snap_s[PX0-1:64], seq_p, snap_s[55:0]};
 
 	aud_jtag #(.W(W), .CAP_AW(CAP_AW)) jt (.tck(tck), .sel(jsel), .capture(jcapture), .shift(jshift),
 		.update(jupdate), .tdi(jtdi), .tdo(jtdo), .status(status), .ctrl(ctrl), .ctrl_toggle(ctog),

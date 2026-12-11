@@ -154,7 +154,7 @@ async def audio_capture_over_jtag(dut):
     assert a["aif_valid"] and (a["aif_hdr"], a["aif_pb"]) == AIF
     cs = sum(1 << b for b in CS_BITS)
     assert a["cs_valid"] and a["cs_l"] == cs and a["cs_r"] == cs
-    for c in audcap.ERROR_COUNTERS + ("cnt_hdr_corr", "cnt_sub_corr", "fifo_ovf"):
+    for c in audcap.ERROR_COUNTERS + ("cnt_hdr_corr", "cnt_sub_corr", "fifo_ovf", "cdc_ovf"):
         assert a[c] == 0, f"{c} = {a[c]}"
     assert a["cnt_smp"] >= len(samples) and a["fifo_blocks"] >= len(blocks)
     now_pts = get_sim_time("ps") * 90000 / 1e12

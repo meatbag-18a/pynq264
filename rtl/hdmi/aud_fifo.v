@@ -1,8 +1,10 @@
 // Audio FIFO with a PTS per block (Phase 4; drained by Phase 5's AXI writer).
 //
-// Write side: recovered pixel clock, fed by hdmi_island_dec's sample stream.
-// There is no ready signal: the decoder (and so the repeater) is never held
-// back. A sample that does not fit is dropped and counted.
+// Write side: `wclk`; in hdmi_audio that is sysclk, fed by hdmi_island_dec's
+// sample stream through aud_cdc (pixel clock -> sysclk), with fs_code and a
+// break marker per sample. There is no ready signal: the decoder (and so
+// the repeater) is never held back. A sample that does not fit is dropped
+// and counted.
 // Read side: any clock (`rclk`; sysclk in hdmi_passthrough_top, the AXI clock
 // in Phase 5), a first-word-fall-through stream (m_valid/m_data/m_ready).
 //
@@ -26,15 +28,14 @@
 // write side is reset; the reader takes the block length from the next
 // header.
 //
-// The PTS in a header is the pixel-domain PTS (pts_sync) when the block's
-// first sample leaves the input skid buffer, at most a few pixel clocks
-// after the decoder emitted it (an 11.1 us PTS tick is >= 165 pixel clocks).
+// The PTS in a header is `pts` (sysclk PTS in hdmi_audio) when the block's
+// first sample leaves the input skid buffer: under 0.2 us after the decoder
+// emitted it (aud_cdc + skid), against an 11.1 us PTS tick.
 //
 // CDC: binary/Gray pointers, each Gray pointer synchronised with two flops
 // into the other domain. The pointers are never reset (they start at 0 at
-// configuration), so a pixel-clock loss or RX reset cannot desynchronise the
-// two sides: `wrst` resets only the block state, and the write pointer does
-// not move while it is asserted. `rflush` (read side) discards everything
+// configuration), so neither side's reset can desynchronise them: `wrst`
+// (and a sample's break marker) only end the current block. `rflush` (read side) discards everything
 // written so far by moving the read pointer to the synchronised write
 // pointer; the reader must then skip to the next header.
 //
@@ -56,6 +57,7 @@ module aud_fifo #(
 	input  wire [23:0]   s_r,
 	input  wire [10:0]   s_flags,
 	input  wire [2:0]    fs_code,
+	input  wire          s_brk,     // this sample starts a new block, flagged discontinuous
 	input  wire [32:0]   pts,
 	output reg  [31:0]   ovf,       // samples dropped (wraps)
 	output reg  [31:0]   blocks,    // headers written (wraps)
@@ -83,14 +85,16 @@ module aud_fifo #(
 
 	// ------------------------------------------------ write side
 	// skid buffer (distributed RAM)
-	reg  [58:0] sk [0:7];
+	reg  [62:0] sk [0:7];                        // {brk, fs_code, flags, R, L}
 	reg  [3:0]  sk_w = 4'd0, sk_r = 4'd0;
 	wire        sk_empty = sk_w == sk_r;
 	wire        sk_full  = (sk_w - sk_r) == 4'd8;
-	wire [58:0] head = sk[sk_r[2:0]];
+	wire [62:0] head = sk[sk_r[2:0]];
+	wire [2:0]  head_fs  = head[61:59];
+	wire        head_brk = head[62];
 	always @(posedge wclk)
 		if (s_valid && !sk_full)
-			sk[sk_w[2:0]] <= {s_flags, s_r, s_l};
+			sk[sk_w[2:0]] <= {s_brk, fs_code, s_flags, s_r, s_l};
 
 	reg  [AW:0] wptr = 0, wgray = 0;
 	reg  [AW:0] rptr = 0, rptr_g = 0;            // read side, declared here for the sync
@@ -140,17 +144,19 @@ module aud_fifo #(
 			sk_r   <= sk_w + (s_valid && !sk_full);  // flush the skid buffer
 			in_blk <= 1'b0;
 			disc   <= 1'b1;
-		end else if (!sk_empty) begin
-			if (!in_blk || fs_code != cur_fs) begin
+		end else if (!sk_empty && nd_r == 2'd0 && !hdr_r) begin
+			// (one clock pause after a header or a drop: dropped/disc are updated
+			// from registered strobes, so the next header sees them)
+			// new block: none open, or (once the header's first sample is in)
+			// an fs change or a break marker
+			if (!in_blk || (bcnt != 8'd0 && (head_fs != cur_fs || head_brk))) begin
 				// header first, and only if its first sample fits too
 				if (room2) begin
 					we      <= 1'b1;
-					wdata   <= {1'b1, seq, dropped, 1'b0, disc, head[48], 1'b0, fs_code, pts};
+					wdata   <= {1'b1, seq, dropped, 1'b0, disc | head_brk, head[48], 1'b0, head_fs, pts};
 					seq     <= seq + 7'd1;
 					hdr      = 1'b1;
-					dropped <= 16'd0;
-					disc    <= 1'b0;
-					cur_fs  <= fs_code;
+					cur_fs  <= head_fs;
 					in_blk  <= 1'b1;
 					bcnt    <= 8'd0;
 				end else begin
@@ -159,7 +165,7 @@ module aud_fifo #(
 				end
 			end else if (room1) begin
 				we     <= 1'b1;
-				wdata  <= {5'd0, head};
+				wdata  <= {5'd0, head[58:0]};
 				sk_r   <= sk_r + 4'd1;
 				bcnt   <= bcnt + 8'd1;
 				if (bcnt == BLK - 1)
@@ -176,10 +182,16 @@ module aud_fifo #(
 		hdr_r <= hdr;
 		ovf    <= ovf + nd_r;
 		blocks <= blocks + hdr_r;
-		if (nd != 2'd0) begin
-			disc <= 1'b1;
-			dropped <= hdr ? {14'd0, nd} : (dropped > 16'hfffd) ? 16'hffff : dropped + nd;
+		// drop bookkeeping from the registered strobes (timing)
+		if (hdr_r) begin
+			dropped <= {14'd0, nd_r};             // drops after that header's first sample
+			disc    <= nd_r != 2'd0;
+		end else if (nd_r != 2'd0) begin
+			dropped <= (dropped > 16'hfffd) ? 16'hffff : dropped + nd_r;
+			disc    <= 1'b1;
 		end
+		if (wrst)
+			disc <= 1'b1;
 		if (wclr) begin
 			ovf  <= 0;
 			blocks <= 0;

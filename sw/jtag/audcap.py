@@ -22,7 +22,7 @@ AUDIO_FIELDS = {
     "fifo_rlevel": (192, 16),
     "fs_hz": (224, 20), "fs_code": (244, 3), "cs_valid": (247, 1), "acr_valid": (248, 1),
     "avi_valid": (249, 1), "aif_valid": (250, 1),
-    "acr_n": (256, 20), "acr_cts": (288, 20), "pts_px": (320, 33), "tmds_khz_px": (360, 20),
+    "acr_n": (256, 20), "cdc_ovf": (276, 12), "acr_cts": (288, 20), "pts_px": (320, 33), "tmds_khz_px": (360, 20),
     "fifo_ovf": (384, 32), "fifo_blocks": (416, 32), "fifo_wlevel": (448, 16), "fifo_wmax": (464, 16),
     "cnt_pkt": (480, 16), "cnt_frm": (496, 16), "cnt_hdr_corr": (512, 16), "cnt_hdr_bad": (528, 16),
     "cnt_sub_corr": (544, 16), "cnt_sub_bad": (560, 16), "cnt_perr": (576, 16), "cnt_blk_err": (592, 16),

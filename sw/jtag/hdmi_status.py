@@ -159,7 +159,7 @@ def show_audio(a):
     print(f"AVI:         {'valid' if a['avi_valid'] else 'none'}  HB {a['avi_hdr']:06x}  PB0.. {avi[:16].hex(' ')}")
     print(f"AIF:         {'valid' if a['aif_valid'] else 'none'}  HB {a['aif_hdr']:06x}  PB0.. {aif[:12].hex(' ')}")
     print(f"FIFO:        level {a['fifo_wlevel']} (max {a['fifo_wmax']})  blocks {a['fifo_blocks']}"
-          f"  dropped {a['fifo_ovf']}  drained {a['fifo_drained']}{'  HOLD' if a['fifo_hold'] else ''}")
+          f"  dropped {a['fifo_ovf']} (+{a['cdc_ovf']} at the clock crossing)  drained {a['fifo_drained']}{'  HOLD' if a['fifo_hold'] else ''}")
     print(f"PTS:         {a['pts']} ({a['pts'] / 90000:.3f} s)   pixel domain {a['pts_px']}")
     print(f"capture:     {audcap.CAP_STATES[a['cap_state']]}, {a['cap_count']} of {1 << a['cap_aw']} words")
     print(f"snapshot:    seq sys {a['sys_seq']} pixel {a['px_seq']}"

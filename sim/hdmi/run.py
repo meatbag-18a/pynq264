@@ -60,7 +60,7 @@ BENCHES = {
                                   "audio_tone.v", "tmds_encode.v", "tmds_classify.v", "rx_lane_align.v",
                                   "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v", "hdmi_rx_core.v",
                                   "hdmi_repeater.v", "hdmi_island_dec.v", "hdmi_pkt_ecc.v", "hdmi_pkt_parse.v",
-                                  "hdmi_audio.v", "aud_fifo.v", "aud_capture.v", "aud_jtag.v", "pts90k.v",
+                                  "hdmi_audio.v", "aud_cdc.v", "aud_fifo.v", "aud_capture.v", "aud_jtag.v", "pts90k.v",
                                   "pts_sync.v", "cdc_hold.v", "sync_bits.v", "xil/xil_ff_rep.v",
                                   "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
                   + [HERE / "tb/audio_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_audio_e2e", {}),
