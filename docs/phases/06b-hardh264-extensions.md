@@ -266,12 +266,27 @@ fixes in with tests before the rework.
   deblocking control present.
 
 ### 5. Enlarged transform loop (≈ 3–4 weeks)
-- [ ] 4-wide forward 4×4 integer transform, quantiser and dequantiser with
-  QPy/QPc, inverse transform, reconstruction.
-- [ ] 4×4 luma DC Hadamard (Intra 16×16) and 2×2 chroma DC, with
-  explicitly arbitrated access to the shared quantiser.
-- [ ] cocotb tests against Python models of the standard formulas
+- [x] 4-wide forward 4×4 integer transform, quantiser and dequantiser with
+  QPy/QPc, inverse transform, reconstruction. `rtl/h264/s2/` (`s2_xform`
+  top; 38a1c62): one row per cycle, **L = 15 cycles** (target 14, hard
+  limit ~22 for 1080p60). No back-pressure, wavefront order: 102.8
+  cycles/MB (I4x4, P), 113.4 (I16). yosys: ~5.9k LUT, 3.1k FF, 8 DSP48
+  (~1.9× the spec's estimate; timing before area, D9). Fmax not yet
+  measured (no P&R).
+- [x] 4×4 luma DC Hadamard (Intra 16×16) and 2×2 chroma DC, with
+  explicitly arbitrated access to the shared quantiser: two whole-granted
+  transactions per DC (quantise, then dequantise in pass-through).
+  Levels clamped to ±2063 (the largest Baseline CAVLC can code; I16 DC at
+  QP ≤ 5, chroma DC at QP ≤ 2 can exceed it). Formal proof of the
+  arbiter still to do (step 1 / spec §5).
+- [x] cocotb tests against Python models of the standard formulas
   (8.5.6–8.5.12), all QPs, random coefficients including extremes.
+  `sim/h264/models/xform.py` (2f60db9), cross-checked by ffmpeg decoding
+  1,248 one-MB pictures (I4x4, I16, P × QP 0–51). Bench `run.py s2_xform`:
+  6/6 pass, ~17k blocks and ~70k level rows, random gaps and
+  back-pressure, protocol checkers 0 errors. `s2_broken.py`: five broken
+  variants (QP 48–51 scale, unheld grant, credit, slot ownership, DC
+  pairing) all fail.
 
 ### 6. Intra prediction and mode decision (≈ 3–4 weeks)
 - [ ] Intra 4×4 (V, H, DC as now), on the new loop: the serial dependency
