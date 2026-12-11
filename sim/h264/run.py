@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""cocotb benches for the Phase 6b Verilog RTL (rtl/h264/), under Icarus Verilog.
+
+    source pynq/env.sh
+    sim/h264/run.py                # all benches
+    sim/h264/run.py checkers       # one bench
+
+Builds go to build/h264/cocotb/<bench>/. Sources are compiled with -DSIM, so
+the simulation-only checkers in rtl/h264/sim/ are available. Exit status is
+non-zero if any test fails.
+"""
+import os
+import sys
+from pathlib import Path
+
+from cocotb_tools.runner import get_runner
+from cocotb_tools.check_results import get_results
+
+ROOT = Path(__file__).resolve().parents[2]
+RTL = ROOT / "rtl/h264"
+HERE = Path(__file__).resolve().parent
+CHECKERS = [RTL / "sim" / n for n in ("vr_check.v", "port_owner_check.v", "liveness_check.v")]
+
+# bench -> (toplevel, sources, test module, parameters)
+BENCHES = {
+    "checkers": ("checkers_tb", CHECKERS + [HERE / "tb/checkers_tb.v"], "test_checkers", {}),
+}
+
+
+def main(names):
+    names = names or list(BENCHES)
+    failed = []
+    for name in names:
+        top, srcs, module, params = BENCHES[name]
+        build = ROOT / "build/h264/cocotb" / name
+        build.mkdir(parents=True, exist_ok=True)
+        runner = get_runner("icarus")
+        runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
+                     includes=[RTL, RTL / "sim"], parameters=params, timescale=("1ps", "1ps"),
+                     build_args=["-DSIM", "-g2012"])
+        module = os.environ.get("BENCH_MODULE", module)
+        results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,
+                              extra_env={"PYTHONPATH": str(HERE)})
+        _, n_fail = get_results(results)
+        if n_fail:
+            failed.append(name)
+    if failed:
+        print("FAILED:", " ".join(failed))
+        return 1
+    print("all benches passed:", " ".join(names))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
