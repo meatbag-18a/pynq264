@@ -216,8 +216,11 @@ fixes in with tests before the rework.
       model.
 
 ### 3. Architecture specification (≈ 1 week)
-- [ ] Measure where the current core's ~825 cycles/MB go (per stage, from
-  the Verilator model).
+- [x] Measure where the current core's ~825 cycles/MB go (per stage; done
+  with the GHDL bench, `sim/hardh264/stage_profile.py`). 843 CLK2/MB pure
+  pipeline, ~580 of it waiting on the I4x4 feedback loop (44–53 CLK2 per
+  block); CAVLC input (1 coeff/cycle) and tobytes (~3 bits/clock) are too
+  narrow for one 100 MHz clock: [06b-results.md](06b-results.md) step 3.
 - [ ] Write `docs/h264-core.md`:
   - pipeline stages and buffers;
   - cycle budget per MB for I4x4, I16x16, P16x16 and P_Skip;

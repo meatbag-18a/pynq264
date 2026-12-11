@@ -56,3 +56,25 @@ sim/hardh264/regress.py --qp 0,51 --clips noisy,csgo --max-cases 2   # subsets (
   (`TB_IDR_INTERVAL`, plus `TB_SEED`, `TB_GAP_MAX` via `--gap-max`).
 - `--inject-fault byte|recon|hang|dropframe|extra` damages each case's
   result to show the checks fire (every kind must report FAIL).
+
+## Stage profile of the old core (`stage_profile.py`)
+
+Per-stage cycle profile of the hardh264 intra core (Phase 6b, A1). It runs
+the GHDL bench with a VCD of only the handshake/FSM signals it needs, then
+puts every CLK2 of the frame in a class of the luma predictor's FSM
+(working, waiting for its own feedback = the I4x4 loop, chroma hand-off,
+READYO stalls from coretransform or xbuffer/CAVLC, row-end and frame-end
+drain), profiles the chroma FSM and the other units, and times the I4x4
+loop block by block. Results: `docs/phases/06b-results.md`.
+
+```bash
+ffmpeg -i build/corpus/crowd_run_1080p50/clip30.y4m -vf crop=320:32:800:524,format=yuv420p \
+       -frames:v 1 -f rawvideo /tmp/strip.yuv
+nice -n 19 sim/hardh264/stage_profile.py --run /tmp/strip.yuv --size 320x32 --qp 12 --vcd /tmp/strip.vcd
+sim/hardh264/stage_profile.py --vcd /tmp/strip.vcd --size 320x32      # re-analyse an existing VCD
+```
+
+The GHDL bench runs at ~4k CLK2/s of CPU (~900 CLK2/MB), so keep frames to
+a few dozen MBs and at least 2 MB rows (the first row has no top
+neighbours). The row-end drain is a fixed cost per row: the script projects
+it to 1080p (120 MBs/row) rather than letting a narrow frame overstate it.
