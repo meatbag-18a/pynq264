@@ -352,20 +352,31 @@ fixes in with tests before the rework.
     bits; synthetic/game 14–51 % fewer bits. No BD-rate yet (step 9).
 
 ### 7. P frames (≈ 6–10 weeks)
-- [ ] Reference-store interface and memory model; recon write, reference
-  read into a 3-MB-row window cache.
-- [ ] MV predictor exactly per the standard: median of A/B/C with
+- [x] Reference-store interface and memory model; recon write, reference
+  read into a 3-MB-row window cache. `p_refwin` + `p_recwr` (d81c0fa;
+  aligner area pass d8d7f56: 6.3k → 3.2k LUT, depth unchanged), C++ and
+  Python memory models with latency and poison.
+- [x] MV predictor exactly per the standard: median of A/B/C with
   availability rules, the 16×16 special cases and the P_Skip derivation.
-  Needed for MVD coding and skip.
-- [ ] Integer ME: candidate set plus ±2 refinement, 64-PE SAD unit, MV range
-  ±32 × ±16. First even MVs only.
-- [ ] P_16x16 with residual; P_Skip when the skip MV gives an all-zero
-  residual; intra-in-P when cheaper; mode decision by cost.
+  Needed for MVD coding and skip. `p_mvpred` (10d77ef): every rule branch
+  hit; model `mvpred.py` ffmpeg-checked (582e892).
+- [x] Integer ME: candidate set plus ±2 refinement, 64-PE SAD unit, MV range
+  ±32 × ±16. First even MVs only. `p_me` (6ad92b7), its own SAD unit
+  (orchestrator decision, AB16). ±2 accepted as enough; coarse search is a
+  PLAN.md TODO.
+- [x] P_16x16 with residual; P_Skip when the skip MV gives an all-zero
+  residual; intra-in-P when cheaper; mode decision by cost. `p_pdec`,
+  `p_mc`, `p_s1` (68b5d84); in the core 43fec73/823ac24. P pictures
+  **123–128 cycles/MB** (CIF and 1080p).
 - [ ] Odd integer MVs with bilinear chroma MC. **Does not block the exit**
   (user, 2026-12-11): the exit is met with even integer MVs.
-- [ ] Conformance over long sequences: **300 frames, IDR every 10, at
+- [x] Conformance over long sequences: **300 frames, IDR every 10, at
   small sizes** (e.g. 352×288, all QPs); 1080p only as short smoke runs
   (user, 2026-12-11). Decoder == reconstruction for every frame.
+  300 frames × QP 0/12/22/32/42/51 at small sizes 6/6; 20-frame smoke 4/4;
+  `--quick` with P 54/54 (+ gaps/back-pressure/slow memory 54/54); 1080p
+  3 frames 2/2. Re-verified on a fresh HEAD build: P quick seed 11 54/54,
+  `run.py core` 7/7.
 - [ ] Stretch: half/quarter-pel luma.
 
 ### 8. Throughput and timing closure (≈ 2–4 weeks)
