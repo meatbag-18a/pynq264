@@ -27,7 +27,7 @@ from cocotb_tools.check_results import get_results
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from run import BENCHES, ROOT, RTL  # noqa: E402
+from run import BENCHES, BUILD_ROOT, ROOT, RTL  # noqa: E402
 
 VARIANTS = ["QP48", "ARB", "CREDIT", "SLOT", "GEN"]
 TESTS = "t2_ac_all_qp|t3_i16_all_qp|t5_mixed_overlap"
@@ -38,7 +38,7 @@ def main(names):
     top, srcs, module, params = BENCHES["s2_xform"]
     caught = {}
     for v in names:
-        build = ROOT / "build/h264/cocotb" / f"s2_broken_{v}"
+        build = BUILD_ROOT / f"s2_broken_{v}"
         build.mkdir(parents=True, exist_ok=True)
         runner = get_runner("icarus")
         runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,

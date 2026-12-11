@@ -5,7 +5,7 @@
     sim/h264/run.py                # all benches
     sim/h264/run.py checkers       # one bench
 
-Builds go to build/h264/cocotb/<bench>/. Sources are compiled with -DSIM, so
+Builds go to build/h264/cocotb/<bench>/ ($H264_BUILD_ROOT/<bench>/ if set). Sources are compiled with -DSIM, so
 the simulation-only checkers in rtl/h264/sim/ are available. Exit status is
 non-zero if any test fails.
 """
@@ -20,6 +20,11 @@ ROOT = Path(__file__).resolve().parents[2]
 RTL = ROOT / "rtl/h264"
 HERE = Path(__file__).resolve().parent
 CHECKERS = [RTL / "sim" / n for n in ("vr_check.v", "port_owner_check.v", "liveness_check.v")]
+# build root: H264_BUILD_ROOT (relative paths from the repository root),
+# default build/h264/cocotb; each bench builds in <root>/<bench>, the
+# broken-variant scripts in their own <root>/<bench>_<variant> directories.
+# Concurrent runs (several agents / sessions) should each set their own root.
+BUILD_ROOT = ROOT / os.environ.get("H264_BUILD_ROOT", "build/h264/cocotb")
 
 # bench -> (toplevel, sources, test module, parameters)
 BENCHES = {
@@ -48,7 +53,7 @@ def main(names):
     failed = []
     for name in names:
         top, srcs, module, params = BENCHES[name]
-        build = ROOT / "build/h264/cocotb" / name
+        build = BUILD_ROOT / name
         build.mkdir(parents=True, exist_ok=True)
         runner = get_runner("icarus")
         runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,

@@ -23,7 +23,7 @@ def main(argv):
     name, overrides = argv[0], dict(a.split("=", 1) for a in argv[1:])
     top, srcs, module, params = run.BENCHES[name]
     params = dict(params, **overrides)
-    build = run.ROOT / "build/h264/cocotb" / ("_".join([name] + [f"{k}{v}" for k, v in overrides.items()]))
+    build = run.BUILD_ROOT / ("_".join([name] + [f"{k}{v}" for k, v in overrides.items()]))
     build.mkdir(parents=True, exist_ok=True)
     runner = get_runner("icarus")
     runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
