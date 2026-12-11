@@ -32,3 +32,10 @@ Source: Hades Canyon NUC (AMD) playing music into HDMI IN at 1080p60, 44.1 kHz; 
 
 Result: Phase 5 exit (relaxed, PLAN.md 13): mirrorctl records the board's real HDMI audio to MKV/FLAC,
 intact, correct rate, with loss recovery. MET.
+
+Follow-up (fb335e6, mirrorctl ends on a PES boundary; check_ts.py real-source mode), same board session:
+   mirrorctl record nuc2.mkv --seconds 10 --drop 0.01 --ts nuc2.ts:
+   end: trimmed the incomplete last PES (7 TS packets); rtx lost 31, recovered 31, delivered 3801/3801;
+   audio 44100 Hz. check_ts.py --no-synth --ffmpeg --strict-end nuc2.ts: PASS (F bits every 192 frames,
+   ends on a PES boundary, ffmpeg decode silent). ffmpeg decode of nuc2.mkv: 0 errors.
+   check_ts.py --no-synth --ffmpeg on the first recording nuc.ts: PASS.
