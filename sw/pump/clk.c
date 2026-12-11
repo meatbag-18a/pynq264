@@ -67,3 +67,40 @@ uint32_t clk_uart_divisors(uint32_t ref_hz, uint32_t baud, uint32_t *cd, uint32_
 	}
 	return best;
 }
+
+/* GEM TX clock: src / (DIVISOR0 * DIVISOR1), both 6-bit, 1..63. Exact if possible; otherwise
+ * the closest. Ties go to the smaller DIVISOR1 (so 125 MHz is 8 x 1, as ps7_init sets it). */
+uint32_t clk_gem_divisors(uint32_t src_hz, uint32_t target_hz, uint32_t *div0, uint32_t *div1)
+{
+	uint32_t best_err = 0xFFFFFFFFu, best = 0;
+	if (target_hz == 0)
+		return 0;
+	for (uint32_t d1 = 1; d1 <= 63; d1++)
+		for (uint32_t d0 = 1; d0 <= 63; d0++) {
+			uint32_t actual = src_hz / (d0 * d1);
+			uint32_t err = actual > target_hz ? actual - target_hz : target_hz - actual;
+			if (err < best_err) {
+				best_err = err;
+				best = actual;
+				*div0 = d0;
+				*div1 = d1;
+			}
+		}
+	return best;
+}
+
+/* GEM net_cfg.MDC_CLK_DIV: CPU_1x divided by 8, 16, 32, 48, 64, 96, 128 or 224 (codes 0..7).
+ * Picks the smallest divisor with MDC <= 2.5 MHz (IEEE 802.3 clause 22). */
+uint32_t clk_mdc_div(uint32_t cpu_1x_hz, uint32_t *mdc_hz)
+{
+	static const uint16_t div[8] = { 8, 16, 32, 48, 64, 96, 128, 224 };
+	uint32_t code = 7;
+	for (uint32_t i = 0; i < 8; i++)
+		if (cpu_1x_hz / div[i] <= 2500000u) {
+			code = i;
+			break;
+		}
+	if (mdc_hz)
+		*mdc_hz = cpu_1x_hz / div[code];
+	return code;
+}

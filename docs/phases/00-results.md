@@ -252,3 +252,45 @@ asdasdasdasdasduptime 41 s, ticks 41019, spurious IRQs 0, rx 20 bytes (SR 0x00a 
 - The JTAG loader printed `Error: Target ahb doesn't support
   checksum_memory`: `verify_image` is not available on the AHB-AP target.
   Harmless (inside `catch`); removed from `jtag/pump.tcl`.
+
+## sw/pump Gigabit Ethernet, B3/B4 (2026-12-11, code and host tests; not yet run on the board)
+
+GEM0 + RTL8211E driver, ARP/ICMP, the UDP control port and a zero-copy UDP stream in `sw/pump`
+([README "Networking"](../../sw/pump/README.md#networking), protocol draft in
+[docs/protocol.md](../protocol.md)). No vendor BSP or Xilinx driver code; register maps from
+UG585, the statistics offsets as in Linux's macb.h.
+
+| Item | Choice |
+|---|---|
+| Interrupts | none: everything polled from the main loop (RX ≤ 32 frames per pass, TX retire, stream, 1 ms housekeeping). GEM0 IRQ 54 is a follow-up if the CPU gets other work |
+| Descriptors | 32-bit GEM descriptors in a 1 MB section at 0x00100000 mapped normal **non-cacheable** (an 8-byte descriptor shares a cache line with three others: maintenance by range would clobber the GEM's write-backs); RX 128 / TX 512, wrap bit on the last, one TX slot kept empty |
+| Buffers | cached; RX invalidated before reading, TX and the pattern cleaned before the kick |
+| TX | scatter-gather: header buffer (Eth/IP/UDP + 16-byte test header, 58 B) + a descriptor straight into a 1 MB DDR pattern; first descriptor's USED cleared last; one TSTART per ≤ 64 frames; idle-with-pending re-kick; ring reset after an AHB error/underrun |
+| Checksums | GEM TX offload for IPv4 + UDP (UDP field left 0, as Linux's macb does for Zynq); RX offload on; the CPU checks again and does ICMP |
+| Link speed | GEM0_CLK_CTRL divisors from the IO PLL per negotiated speed (125 MHz = 8×1 as ps7_init, 25 MHz = 40×1, 2.5 MHz = 50×8) + net_cfg speed/duplex from the RTL8211E's PHYSR |
+| RGMII delays | default both (= `rgmii-id`), run-time `delay strap\|none\|tx\|rx\|both` (RTL8211E ext page 0xA4 reg 28, as U-Boot/Linux drivers) |
+| PHY | reset MIO 9 (the pin ps7_init's ENET0 RESET pulses), MDIO scan 0-31, autoneg 1000/100/10 |
+| MAC | QSPI OTP 0x20 (Spansion S25FL-S only; RDID + OTPR, read-only) → LAA hashed from the S25FL-S factory random number → fixed 02:5a:31:00:00:01. Device DNA: needs a PL design, not readable from the PS |
+| Keepalive | 5 s without any datagram from the streaming peer's IP stops the stream; clients send one per second |
+| Jumbo frames | not supported by the Zynq-7000 GEM: 1472-byte UDP payload maximum |
+
+Build and host test:
+
+- `make pump`: warning-free (`-Wall -Wextra`), `pump.bin` 36628 bytes; image incl. BSS, MMU
+  table and stacks 0x04000000-0x04025800 (the network memory is outside it, 0x00100000-0x004FFFFF).
+- `make pump-test`: 177 checks, 0 failures. ARP reply/request, ICMP echo reply (also to a
+  padded frame), the control-port reply (software and offload checksum variants) and the stream
+  datagram's headers + software UDP checksum are compared byte for byte with frames built
+  independently by `sw/pump/test/gen_vectors.py`; the drop paths (bad IP/ICMP/UDP checksums,
+  fragments, other IPs, broadcast ping, IPv6, TCP, closed port, short frame) and their
+  counters; the control protocol (replies, errors, restart, 5 s keepalive timeout including
+  across the 32-bit ms wrap); ring/descriptor math; MII/PHYSR decoding and the delay register;
+  GEM clock divisors; parsers; the LAA derivation (vs Python FNV-1a). The checks were seen to
+  fail on corrupted reference vectors.
+- `tools/pumpctl.py run` and `tools/udprecv.py` were exercised on this VM against a local fake
+  board (Python, loopback): loss (1 in 1000 dropped) and a corrupted payload byte are detected.
+- `boot/dts/zynq-pynq-z1.dts`: GEM0 enabled, `phy-mode = "rgmii-id"`, no phy-handle (U-Boot
+  then scans MDIO for the PHY), marked to be confirmed; `make uboot` builds (SPL 126062 B, `u-boot-dtb.bin` 1087520 B) and the DTB has `ethernet@e000b000` okay with `phy-mode = "rgmii-id"`.
+
+**Hardware pending:** the whole procedure (link, delays, ping, throughput, control port) is in
+[sw/pump/README.md](../../sw/pump/README.md), "Networking on the board".

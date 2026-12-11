@@ -26,4 +26,11 @@ void clk_compute(struct ps_clocks *c, uint32_t ps_clk, uint32_t arm_pll_ctrl, ui
  * returns the resulting baud rate, 0 if none fits. */
 uint32_t clk_uart_divisors(uint32_t ref_hz, uint32_t baud, uint32_t *cd, uint32_t *bdiv);
 
+/* GEM0_CLK_CTRL: TX clock = source / (DIVISOR0 * DIVISOR1), each 1..63. ps7_init: IO PLL
+ * 1000 MHz / 8 / 1 = 125 MHz (1000 Mb/s RGMII); 25 MHz for 100 Mb/s, 2.5 MHz for 10 Mb/s.
+ * Returns the resulting frequency (closest, exact when possible). */
+uint32_t clk_gem_divisors(uint32_t src_hz, uint32_t target_hz, uint32_t *div0, uint32_t *div1);
+/* GEM net_cfg MDC_CLK_DIV code for MDC <= 2.5 MHz from CPU_1x; *mdc_hz = the result. */
+uint32_t clk_mdc_div(uint32_t cpu_1x_hz, uint32_t *mdc_hz);
+
 #endif

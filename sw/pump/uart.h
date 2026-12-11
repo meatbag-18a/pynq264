@@ -9,6 +9,8 @@ void uart_putc(char c);                 /* '\n' -> "\r\n" */
 void uart_puts(const char *s);
 int uart_getc(void);                    /* -1 if nothing received */
 void uart_flush(void);                  /* wait until the TX FIFO and shifter are empty */
+void uart_buffered(int on);             /* 1: uart_putc queues to a RAM buffer (8 KB) */
+void uart_poll(void);                   /* move buffered output to the FIFO; call often */
 int printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 extern uint32_t uart_cd, uart_bdiv;
 extern uint32_t uart_rx_count;          /* bytes read by uart_getc */

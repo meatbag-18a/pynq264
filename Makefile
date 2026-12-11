@@ -5,7 +5,7 @@
 #   make <top>      one of them, e.g. make hdmi_passthrough_top
 #   make memtest    bare-metal DDR test for CPU0 (jtag/bringup.sh ddr)
 #   make pump       bare-metal application sw/pump -> build/pump/pump.{elf,bin} (jtag/bringup.sh pump)
-#   make pump-test  host-side unit test of sw/pump's printf and clock/baud arithmetic
+#   make pump-test  host-side unit test of sw/pump's pure code: printf, clocks, network logic
 #   make uboot      U-Boot SPL + proper from pynq/src/u-boot (jtag/bringup.sh spl)
 #   make sdimage    SD boot (SPL-only, boot/README.md): build/sdimage/sd.img (MBR + 64 MiB FAT32)
 #                   and build/sdimage/boot/{boot.bin,u-boot.img}; u-boot.img is a FIT of pump.bin
@@ -62,9 +62,11 @@ build/pump/pump.bin: build/pump/pump.elf
 	arm-none-eabi-objcopy -O binary $< $@
 	@arm-none-eabi-size $<
 	@ls -l $@
+PUMP_PURE = sw/pump/fmt.c sw/pump/clk.c sw/pump/util.c sw/pump/inet.c sw/pump/mii.c sw/pump/ctrl.c
 pump-test:
 	@mkdir -p build/pump
-	cc -std=c11 -O2 -Wall -Wextra -Werror -Isw/pump -o build/pump/host_test \
-		sw/pump/test/host_test.c sw/pump/fmt.c sw/pump/clk.c
+	python3 sw/pump/test/gen_vectors.py build/pump/vectors.h
+	cc -std=c11 -O2 -Wall -Wextra -Werror -Isw/pump -Ibuild/pump -o build/pump/host_test \
+		sw/pump/test/host_test.c sw/pump/test/net_test.c $(PUMP_PURE)
 	build/pump/host_test
 FORCE:

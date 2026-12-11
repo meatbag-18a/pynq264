@@ -1,12 +1,14 @@
 /* Host-side check of sw/pump's pure code (make pump-test): fmt.c against the C library's
- * snprintf, and clk.c on the register values the vendored ps7_init programs. */
+ * snprintf, clk.c on the register values the vendored ps7_init programs, and the network
+ * logic (net_test.c). */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "clk.h"
 #include "fmt.h"
 
-static int fails, checks;
+int fails, checks;
+void net_tests(void);
 
 #define FMT(...) do {                                                          \
 	char want[256], got[256];                                                  \
@@ -86,6 +88,8 @@ int main(void)
 			printf("FAIL baud %u: got %u (CD %u BDIV %u)\n", b, a, cd, bdiv);
 		}
 	}
+
+	net_tests();
 
 	printf("pump host test: %d checks, %d failures\n", checks, fails);
 	return fails != 0;

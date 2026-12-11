@@ -17,8 +17,10 @@ JTAG were proven on this board by the sibling project audio-mechanic and
 their files copied here (2026-12-10, [board notes](../board/pynq-z1.md));
 this repo's JTAG flow passed on the board on 2026-12-10 (scan, Gate A,
 DDR test, U-Boot v2026.10 to `Zynq>`); the SD boot image (SPL-only: SPL → PL → `sw/pump`) builds (`make sdimage`)
-but has not booted on the board yet; networking is open; the `sw/pump`
-bare-metal skeleton builds but has not run on the board yet. Phases 1-3 load
+but has not booted on the board yet; the `sw/pump` skeleton ran on the board
+over JTAG (2026-12-10); its Gigabit Ethernet code (GEM0/RTL8211E, ARP/ping,
+UDP control port, zero-copy UDP stream) is written and host-tested but **not
+yet run on the board** (2026-12-11). Phases 1-3 load
 bitstreams over JTAG and need no boot chain
 ([00-results.md](00-results.md)).
 
@@ -53,8 +55,19 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   - HDMI IN must land on clock-capable pins for the TMDS clock (MRCC/SRCC).
 - [ ] Ethernet: RTL8211E-VL on MIO 16–27 (RGMII), MDIO on MIO 52/53, PHY
   address, and PHY reset GPIO.
+  - PHY reset is MIO 9, active low: the vendored ps7_init's "ENET0 RESET"
+    block drives exactly that pin (GPIO bank 0 bit 9, low 1 ms). MIO 10 is the
+    PHY interrupt (both GPIO in ps7_init). The PHY address and the RGMII delays
+    are found by pump's MDIO scan / `delay` command: **hardware pending**.
 - [ ] Whether a factory MAC address is stored in the QSPI flash's OTP area.
   Otherwise derive a locally administered MAC from the device DNA.
+  - pump reads the flash's JEDEC ID and, on a Spansion S25FL-S, OTP
+    0x00-0x27 (read-only commands) and uses OTP 0x20 if it holds a MAC
+    (Digilent's location on its S25FL-S boards). **Hardware pending.**
+  - The device DNA can't be read from the PS without a PL design (DNA_PORT is
+    in the PL). Fallback instead: a locally administered MAC hashed from the
+    S25FL-S's factory 128-bit random number (OTP 0x00-0x0F), else a fixed
+    build-time one ([sw/pump/README.md](../../sw/pump/README.md)).
 - [x] UART0 on MIO 14/15 (matches the vendored ps7_init, which enables
   UART0). Schematic-checked, and U-Boot's console ran there (audio-mechanic,
   2026-12-09; [board notes](../board/pynq-z1.md)).
@@ -141,12 +154,41 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
     via both loaders; typed characters echo (`rx` count matches).
 - [ ] GEM0 + RTL8211E bring-up over MDIO: link at 1000 Mb/s, RGMII clock
   delays correct.
+  - [x] Code (2026-12-11, `sw/pump/gem.c`, `phy.c`): GEM0 reset, TX clock
+    per link speed (125/25/2.5 MHz from the IO PLL), MAC, descriptor rings
+    (uncached section), polled; MDIO scan 0-31, PHY reset on MIO 9,
+    autonegotiation, link polling; RGMII delays selectable at run time
+    (`delay strap|none|tx|rx|both`, default both). `make pump` warning-free,
+    host tests pass ([00-results.md](00-results.md)).
+  - [ ] **Hardware pending:** link at 1000 Mb/s, a working delay setting
+    (procedure: [sw/pump/README.md](../../sw/pump/README.md), "Networking on
+    the board").
+  - [x] GEM0 enabled in `boot/dts/zynq-pynq-z1.dts` (`rgmii-id`, no
+    phy-handle: U-Boot scans for the PHY), marked to be confirmed; `make
+    uboot` builds.
 - [ ] ARP + ICMP echo at 192.168.1.254 → `ping` from the PC.
+  - [x] Code + host tests against reference packets built in Python (ARP
+    reply/request, echo reply, padding, drops of bad checksums, fragments,
+    other IPs, broadcast pings, other protocols); counters in `net`.
+  - [ ] **Hardware pending:** `ping 192.168.1.254`.
 - [ ] UDP TX from DDR with zero-copy scatter-gather descriptors and checksum
   offload. Measure with a simple receiver: target ≥ 900 Mb/s at 1472-byte
   payloads, and jumbo frames if the PC NIC allows.
+  - [x] Code: per datagram a CPU-built header buffer (Eth/IP/UDP + 16-byte
+    test header) + a descriptor pointing straight at a DDR pattern area; GEM
+    IP/UDP checksum offload; UART `tput <ip> [port] [s] [mbps] [len]`;
+    `tools/udprecv.py` (throughput, loss, payload check).
+  - Jumbo frames: **not possible** on the Zynq-7000 GEM (no jumbo support;
+    max frame 1536 B), so 1472-byte payloads are the maximum
+    ([docs/protocol.md](../protocol.md)).
+  - [ ] **Hardware pending:** the ≥ 900 Mb/s measurement.
 - [ ] UDP control port 5000 skeleton (`status`, `start`, `stop`,
   keepalive).
+  - [x] Code + host tests (`sw/pump/ctrl.c`): `start [port]` streams the
+    test datagrams to the requester, keepalive timeout 5 s (clients send one
+    per second); `tools/pumpctl.py`; protocol draft in
+    [docs/protocol.md](../protocol.md).
+  - [ ] **Hardware pending.**
 
 ## 6. Done = Phase 0 exit
 - [ ] `make sdimage` (with `pynq/env.sh` sourced) builds everything from a

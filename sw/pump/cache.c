@@ -1,7 +1,9 @@
 /* MMU, L1 and PL310 L2 for sw/pump.
  *
  * Flat first-level table of 1 MB sections (short descriptors, TEX remap off, domain 0 client):
- *   0x00000000-0x1FFFFFFF  DDR (512 MB)          normal, inner+outer write-back write-allocate
+ *   0x00000000-0x1FFFFFFF  DDR (512 MB)          normal, inner+outer write-back write-allocate,
+ *                          except 0x00100000-0x001FFFFF: normal non-cacheable (GEM descriptor
+ *                          rings, netmem.h)
  *   0x40000000-0xBFFFFFFF  PL, M_AXI_GP0/GP1     strongly ordered, execute-never
  *   0xE0000000-0xE02FFFFF  IOP (UART, GEM, SD..) device, execute-never
  *   0xE1000000-0xE5FFFFFF  SMC (NAND/NOR/SRAM)   device, execute-never
@@ -17,6 +19,7 @@
  * by explicit maintenance (dcache_*_range).
  */
 #include "cache.h"
+#include "netmem.h"
 #include "zynq.h"
 
 extern uint32_t __ttb[4096];
@@ -114,6 +117,7 @@ void mmu_cache_init(void)
 	for (uint32_t i = 0; i < 4096; i++)
 		__ttb[i] = 0;                          /* fault */
 	map(0x000, 512, ATTR_NORMAL_WB);           /* DDR */
+	map(NC_BASE >> 20, 1, ATTR_NORMAL_NC);     /* DMA descriptors (netmem.h) */
 	map(0x400, 2048, ATTR_SO);                 /* PL GP0 + GP1 */
 	map(0xE00, 3, ATTR_DEVICE);                /* IOP */
 	map(0xE10, 80, ATTR_DEVICE);               /* SMC */

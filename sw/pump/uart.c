@@ -27,8 +27,34 @@
 
 uint32_t uart_cd, uart_bdiv;
 
+/* Optional software TX buffer (uart_buffered): printf doesn't wait for the 115200-baud line,
+ * so a status line doesn't stall the network loop for ~10 ms. Drained by uart_poll. Only the
+ * main loop prints (IRQ handlers don't), so no locking. */
+#define TXQ_SIZE 8192u
+static char txq[TXQ_SIZE];
+static uint32_t txq_head, txq_tail;
+static int buffered;
+
+static void raw_putc(char c);
+
+void uart_poll(void)
+{
+	while (txq_tail != txq_head && !(REG(SR) & SR_TXFULL))
+		REG(FIFO) = (uint8_t)txq[txq_tail++ % TXQ_SIZE];
+}
+
+void uart_buffered(int on)
+{
+	if (!on)
+		while (txq_tail != txq_head)
+			uart_poll();
+	buffered = on;
+}
+
 void uart_flush(void)
 {
+	while (txq_tail != txq_head)
+		uart_poll();
 	/* bounded: if the transmitter was left disabled the FIFO never drains */
 	for (uint32_t i = 0; i < 2000000u; i++)
 		if ((REG(SR) & (SR_TXEMPTY | SR_TACTIVE)) == SR_TXEMPTY)
@@ -64,11 +90,22 @@ static void raw_putc(char c)
 	REG(FIFO) = (uint8_t)c;
 }
 
+static void put(char c)
+{
+	if (!buffered) {
+		raw_putc(c);
+		return;
+	}
+	while (txq_head - txq_tail >= TXQ_SIZE)      /* full: wait for the line */
+		uart_poll();
+	txq[txq_head++ % TXQ_SIZE] = c;
+}
+
 void uart_putc(char c)
 {
 	if (c == '\n')
-		raw_putc('\r');
-	raw_putc(c);
+		put('\r');
+	put(c);
 }
 
 void uart_puts(const char *s)

@@ -92,7 +92,10 @@ register logic in `rtl/ps7/`.
   stays unchanged.
 - USB VBUS is switched by the PHY's CPEN (ULPI DrvVbus) through a TPS2051; ID tied to GND.
 - PS_CLK 50 MHz.
-- **Ethernet:** RTL8211E on MIO 16-27 (RGMII), MDIO 52/53. PHY address and RGMII delays not
-  yet checked on hardware (Phase 0 §5); GEM0 is disabled in the DT.
+- **Ethernet:** RTL8211E on MIO 16-27 (RGMII), MDIO 52/53, PHY reset MIO 9 (active low: the
+  pin ps7_init's "ENET0 RESET" block pulses), PHY interrupt MIO 10. PHY address and RGMII
+  delays not yet checked on hardware (Phase 0 §5: `sw/pump` scans MDIO and can switch the
+  delays at run time). GEM0 is enabled in the DT as `rgmii-id` without a phy-handle (to be
+  confirmed). The Zynq-7000 GEM has no jumbo-frame support.
 - HDMI pins: cross-checked against Xilinx/PYNQ `base.xdc` (this project,
   `docs/phases/00-results.md`).

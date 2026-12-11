@@ -1,11 +1,21 @@
-/* sw/pump: bare-metal application for CPU0 (PLAN.md §6). This is the Phase 0 §5 skeleton:
- * MMU + caches, GIC, timers and a UART0 console. The GEM/UDP pump comes next. */
+/* sw/pump: bare-metal application for CPU0 (PLAN.md §6). Phase 0 §5: MMU + caches, GIC,
+ * timers, a UART0 console (console.c), and GEM0 networking: RTL8211E bring-up, ARP/ICMP, the
+ * UDP control port 5000 (ctrl.c) and a zero-copy UDP stream from DDR (stream.c). Everything
+ * network-side is polled from the main loop below (README: "Networking"). */
 #include <stdint.h>
+#include "app.h"
 #include "cache.h"
 #include "clk.h"
+#include "console.h"
+#include "fmt.h"
+#include "gem.h"
 #include "gic.h"
+#include "mac.h"
+#include "phy.h"
+#include "stream.h"
 #include "timer.h"
 #include "uart.h"
+#include "util.h"
 #include "zynq.h"
 
 #ifndef BUILD_ID
@@ -18,7 +28,11 @@
 #define DEVCFG_MCTRL 0xF8007080u
 
 extern char _start[], __image_end[];
-static struct ps_clocks clk;
+struct ps_clocks clk;
+struct net netif;
+struct ctrl ctl;
+uint8_t board_mac_addr[6];
+struct mac_info mac_info;
 
 /* uint32_t is `long` in arm-none-eabi: cast for %u/%x */
 #define U(x) ((unsigned)(x))
@@ -64,6 +78,153 @@ static int cache_selftest(void)
 	return (int)bad;
 }
 
+uint32_t now_ms(void) { return ticks; }
+
+static char ipbuf[16];
+
+/* ---- network glue: GEM <-> inet <-> ctrl/stream ---- */
+
+static int net_tx(void *ctx, const uint8_t *frame, unsigned len)
+{
+	(void)ctx;
+	return gem_tx_copy(frame, len);
+}
+
+static void rx_frame(void *ctx, const uint8_t *frame, unsigned len)
+{
+	(void)ctx;
+	netif.now_ms = ticks;
+	net_input(&netif, frame, len);
+}
+
+#define UDP_ECHO_PORT 7
+
+static int udp_rx(void *ctx, const struct net_udp_meta *m, const uint8_t *data, unsigned len)
+{
+	static char reply[512];
+	(void)ctx;
+	if (m->dst_ip != netif.ip)
+		return 0;                       /* no broadcast services */
+	if (m->dst_port == CTRL_PORT) {
+		unsigned n = ctrl_request(&ctl, m, data, len, ticks, reply, sizeof reply);
+		if (n)
+			net_udp_send(&netif, m->src_mac, m->src_ip, CTRL_PORT, m->src_port,
+			             (const uint8_t *)reply, n);
+		return 1;
+	}
+	if (m->dst_port == UDP_ECHO_PORT) {     /* RFC 862 echo: checks RX + TX checksum paths */
+		net_udp_send(&netif, m->src_mac, m->src_ip, UDP_ECHO_PORT, m->src_port, data, len);
+		return 1;
+	}
+	return 0;
+}
+
+static const char *ctrl_start(void *ctx, uint32_t ip, uint16_t port, const uint8_t mac[6])
+{
+	(void)ctx;
+	if (!phy.link.up)
+		return "link-down";
+	if (stream_active() && stream_origin() == ORIGIN_UART)
+		return "busy uart-test";
+	struct stream_cfg cfg = { ip, port, mac, 0, 0, UDP_MAX_PAYLOAD, ORIGIN_CTRL };
+	stream_start(&cfg);
+	return 0;
+}
+
+static void ctrl_stop(void *ctx, const char *why)
+{
+	(void)ctx;
+	stream_stop(why);
+}
+
+static unsigned ctrl_status(void *ctx, char *buf, unsigned cap)
+{
+	char macb[18];
+	(void)ctx;
+	int n = fmt_snprintf(buf, cap, "build=%s ip=%s mac=%s link=%s speed=%d duplex=%s uptime_s=%u "
+	                     "rx_frames=%u tx_frames=%u ",
+	                     BUILD_ID, fmt_ip(ipbuf, netif.ip), fmt_mac(macb, netif.mac),
+	                     phy.link.up ? "up" : "down", phy.link.mbps,
+	                     phy.link.full ? "full" : "half", U(ticks / 1000u),
+	                     U(gem_c.rx_frames), U(gem_c.tx_frames));
+	if (n < 0 || (unsigned)n >= cap)
+		return cap - 1;
+	return (unsigned)n + stream_status(buf + n, cap - (unsigned)n);
+}
+
+void net_bringup(int hw_reset)
+{
+	if (hw_reset) {
+		printf("  PHY hardware reset (MIO 9 low 20 ms)\n");
+		phy_hw_reset();
+	}
+	phy.link.up = 0;
+	if (phy_scan(1) < 0) {
+		printf("  no PHY on MDIO: check the MDIO pins (MIO 52/53) and the PHY reset (MIO 9)\n");
+		return;
+	}
+	if (phy_configure(phy.delay) == 0)
+		printf("  RGMII delay: requested %s, ext page 0xA4 reg 28 = 0x%04x (%s); autonegotiating\n",
+		       rgmii_delay_name(phy.delay), U(phy.delay_reg),
+		       rgmii_delay_name(rtl_delay_mode(phy.delay_reg)));
+	else
+		printf("  RGMII delay register not accessible (not an RTL8211E?); autonegotiating\n");
+}
+
+static void link_poll(void)
+{
+	if (!phy_poll())
+		return;
+	if (phy.link.up) {
+		uint32_t hz = gem_set_speed(phy.link.mbps, phy.link.full, clk.io_pll);
+		printf("link up: %d Mb/s %s duplex; GEM TX clock %u Hz (GEM0_CLK_CTRL 0x%08x), "
+		       "RGMII delay %s\n", phy.link.mbps, phy.link.full ? "full" : "half", U(hz),
+		       U(REG(0xF8000140u)), rgmii_delay_name(rtl_delay_mode(phy.delay_reg)));
+		netif.now_ms = ticks;
+		arp_send_request(&netif, netif.ip);   /* gratuitous ARP: announce ourselves */
+	} else {
+		printf("link down\n");
+	}
+}
+
+void net_summary(void)
+{
+	const struct net_counters *c = &netif.c;
+	uint32_t drops = c->d_short + c->d_ethertype + c->d_not_us + c->d_arp + c->d_ip_hdr +
+	                 c->d_ip_csum + c->d_ip_frag + c->d_proto + c->d_icmp + c->d_udp_csum +
+	                 c->d_udp_port;
+	printf("net: link %s %d%s, rx %u frames (arp %u, ping %u, udp %u, dropped %u), tx %u frames"
+	       " (fail %u), GEM rx fcs %u resource %u overrun %u%s\n",
+	       phy.link.up ? "up" : "down", phy.link.mbps, phy.link.full ? "FD" : "HD",
+	       U(gem_c.rx_frames), U(c->rx_arp), U(c->rx_icmp_echo), U(c->rx_udp), U(drops),
+	       U(gem_c.tx_frames), U(c->tx_fail), U(gem_c.hw_rx_fcs), U(gem_c.hw_rx_resource),
+	       U(gem_c.hw_rx_overrun), stream_active() ? ", streaming" : "");
+}
+
+static void net_start(void)
+{
+	char macb[18];
+	uint32_t mdc_hz = 0, mdc = clk_mdc_div(clk.cpu_1x, &mdc_hz);
+	enum mac_source src = board_mac(board_mac_addr, &mac_info);
+	printf("network:\n  QSPI flash JEDEC ID %02x %02x %02x%s\n", mac_info.jedec[0],
+	       mac_info.jedec[1], mac_info.jedec[2],
+	       mac_info.otp_read ? ", OTP read (S25FL-S)" : ", OTP not read");
+	printf("  MAC %s: %s\n", fmt_mac(macb, board_mac_addr), mac_source_name(src));
+	printf("  GEM0 module id 0x%08x, GEM0_CLK_CTRL 0x%08x, GEM0_RCLK_CTRL 0x%08x, MDC %u kHz\n",
+	       U(gem_reg(0xFC)), U(REG(0xF8000140u)), U(REG(0xF8000138u)), U(mdc_hz / 1000u));
+	gem_init(board_mac_addr, mdc);
+	net_init(&netif, board_mac_addr, BOARD_IP, BOARD_MASK);
+	netif.tx = net_tx;
+	netif.udp_rx = udp_rx;
+	netif.udp_csum_hw = (uint8_t)gem_tx_csum();
+	static const struct ctrl_ops ops = { 0, ctrl_start, ctrl_stop, ctrl_status };
+	ctrl_init(&ctl, &ops);
+	stream_init();
+	printf("  IP %s/24, control UDP %u, stream to the requester's port (default %u)\n",
+	       fmt_ip(ipbuf, netif.ip), CTRL_PORT, STREAM_PORT_DEFAULT);
+	net_bringup(1);
+}
+
 static unsigned mhz(uint32_t hz) { return (hz + 500000u) / 1000000u; }
 
 int main(void)
@@ -104,18 +265,37 @@ int main(void)
 	       " UART_RST 0x%x\n", lb ? "PASS" : "FAIL", U(uart_cr()), U(uart_mr()),
 	       U(REG(0xF8000738u)), U(REG(0xF800073Cu)), U(REG(0xF8000228u)));
 
-	printf("ready: characters typed here are echoed; uptime every 10 s\n");
-	uint32_t next = ticks + 10 * TICK_HZ;
+	net_start();
+	uart_buffered(1);
+	printf("ready: ping %s; UART commands: type help; heartbeat every 10 s\n",
+	       fmt_ip(ipbuf, netif.ip));
+	uint32_t next_hb = ticks + 10 * TICK_HZ, next_ms = ticks, next_link = ticks, next_stats = ticks;
 	for (;;) {
-		int c = uart_getc();
-		if (c >= 0)
-			uart_putc(c == '\r' ? '\n' : (char)c);
-		if ((int32_t)(ticks - next) >= 0) {
-			next += 10 * TICK_HZ;
+		uart_poll();
+		console_poll();
+		gem_rx_poll(rx_frame, 0, 32);
+		gem_tx_reclaim();
+		stream_poll();
+		uint32_t t = ticks;
+		if ((int32_t)(t - next_ms) < 0)
+			continue;
+		next_ms = t + 1;
+		ctrl_poll(&ctl, t);
+		if ((int32_t)(t - next_stats) >= 0) {
+			next_stats = t + 100;
+			gem_stats_poll();
+		}
+		if ((int32_t)(t - next_link) >= 0) {
+			next_link = t + 250;
+			link_poll();
+		}
+		if ((int32_t)(t - next_hb) >= 0) {
+			next_hb += 10 * TICK_HZ;
 			uint32_t isr = uart_isr();
 			printf("uptime %u s, ticks %u, spurious IRQs %u, rx %u bytes (SR 0x%03x ISR 0x%04x)\n",
 			       U(timer_us() / 1000000u), U(ticks), U(gic_spurious), U(uart_rx_count),
 			       U(uart_sr()), U(isr));
+			net_summary();
 		}
 	}
 }

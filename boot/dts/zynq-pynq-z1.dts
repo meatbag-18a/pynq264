@@ -10,8 +10,12 @@
  *   controller's own CD input to EMIO, so the GPIO is used instead).
  *   USB0 host: TUSB1210 ULPI PHY on MIO 28-39, reset MIO 46 active low; VBUS is switched by the
  *   PHY's CPEN pin (ULPI DrvVbus), over-current flag on MIO 11.
- *   GEM0 RGMII on MIO 16-27 with an RTL8211E: left disabled until its PHY address is checked on
- *   hardware (Phase 0 §5; the bare-metal sw/pump drives GEM0 itself).
+ *   GEM0 RGMII on MIO 16-27 with an RTL8211E-VL, MDIO on MIO 52/53, PHY reset MIO 9 (active
+ *   low; ps7_init pulses it), PHY interrupt MIO 10. Enabled for U-Boot's `dhcp`/`ping` as a
+ *   cross-check of the bare-metal driver (sw/pump drives GEM0 itself and doesn't use this DT).
+ *   TO BE CONFIRMED ON HARDWARE: no phy-handle, so U-Boot scans MDIO addresses 0-31 for the
+ *   PHY (its address isn't known yet); "rgmii-id" because the Zynq's MIO adds no RGMII delay,
+ *   so the PHY must add both (U-Boot's RTL8211E driver forces its TX/RX delays for this mode).
  */
 /dts-v1/;
 #include "zynq-7000.dtsi"
@@ -48,6 +52,12 @@
 	/* FCLK0 (100 MHz) clocks the PL side of M_AXI_GP0: a PL register access without it hangs
 	 * the CPU. Kept for any OS-level user of this DT. */
 	fclk-enable = <0x1>;
+};
+
+&gem0 {
+	/* to be confirmed on hardware: see the header comment */
+	status = "okay";
+	phy-mode = "rgmii-id";
 };
 
 &qspi {
