@@ -4,6 +4,10 @@
 |---|---|
 | `run.py` | cocotb benches for the new Verilog RTL (`rtl/h264/`) under Icarus; `run.py checkers` tests the protocol checkers (`rtl/h264/sim/`) |
 | `cycle_model.py` | Transaction-level cycle model of the proposed core (`docs/h264-core.md` §3, A3); also runs the old core's configuration as validation |
+| `test_s2_xform.py` | bench `run.py s2_xform`: S2 transform loop (`rtl/h264/s2/`) against `models/xform.py`, all QPs, extremes, random gaps/back-pressure; reports loop latency L and rows/cycle |
+| `s2_broken.py` | self-test of that bench: builds deliberately broken S2 variants (`S2_BROKEN_*` defines) and checks each one fails |
+| `models/xform.py` | S2 reference model: forward 4x4, quantiser, dequant 8.5.10-8.5.12, inverse, recon, I16 luma DC and chroma DC paths |
+| `models/check_xform.py` | cross-check of `models/xform.py`: its levels coded by `models/bitstream.py`, decoded by ffmpeg, == its recon and `models/recon.py`'s |
 | `mbstats.py` | Per-MB statistics of a Baseline CAVLC stream (MB bits, header bits, every CAVLC syntax element's length per block): input of the cycle model |
 
 ## Cycle model

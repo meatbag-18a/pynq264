@@ -24,6 +24,7 @@ CHECKERS = [RTL / "sim" / n for n in ("vr_check.v", "port_owner_check.v", "liven
 # bench -> (toplevel, sources, test module, parameters)
 BENCHES = {
     "checkers": ("checkers_tb", CHECKERS + [HERE / "tb/checkers_tb.v"], "test_checkers", {}),
+    "s2_xform": ("s2_xform", CHECKERS + sorted((RTL / "s2").glob("s2_*.v")), "test_s2_xform", {}),
 }
 
 
