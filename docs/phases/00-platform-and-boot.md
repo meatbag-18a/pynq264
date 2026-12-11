@@ -171,7 +171,7 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
     reply/request, echo reply, padding, drops of bad checksums, fragments,
     other IPs, broadcast pings, other protocols); counters in `net`.
   - [ ] **Hardware pending:** `ping 192.168.1.254`.
-- [ ] UDP TX from DDR with zero-copy scatter-gather descriptors and checksum
+- [x] UDP TX from DDR with zero-copy scatter-gather descriptors and checksum
   offload. Measure with a simple receiver: target ≥ 900 Mb/s at 1472-byte
   payloads, and jumbo frames if the PC NIC allows.
   - [x] Code: per datagram a CPU-built header buffer (Eth/IP/UDP + 16-byte
@@ -181,7 +181,9 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   - Jumbo frames: **not possible** on the Zynq-7000 GEM (no jumbo support;
     max frame 1536 B), so 1472-byte payloads are the maximum
     ([docs/protocol.md](../protocol.md)).
-  - [ ] **Hardware pending:** the ≥ 900 Mb/s measurement.
+  - [x] On the board (2026-12-11): **957.0 Mb/s** UDP payload over 10 s at
+    1472 B (line rate), 0 bad payloads; 80 of 812,989 datagrams (0.01 %)
+    lost, all in the first ~2.5 s, on the PC side ([00-results.md](00-results.md)).
 - [ ] UDP control port 5000 skeleton (`status`, `start`, `stop`,
   keepalive).
   - [x] Code + host tests (`sw/pump/ctrl.c`): `start [port]` streams the

@@ -294,3 +294,37 @@ Build and host test:
 
 **Hardware pending:** the whole procedure (link, delays, ping, throughput, control port) is in
 [sw/pump/README.md](../../sw/pump/README.md), "Networking on the board".
+
+## Ethernet on the board: UDP throughput (2026-12-11)
+
+The link comes up on the board (user-reported; the PHY address and the
+working RGMII delay setting are still to be recorded). `tput` to
+`tools/udprecv.py` on this dev VM (direct cable, NIC `ens7` passed
+through to the qube):
+
+```
+   0.5 s    523.7 Mb/s    44467 dgram/s  lost 67
+   1.5 s    957.0 Mb/s    81270 dgram/s  lost 6
+   2.5 s    957.0 Mb/s    81265 dgram/s  lost 7
+   3.5 s .. 9.6 s  953.9-959.2 Mb/s      lost 0
+received 812909 datagrams, 1196602048 payload bytes in 10.003 s = 957.0 Mb/s UDP payload;
+expected 812989, lost 80 (0.0098 %), late 0, duplicate 0, bad magic 0, bad payload 0; sizes [1472]
+```
+
+- 957 Mb/s is gigabit line rate for 1472-byte payloads: the ≥ 900 Mb/s
+  target is met, from DDR, zero-copy, with checksum offload.
+- **The qube's firewall dropped the stream at first** (Qubes `input`
+  policy drop; ~1.6 M packets counted). Allowed with
+  `nft add rule ip qubes custom-input iifname "ens7" ip saddr 192.168.1.254 udp dport 5004 counter accept`,
+  a runtime rule; to keep it across reboots it goes in
+  `/rw/config/qubes-firewall-user-script`.
+- **The losses are on the PC side.** After the runs: UDP `RcvbufErrors`
+  1079 (socket buffer overflows: `net.core.rmem_max` is 4 MB here, so
+  udprecv's 32 MB `SO_RCVBUF` request is capped), NIC `missed` 1216 (the
+  NIC's RX ring overflowing) and RX `errors` 96 (cumulative over all runs,
+  including the RGMII delay experiments, so not attributable to this run).
+  All losses came in the first ~2.5 s, while the receiver ramped up.
+  Mitigations on the PC: `echo 33554432 | sudo tee /proc/sys/net/core/rmem_max`
+  (no `sysctl` binary on this VM), a bigger NIC RX ring (`ethtool -G`), and
+  a native receiver (mirrorctl, Rust, `recvmmsg`). Guaranteed delivery
+  needs retransmission: see `05-capture-plumbing.md`, "Loss protection".

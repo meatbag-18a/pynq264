@@ -473,5 +473,14 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   permitted), add Intra 16×16 and simple P frames (integer-pel ME,
   P_16x16 + P_Skip), and make **one core** handle 1080p30 (one slice per
   frame, up to ~50 % of the LUTs) rather than several slice-parallel cores.
+- Stream loss protection (2026-12-11): offer **both** stream formats,
+  chosen per `start`: plain MPEG-TS over UDP (no retransmission; any
+  `ffmpeg udp://` or VLC can receive it) and a retransmission mode spoken
+  by `mirrorctl` (a sequence header ahead of the TS packets, NACKs on UDP
+  5000, re-sent zero-copy from the DDR rings). Both are PS software; no
+  PL cost. Details: docs/phases/05-capture-plumbing.md.
+- MAC address (2026-12-11): any valid unicast MAC that works. The pump
+  uses the board's factory MAC from the QSPI OTP (Digilent OUI), else a
+  fixed locally administered one; no device-DNA derivation needed.
 
 No open questions at the moment.
