@@ -558,7 +558,7 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 - 1080p60 passthrough (2026-12-11, Phase 2 go/no-go): **viable**, no
   fallback. On the board: 0 symbol errors, eyes 6-9 taps per lane (78 ps
   taps, ~8.6-tap UI) at 1080p60/50 from a PC source
-  (docs/phases/02-results.md). A multi-hour soak is still to be run.
+  (docs/phases/02-results.md). Soak: 2.6 h at 1080p60, 0 errors.
 - Phase 5 exit (2026-12-11, user): bit-exact audio is **not** required.
   `mirrorctl record` must capture working, intact-sounding audio; the
   decoder already shows clean counters on the board (Phase 4 D3), and

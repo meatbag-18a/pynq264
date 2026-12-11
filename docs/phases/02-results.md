@@ -161,8 +161,16 @@ readings are the measurement step: `rx_clock_khz` moves in 8 kHz steps
 (`rx_clock_ctrl`), ±0.003 Hz at 1080p60. `hdmi_status.py` now prints the
 step and names the CEA mode (`= 1080p50 (CEA VIC 31)`).
 
-Not covered: a multi-hour soak at 1080p60 (the run was ~10 min with mode
-changes); a stated `--rescan` series per lane is summarised as 6-9 taps.
+**Soak (2026-12-11, 06:30-09:05):** 2.6 h at 1080p60 from the NUC on
+`hdmi_passthrough_top` 890a1d7 (sha256 ba3a4533…), 156 readings at 60 s
+([data/soak-1080p60-890a1d7.jsonl](data/soak-1080p60-890a1d7.jsonl)):
+0 invalid and 0 disparity errors on all lanes, deskew relocks 0, MMCM
+lock-loss resets 0, one eye scan per lane (no rescans), eyes 7/7/7 taps
+throughout, the mode never changed; audio decoded the whole time (44.1 kHz,
+4.1e8 samples), clock-crossing and FIFO overflows 0. Earlier: an 11-min run
+on b41bd8e, also clean. The TV on HDMI OUT was off, so the soak checks
+the receiver and decode, not the picture on a display.
+A stated `--rescan` series per lane is summarised as 6-9 taps.
 
 **Decision (user, 2026-12-11): 1080p60 passthrough is viable**; no
 fallback. Recorded in PLAN.md §13 and §12.

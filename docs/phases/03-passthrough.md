@@ -10,7 +10,9 @@ path, which later phases attach as a tap.
 audio, hot-plug on both ends, resolution changes across all MMCM classes,
 0 symbol errors. The EDID proxy is integrated and works on the board
 (hot-plug, modes > 1080p filtered). Open: the cold-start HPD issue (a TODO
-in PLAN.md; workaround BTN2) and the multi-hour run.
+in PLAN.md; workaround BTN2). Long run: 2.6 h at 1080p60 with 0 receive
+errors and audio clean (02-results.md); the TV was off, so no display
+watched the output for that run.
 See [03-results.md](03-results.md).
 
 ## Steps
