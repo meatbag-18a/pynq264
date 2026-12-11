@@ -1,0 +1,14 @@
+mirrorctl v1 (d038fc4) against the real board, 2026-12-11 ~05:40, run by the orchestrator
+Board: pump dd87e5b-dirty (F2/F3 e0dadb0), synthetic 48 kHz source; PC: dev VM, ens7, direct cable.
+
+$ mirrorctl status        -> ok status ... link=up speed=1000 ... source=synth synth_fs=48000
+$ mirrorctl record rec48.mkv --seconds 15 --drop 0.01 --ts rec48.ts
+stream: rtx format, 15.01 s, 7595064 UDP payload bytes (4.05 Mb/s), 7502516 TS bytes delivered, 39907 TS packets, CC errors 0, bad sync 0, 58 dropped here on purpose (--drop)
+rtx: received 5644 datagrams, lost 57 (58 NACK requests for 58 datagrams), recovered 57, UNRECOVERED 0 (expired at the board 0), duplicate 0, late 0; max recovery 42 ms; delivered 5701 of 5701 (100.0000 %)
+audio: 48000 Hz (PMT PMAI descriptor)
+ffprobe rec48.mkv: flac, 48000 Hz, 2 ch, 24 bit, duration 14.996 s
+check_ts.py --ffmpeg rec48.ts: synthetic PCM 719808 samples, 0 wrong -> BIT-EXACT; RESULT PASS
+
+$ mirrorctl record rects.mkv --format ts --seconds 10
+ts: 3801 datagrams, 0 malformed
+ffprobe rects.mkv: flac, 48000 Hz, 2 ch, 24 bit, duration 9.996 s
