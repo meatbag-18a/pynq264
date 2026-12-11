@@ -55,6 +55,13 @@ register logic in `rtl/ps7/`.
   on JTAG: it takes down CPU debug (DSCR timeouts) until power-off.
 - `ps7_pre_config` (PL held in reset, PS→PL level shifters only) before ps7_init or a PL
   reload on a live board; `ps7_post_config` after.
+  - Observed 2026-12-11 (this repo): after `jtag/bringup.sh hp0` (PS7 design, ps7_init with
+    DDR, post_config, CPU0 halted), a plain `openFPGALoader` load of the PL-only
+    passthrough bitstream, without pre_config, left both cores "halted" but unable to
+    execute debug instructions (DSCR / InstrCompl timeouts on every later OpenOCD session,
+    `jtag/bringup.sh pump` fails at ps7_init); the PL kept running (BSCAN status reads
+    fine). Only a power cycle recovers. To leave a PS7 design for a PL-only one, power-cycle
+    or pre_config first.
 
 ## DDR
 
