@@ -36,10 +36,10 @@
 // x + y, then y; then chroma). I4x4 block (x, y) is ready when (x-1, y) and
 // (x, y-1) are reconstructed (x = 0: the left MB's (3, y), tracked by MB
 // generation tags); I16 luma and chroma blocks when their MB-level
-// parameters are computed (they wait for the left MB's right column) and
-// the block to their left in the same MB has been issued (its H prediction
-// reads the left MB's column from the shared edge registers, which the
-// MB's own right column overwrites). A block is never issued while its
+// parameters are computed (they wait for the left MB's right column) and,
+// in H mode, the block to their left in the same MB has been issued (the H
+// prediction reads the left MB's column from the shared edge registers,
+// which the MB's own right column overwrites). A block is never issued while its
 // s2_xform slot is still owned (by the previous MB's block of the same
 // index). A block of the newer MB also waits until the older MB has
 // issued the blocks of the same index and those whose prediction reads its
@@ -686,7 +686,7 @@ module s2_ipred #(
                 if (xx == 2'd0) ld = 1'b1;
 `endif
                 if (ki16[kk])
-                    rdy[kk][k7] = lp_ok[kk] && (xx == 2'd0 || kiss[kk][bl]);
+                    rdy[kk][k7] = lp_ok[kk] && (ki16m[kk] != 2'd1 || xx == 2'd0 || kiss[kk][bl]);
                 else
                     rdy[kk][k7] = ld && (yy == 2'd0 || kdn[kk][bt]);
                 // the older MB first: the same block, and the blocks reading this one's edges
@@ -695,7 +695,7 @@ module s2_ipred #(
                                   && (yy == 2'd3 || kiss[h][bd]);
             end
             for (k7 = 16; k7 < 24; k7 = k7 + 1) begin
-                rdy[kk][k7] = cp_ok[kk] && (k7 % 2 == 0 || kiss[kk][k7 - 1]);
+                rdy[kk][k7] = cp_ok[kk] && (kcm[kk] != 2'd1 || k7 % 2 == 0 || kiss[kk][k7 - 1]);
                 if (o) rdy[kk][k7] = rdy[kk][k7] && kiss[h][k7];
             end
             rdy[kk] = rdy[kk] & ~kiss[kk] & ~outs & {24{kv[kk] && k_src_ok[kk]}};

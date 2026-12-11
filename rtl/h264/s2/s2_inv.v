@@ -7,8 +7,14 @@
 // buffer of the spec.
 //
 // Reader: one block (4 rows, one per cycle) at a time, granted whole:
-//   1. a complete slot that is ready (no DC needed, or its DC is valid),
-//      lowest index first (deferred blocks before new ones, spec section 5);
+//   1. a complete slot that is ready (no DC needed, or its DC is valid):
+//      the right-column blocks first (luma 5, 7, 13, 15, chroma 17, 19,
+//      21, 23: the next MB's left neighbours, whose I16 / chroma prediction
+//      and x = 0 I4x4 blocks wait for them), then the others, lowest index
+//      first within each set (deferred blocks before new ones, spec
+//      section 5). A ready slot is passed over only by blocks that enter
+//      before the input reaches the next block of its own slot index, which
+//      cannot enter while it waits (slot ownership): at most one MB;
 //   2. otherwise a block without DC path straight from the dequantiser
 //      output (bypass, rows taken as they arrive), saving the store round
 //      trip in the I4x4 loop.
@@ -121,11 +127,14 @@ module s2_inv (
 `endif
     end
     wire [23:0] cand = complete & (~sdcsep | dcok);
+    localparam [23:0] RCOL = 24'haaa0a0;    // blocks 5, 7, 13, 15, 17, 19, 21, 23
+    wire [23:0] cand_r = cand & RCOL;
+    wire [23:0] cand_p = |cand_r ? cand_r : cand;
     reg  [4:0]  pick;
     always @* begin
         pick = 5'd0;
         for (ip = 23; ip >= 0; ip = ip - 1)
-            if (cand[ip]) pick = ip;
+            if (cand_p[ip]) pick = ip;
     end
     wire byp_row0 = dq_ac && dq_row == 2'd0 && !dq_tag[1];
 
