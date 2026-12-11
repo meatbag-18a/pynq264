@@ -1314,7 +1314,90 @@ worse, and `-abc9` does not change the carry mapping.
 | # | change | where | size | effect |
 |---|---|---|---|---|
 | T1 | Count LUT *sites*: in `check_part_limits`, leave out cells constrained to a 5LUT bel (carry DI feeds, LUT6_2 O5 halves, the second RAMD32 of each pair). In `print_utilisation`, or a xilinx-specific log line, after placement count positions with a 6LUT or 5LUT bound. | `himbaechel/uarch/xilinx/part_resources.cc`, `common/kernel/design_utils.cc` (or a uarch hook) | ~30–50 lines | Report says ~67 % instead of 93 %. **Needed so that mode A + platform is not refused** at > 53,200 cells. No change to the netlist. |
-| T2 | Carry DI from the AX–DX bypass instead of a 5LUT feed-through, when the bypass pin is free (not used by an FF's bypass input). Then the S LUT may have 6 inputs: move or duplicate it into the site. | `pack_carry.cc` (feed-through choice), `fasm.cc` (`ACY0`… mux bits), `xilinx_place.cc` (site validity: AX shared with the AFF bypass) | ~150–250 lines, plus a hardware check | −11.3k cells (counting), up to −1.4k sites (~2.7 %). Also removes a LUT delay from every DI path. |
+| T2 | Carry DI from the AX–DX bypass instead of a 5LUT feed-through, when the bypass pin is free (not used by an FF's bypass input). Then the S LUT may have 6 inputs: move or duplicate it into the site. | `pack_carry.cc` (feed-through choice), `fasm.cc` (`ACY0`… mux bits), `xilinx_place.cc` (site validity: AX shared with the AFF bypass) | ~150–250 lines, plus a hardware check | −11.3k cells (counting), up to −1.4k sites (~2.7 %). Also removes a LUT delay from every DI path. **Done, see below; hardware check pending.** |
+
+### T2 applied: carry DI from the slice bypass pin (2026-12-11)
+
+nextpnr is now the project's fork (`vendor/nextpnr.md`): branch
+`carry-di-bypass` of https://github.com/meatbag-18a/nextpnr, commit
+`f29e8ae` on openXC7 `12b4fb4`.
+
+**Change.**
+- `pack_carry.cc` leaves a DI on its net unless a single-load LUT1–5 drives
+  it and fits beside the S LUT. The router then brings that DI in on
+  AX–DX: the bypass leg of the `[A-D]CY0` mux, which is the bit-clear
+  default, so `fasm.cc` needed no change.
+- The S LUT may then be a LUT6.
+- `assign_cell_tags` records a bypassed DI in the carry's `x_sigs`. The
+  slice check already arbitrates those against the flip-flop D bypass and
+  the F7/F8 selects.
+- Exception: the chain root's position A keeps a LUT on DI, because CYINIT
+  holds AX there (constant CYINITs are routed to AX too).
+
+**Core** (same `top.json`, `--pack-only`; `lut_sites.py`, whose DI
+accounting now follows the bypass rule; it reproduces the old 35,720):
+
+| | before | T2 |
+|---|---:|---:|
+| `SLICE_LUTX` cells (nextpnr's 53,200 limit) | 49,968 (93.9 %) | **38,446 (72.3 %)** |
+| LUT1 cells | 16,575 | 5,039 |
+| DI feed-throughs | 11,313 | 1,045 (10,293 DIs on the bypass) |
+| S route-throughs | 4,691 | 3,423 |
+| LUT6 driving S from its carry position | 0 | 878 |
+| LUT sites, upper bound | 35,720 (67.1 %) | **34,491 (64.8 %)** |
+
+- The site gain (−1,229) is close to the ~1.4k estimated above.
+- The cell count, the one `check_part_limits` refuses designs on, drops
+  by 11.5k. That gives mode A + platform room even before T1.
+- The remaining DI feed-throughs are chain-root A positions and DIs whose
+  driver could not share the position.
+- Every DI that came from a feed-through loses a LUT delay; Fmax not yet
+  measured.
+
+**Checks without hardware** (`rtl/h264/eval/carry_test/run.sh`, design
+`carry_test_top.v`): 13 carry units, each with a gate-level reference:
+- counters;
+- `a[15:0] + b` (constant-0 DI);
+- adders with FF-fed DI;
+- an adder with CYINIT from a net;
+- a subtractor;
+- an adder tree (DI from CARRY4 outputs);
+- an adder whose DI LUT has other loads;
+- an accumulator;
+- a comparator;
+- an adder with a 6-input LUT on S.
+
+Results:
+- `check_ref_cones.py`: no reference bit is computed through a CARRY4.
+  abc9 sees through the CARRY4 whitebox and had merged references with
+  the chains they check while they shared operand registers. The references
+  now read inverted copies.
+- RTL simulation (`tb_carry_test.v`, iverilog): no mismatch over 3,000
+  steps, BTN0 is detected, BTN1 clears.
+- P&R with the new binary routes. Fmax is reported at 86–91 MHz for the
+  125 MHz clock because every path is a 16-cycle multicycle path. Pack-only
+  against the old binary: 2,159 → 1,747 cells, 1,731 → 1,690 sites.
+- `check_carry_di.py` on the routed netlist: all 428 DI and S pins are on
+  their yosys nets, and every S comes from its own position's 6LUT. The
+  router used AX–DX for exactly the 412 bypassed DIs (201 of them constant
+  0) and O5 for the other 16.
+- Bitstream: bit2fasm round trip, frames rebuilt from it identical to
+  nextpnr's; the carry mux features match.
+
+**Hardware check: pending** (the board was busy). With the new nextpnr
+installed:
+1. `source pynq/env.sh; rtl/h264/eval/carry_test/run.sh` writes
+   `build/carry_test/carry_test_top.bit`.
+2. Load it over JTAG: `openFPGALoader -c digilent
+   build/carry_test/carry_test_top.bit` (the H16 sysclk runs without the
+   PS).
+3. Pass: LD0 blinks about once a second, LD1 on, LD2 off, LD3 half-lit
+   (stimulus running), for at least 10 s.
+4. Hold BTN0, which corrupts one reference: LD2 comes on and LD1 goes off.
+   Press BTN1: LD2 off and LD1 on again.
+
+LD2 coming on without BTN0 means a carry unit disagrees with its
+reference: T2 (or the flow) is wrong on silicon.
 
 ### Verdict on area
 

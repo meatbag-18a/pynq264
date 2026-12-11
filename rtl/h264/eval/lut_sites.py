@@ -11,10 +11,11 @@ hidden from the denominator. This script prints:
   - the LUT1 cells by cause (carry S/DI feed-through, inverter, other) and by
     the cell type that drives them;
   - an upper bound on occupied LUT sites (6LUT positions): one per used CARRY4
-    position (its S LUT on the 6LUT, its DI LUT on the 5LUT), one per logic
-    LUT outside the carry chains (no 5LUT sharing assumed), one per RAMD32
-    pair, RAMD64E and SRL.
-Needs ~1.3 GB of memory for the h264_core design.
+    position (its S LUT on the 6LUT, its DI LUT, if any, on the 5LUT), one per
+    logic LUT outside the carry chains (no 5LUT sharing assumed), one per
+    RAMD32 pair, RAMD64E and SRL. Since T2 (vendor/nextpnr.md) a DI can come
+    from the slice bypass pin; its driver then counts as a logic LUT.
+Needs ~1.3 GB of memory for the h264_core design (json.load of ~100 MB).
 """
 import collections
 import json
@@ -40,7 +41,19 @@ def main(path):
                 else:
                     sink[b].append((cn, p))
 
-    # LUT cells that feed a CARRY4 S or DI pin (they sit in the carry's site)
+    def lut_input_nets(cn):
+        c = cells[cn]
+        return {b for p, bits in c["connections"].items() if c["port_directions"][p] == "input"
+                for b in bits if not isinstance(b, str)}
+
+    def driver_of_pin(cn, pin):
+        bits = cells[cn]["connections"].get(pin, [])
+        return drv.get(bits[0]) if bits and not isinstance(bits[0], str) else None
+
+    # LUT cells that sit in a carry's site. S comes only from the position's 6LUT, so its LUT is
+    # there. DI comes from the 5LUT (a feed-through, or a single-load LUT1-5 that fits beside the
+    # S LUT: at most 5 distinct input nets together, S not a LUT6) or, since T2 (nextpnr fork,
+    # vendor/nextpnr.md), from the bypass pin: then its driver has a site of its own.
     in_carry, positions = {}, set()
     for cn, c in cells.items():
         if c["type"] != "SLICE_LUTX":
@@ -49,11 +62,22 @@ def main(path):
             if c["port_directions"][p] != "output":
                 continue
             for b in bits:
-                for sc, sp in sink.get(b, []):
+                loads = sink.get(b, [])
+                for sc, sp in loads:
                     m = re.match(r"(S|DI)(\d)$", sp)
-                    if m and cells[sc]["type"] == "CARRY4":
-                        in_carry[cn] = m.group(1)
-                        positions.add((sc, m.group(2)))
+                    if not (m and cells[sc]["type"] == "CARRY4"):
+                        continue
+                    positions.add((sc, m.group(2)))
+                    if m.group(1) == "S":
+                        in_carry[cn] = "S"
+                        continue
+                    feed = "$LUT$" in cn
+                    s_lut = driver_of_pin(sc, f"S{m.group(2)}")
+                    fits = (len(loads) == 1 and orig(c) in ("LUT1", "LUT2", "LUT3", "LUT4", "LUT5") and
+                            (s_lut is None or (orig(cells[s_lut]) != "LUT6" and
+                                               len(lut_input_nets(s_lut) | lut_input_nets(cn)) <= 5)))
+                    if feed or fits:
+                        in_carry.setdefault(cn, "DI")
 
     luts = [cn for cn, c in cells.items() if c["type"] == "SLICE_LUTX"]
     print(f"SLICE_LUTX cells (nextpnr's utilisation numerator): {len(luts)}")
@@ -96,6 +120,18 @@ def main(path):
     total = len(positions) + logic + dram + srl
     print(f"LUT sites, upper bound: {total} = {len(positions)} carry positions + {logic} logic LUTs"
           f" + {dram} LUT-RAM sites + {srl} SRL   ({100 * total / 53200:.1f} % of 53,200)")
+
+    # placed design (--write after placement): count the occupied LUT positions
+    bels = [cells[cn]["attributes"].get("NEXTPNR_BEL", "") for cn in luts]
+    if any(bels):
+        occ, halves = set(), collections.Counter()
+        for b in bels:
+            m = re.match(r"(.*?)([A-H])([56])LUT$", b.strip())
+            if m:
+                occ.add((m.group(1), m.group(2)))
+                halves[m.group(3)] += 1
+        print(f"placed: {len(occ)} LUT sites occupied ({100 * len(occ) / 53200:.1f} % of 53,200);"
+              f" cells on 6LUT bels {halves['6']}, on 5LUT bels {halves['5']}")
 
 
 if __name__ == "__main__":
