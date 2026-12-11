@@ -16,6 +16,15 @@ headers(): num_ref_frames 1, deblocking off): no message, output == recon.
 
 t4_abort: a frame with a misplaced pix_eol must be dropped (done with
 st_dropped, err_framing), and the next IDR frame must come out exact.
+
+Track P (phase 2): the reference store is the refmem.py memory model on
+both spec 4.2 channels (random latency, gaps, poison); every picture's
+recon is written to rec_base and P pictures read ref_base (refstore.AddrMap
+ping-pong). P sequences (t6, t7) come from the model encoder
+(me.encode_i_frame / encode_p_frame on check_pframes content, IDR every
+10); the expected P slice is check_pframes.p_slice_nal of the model's
+records. recon is checked on the rec_* monitor (no back-pressure there:
+p_recwr's input).
 t5_watchdog: wd_limit 16 must drop a frame (err_watchdog); the next IDR is exact.
 
 Select tests with COCOTB_TEST_FILTER; CORE_SEED sets the seed.
@@ -33,7 +42,14 @@ from cocotb.triggers import FallingEdge, ReadOnly
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "models"))
 import bitstream as bs  # noqa: E402
+import check_pframes as cp  # noqa: E402
 import intra  # noqa: E402
+import me  # noqa: E402
+import mvpred  # noqa: E402
+import refstore  # noqa: E402
+from refmem import RefMem  # noqa: E402
+
+MEM = 1 << 22
 
 SEED = int(os.environ.get("CORE_SEED", "1"))
 
@@ -59,6 +75,12 @@ class Frame:
         fp = bs.FrameParams(mbw, mbh, idr=idr, frame_num=frame_num, idr_pic_id=idr_pic_id, qp=qp)
         self.want = bs.slice_nal(fp, [intra.mb_record(mo) for mo in self.outs])
         self.bad_eol_mb = bad_eol_mb
+        self.n_intra, self.n_skip = mbw * mbh, 0
+        self.ref_base, self.rec_base = 0, 0x1000
+        self.make_beats()
+
+    def make_beats(self):
+        mbw, mbh, bad_eol_mb = self.mbw, self.mbh, self.bad_eol_mb
         self.beats = []
         s = self.src
         for mby in range(mbh):
@@ -82,8 +104,58 @@ class Frame:
         self.n_rec = 0
 
 
+class PSeqFrame(Frame):
+    """A picture of a model I/P sequence (no synth: the fields are set by
+    p_sequence)."""
+
+    def __init__(self, mbw, mbh, qp, src, idr, frame_num, idr_pic_id, p_slice, want, rec, n_intra, n_skip):
+        self.mbw, self.mbh, self.qp = mbw, mbh, qp
+        self.idr, self.frame_num, self.idr_pic_id, self.p_slice = idr, frame_num, idr_pic_id, p_slice
+        self.src, self.want, self.rec = src, want, rec
+        self.n_intra, self.n_skip = n_intra, n_skip
+        self.bad_eol_mb = None
+        self.make_beats()
+        self.nal = bytearray()
+        self.rtl_rec = intra.Pic(mbw, mbh)
+        self.n_rec = 0
+        self.outs = None
+
+
+def p_sequence(r, mbw, mbh, n, qp, kind, kw=None, idr_interval=10, base=0x1000):
+    """Model I/P sequence (IDR every idr_interval) of check_pframes content,
+    with ping-pong reference buffers. -> [PSeqFrame]"""
+    mvctx, colmv = mvpred.MvContext(mbw, mbh), mvpred.ColMvStore(mbw * mbh)
+    am = refstore.AddrMap(mbw, mbh, base=base)
+    out, ref, fn, idrs = [], None, 0, 0
+    for i, src in enumerate(cp.content(kind, r, mbw, mbh, n, **(kw or {}))):
+        idr = i % idr_interval == 0
+        if idr:
+            fn = 0
+        fp = bs.FrameParams(mbw, mbh, "I" if idr else "P", idr, fn, idrs if idr else 0, qp)
+        if idr:
+            mbs, rec = me.encode_i_frame(src, qp, mvctx, colmv)
+            want, n_intra, n_skip = bs.slice_nal(fp, mbs), mbw * mbh, 0
+        else:
+            mbs, rec, decs = me.encode_p_frame(src, ref, qp, mvctx, colmv)
+            want, mbinfo, dis = cp.p_slice_nal(fp, mbs, decs)
+            assert not dis, dis[:2]
+            kinds = [k for k, _ in mbinfo]
+            n_skip = kinds.count(bs.PSKIP)
+            n_intra = len(kinds) - n_skip - kinds.count(bs.P16)
+        f = PSeqFrame(mbw, mbh, qp, src, idr, fn, idrs if idr else 0, not idr, want, rec, n_intra, n_skip)
+        f.ref_base, f.rec_base = am.bases(i)
+        out.append(f)
+        if idr:
+            idrs += 1
+        fn = (fn + 1) & 15
+        ref = rec
+    return out
+
+
 class Bench:
     def __init__(self, dut, r, p_in=1.0, p_nal=1.0, p_rec=1.0):
+        """p_rec: memory-model readiness (request / write-data ready) and
+        1 - read-data gap probability; 1.0 = no gaps (latency 10-60 always)."""
         self.dut, self.r = dut, r
         self.p_in, self.p_nal, self.p_rec = p_in, p_nal, p_rec
         self.cyc = 0
@@ -92,9 +164,12 @@ class Bench:
         d = self.dut
         cocotb.start_soon(Clock(d.clk, 10, unit="ns").start())
         for s in (d.start, d.mb_width, d.mb_height, d.qp, d.slice_type, d.idr, d.frame_num, d.idr_pic_id,
-                  d.wd_limit, d.pix_valid, d.pix_data, d.pix_sof, d.pix_eol, d.nal_ready, d.rec_ready):
+                  d.wd_limit, d.pix_valid, d.pix_data, d.pix_sof, d.pix_eol, d.nal_ready, d.ref_base, d.rec_base):
             s.value = 0
         d.rst.value = 1
+        self.mem = RefMem(d, MEM, seed=self.r.randrange(1 << 30), gap=1.0 - self.p_rec, req_ready=self.p_rec,
+                          wr_ready=self.p_rec)
+        self.mem.start()
         for _ in range(4):
             await FallingEdge(d.clk)
         d.rst.value = 0
@@ -129,6 +204,9 @@ class Bench:
         d.slice_type.value = int(f.p_slice)
         d.idr.value, d.frame_num.value, d.idr_pic_id.value = int(f.idr), f.frame_num & 15, f.idr_pic_id
         d.wd_limit.value = wd_limit
+        d.ref_base.value, d.rec_base.value = f.ref_base, f.rec_base
+        if f.idr:
+            self.mem.mem.poison()   # a new sequence: nothing before it may be read
         d.start.value = 1
         await FallingEdge(d.clk)
         d.start.value = 0
@@ -145,8 +223,7 @@ class Bench:
                 dd, sof, eol = f.beats[bi]
                 d.pix_data.value, d.pix_sof.value, d.pix_eol.value = dd, int(sof), int(eol)
             nr = int(r.random() < self.p_nal)
-            rr = int(r.random() < self.p_rec)
-            d.nal_ready.value, d.rec_ready.value = nr, rr
+            d.nal_ready.value = nr
             await ReadOnly()
             if pv and v(d.pix_ready):
                 bi += 1
@@ -154,7 +231,7 @@ class Bench:
             if nr and v(d.nal_valid):
                 k = v(d.nal_keep)
                 f.nal += v(d.nal_data).to_bytes(4, "little")[:bin(k).count("1")]
-            if rr and v(d.rec_valid):
+            if v(d.rec_valid):
                 self.rec_beat(f)
             done = v(d.done)
             await FallingEdge(d.clk)
@@ -174,7 +251,8 @@ class Bench:
         assert v(d.sim_n_err) == 0, f"{name}: {v(d.sim_n_err)} checker errors"
         assert not v(d.st_dropped), f"{name}: frame dropped (framing {v(d.err_framing)}, wd {v(d.err_watchdog)})"
         assert not (v(d.err_framing) or v(d.err_overflow) or v(d.err_watchdog)), f"{name}: error flag"
-        assert v(d.err_unsupported) == int(f.p_slice), f"{name}: err_unsupported {v(d.err_unsupported)}"
+        assert not v(d.err_unsupported), f"{name}: err_unsupported"
+        assert not self.mem.errors, f"{name}: memory model: {self.mem.errors[:2]}"
         assert f.n_rec == 24 * nmb, f"{name}: {f.n_rec} recon blocks, want {24 * nmb}"
         assert f.rtl_rec.yuv() == f.rec.yuv(), f"{name}: recon != model"
         if bytes(f.nal) != f.want:
@@ -184,8 +262,16 @@ class Bench:
                                  f"difference at byte {i}: rtl {bytes(f.nal[i:i + 8]).hex()} "
                                  f"model {f.want[i:i + 8].hex()}")
         assert v(d.st_bits) == 8 * len(f.nal), f"{name}: st_bits {v(d.st_bits)} != {8 * len(f.nal)}"
-        assert v(d.st_mb_count) == nmb and v(d.st_intra_count) == nmb and v(d.st_skip_count) == 0, \
-            f"{name}: MB counts {v(d.st_mb_count)} / {v(d.st_intra_count)} / {v(d.st_skip_count)}"
+        assert v(d.st_mb_count) == nmb and v(d.st_intra_count) == f.n_intra and v(d.st_skip_count) == f.n_skip, \
+            f"{name}: MB counts {v(d.st_mb_count)} / {v(d.st_intra_count)} / {v(d.st_skip_count)}, " \
+            f"want {nmb} / {f.n_intra} / {f.n_skip}"
+        if f.outs is None:
+            d._log.info("%s: %dx%d MBs QP %d %s: %d bytes (%.0f bits/MB), %d intra, %d P_Skip, %d P16, "
+                        "%d cycles (%.1f cycles/MB), st_max_mb_cycles %d", name, f.mbw, f.mbh, f.qp,
+                        "P" if f.p_slice else "IDR" if f.idr else "I", len(f.nal), 8 * len(f.nal) / nmb,
+                        f.n_intra, f.n_skip, nmb - f.n_intra - f.n_skip, f.cycles, f.cycles / nmb,
+                        v(d.st_max_mb_cycles))
+            return
         kinds = [mo.dec.kind for mo in f.outs]
         d._log.info("%s: %dx%d MBs QP %d %s: %d bytes (%.0f bits/MB), %d I4x4 + %d I16, %d cycles "
                     "(%.1f cycles/MB), st_cycles %d, st_max_mb_cycles %d", name, f.mbw, f.mbh, f.qp,
@@ -243,13 +329,12 @@ async def t1_smoke(dut):
 
 @cocotb.test()
 async def t2_frames(dut):
-    """3x2 MBs, 4 frames (IDR, I, I with slice_type P requested, IDR), QPs
-    across the range, random input gaps and NAL / recon back-pressure."""
+    """3x2 MBs, 4 frames (IDR, I, I, IDR), QPs across the range, random
+    input gaps, NAL back-pressure and memory gaps."""
     r = random.Random(SEED + 1)
     b = Bench(dut, r, 0.8, 0.7, 0.7)
     await b.reset()
-    frames = sequence(r, 3, 2, 4, 3, [r.randrange(52) for _ in range(4)], ["mixed", "noisy", "flat", "mixed"],
-                      p_slice_at=2)
+    frames = sequence(r, 3, 2, 4, 3, [r.randrange(52) for _ in range(4)], ["mixed", "noisy", "flat", "mixed"])
     for i, f in enumerate(frames):
         await b.frame(f)
         b.check(f, f"frames f{i}")
@@ -316,3 +401,39 @@ async def t5_watchdog(dut):
     await b.frame(f1)
     b.check(f1, "watchdog f1")
     ffmpeg_check(dut, [f1])
+
+
+@cocotb.test()
+async def t6_p_smoke(dut):
+    """P pictures: 3x2 MBs, a pan by (2, -2) per picture, IDR + 5 P, QP 28,
+    no gaps; every NAL byte-exact, recon exact, ffmpeg decode == recon."""
+    r = random.Random(SEED + 5)
+    b = Bench(dut, r)
+    await b.reset()
+    frames = p_sequence(r, 3, 2, 6, 28, "pan", {"v": (2, -2)})
+    for i, f in enumerate(frames):
+        await b.frame(f)
+        b.check(f, f"p_smoke f{i}")
+    ffmpeg_check(dut, frames)
+
+
+@cocotb.test()
+async def t7_p_sequences(dut):
+    """P sequences of several contents and shapes (static + noise, object,
+    cuts, odd pan, 1-MB-wide), IDR at picture 10 in one of them, random
+    input gaps, NAL back-pressure, memory latency and gaps."""
+    r = random.Random(SEED + 6)
+    b = Bench(dut, r, 0.9, 0.7, 0.8)
+    await b.reset()
+    cases = [(4, 3, 7, 34, "object", {}), (2, 2, 12, 20, "noisy_static", {"noise": 2}),
+             (3, 3, 7, 40, "cuts", {}), (1, 3, 5, 24, "pan", {"v": (3, 1)}), (4, 1, 5, 12, "pan", {"v": (-4, 0)})]
+    for mbw, mbh, n, qp, kind, kw in cases[:n_cases()]:
+        frames = p_sequence(r, mbw, mbh, n, qp, kind, kw)
+        for i, f in enumerate(frames):
+            await b.frame(f)
+            b.check(f, f"{kind} {mbw}x{mbh} f{i}")
+        ffmpeg_check(dut, frames)
+
+
+def n_cases():
+    return int(os.environ.get("CORE_P_CASES", "5"))

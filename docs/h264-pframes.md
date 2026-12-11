@@ -541,11 +541,11 @@ in series; see the Phase 2 SAD decision.
   co-located stores consistent). `s1_done` after the MB's last window
   read (after MC for inter MBs, after the decision for intra MBs).
 
-## Phase 2 integration plan (Track P, written 2026-12-11; not started)
+## Phase 2 integration plan (Track P, written 2026-12-11; built the same day)
 
-Phase 2 starts once R4's intra core has passed its milestone. It changes
-R4's files, so it is listed here exactly; nothing below is applied yet.
-The phase-1 blocks (`rtl/h264/p/`) are used unchanged.
+Started after the orchestrator's go (R4 milestone passed). The plan below
+was followed; "Phase 2 as built" right after it lists where the
+implementation settled details or differs.
 
 ### 1. `h264_core` ports and frame control
 - **Per-frame fields** (sampled at `start && !busy`, spec §4.4): add
@@ -682,6 +682,39 @@ The phase-1 blocks (`rtl/h264/p/`) are used unchanged.
    mod 16, `idr_pic_id`, `ref_base/rec_base`, and dumps each frame's
    recon from the REF buffer.
 4. 1080p: short smoke only (a few frames).
+
+## Phase 2 as built (2026-12-11)
+
+- **Core ports** as planned: `ref_base`, `rec_base`, both spec 4.2
+  channels; `rec_ready` removed, `rec_*` is a monitor of the blocks
+  `p_recwr` takes. `err_unsupported` stays in the status, always 0.
+  `busy` also covers `p_refwin` / `p_recwr` (open memory transactions).
+- **Aborts**: `p_refwin` and `p_recwr` stay on `rst` and get `abort` (the
+  pipeline-reset pulse): no new requests; a request already offered
+  completes, outstanding reads drain, an accepted write finishes from its
+  full slot; `busy` until then. (Decided here: the plan's drop counter
+  became this simpler rule.)
+- **S1**: `s1_intra` exports `mb_cost4/mb_cost16` and takes `mb_inter`
+  (sampled with its record transfer) for the mode context. `p_s1` gets
+  rows 0–15 of each MB from the S1 row FIFO tap and starts after row 15;
+  `ic_valid` = the first cycle of `s1_intra`'s `mb_valid`. The ME has its
+  own `s1_sad64` (decision (a)). Record merge: S2 / coefbuf get the record
+  when both `s1_intra` and `p_s1` are valid; `mb_i16` is forced to 0 for
+  inter MBs.
+- **S2** (`s2_ipred`): `mb_inter`, `mb_pslot`; inter blocks are ready at
+  once (older-MB rules kept), skip the chroma parameter step, take their
+  prediction from the buffer (read every cycle at the P0 stage's next
+  block / row), set `out_inter`; `pb_free` after the MB's last row.
+  The MB setup (top-row read, plane parameters) still runs for inter MBs:
+  it keeps the top-left chain exact and costs no issue slots.
+- **S3**: coefbuf FIFO carries `inter`, `skip`, `mvdx`, `mvdy`; `r_kind` 2
+  for P16; `slice_p` to the slice header and MB writer. Status:
+  `st_intra_count` counts intra MBs, `st_skip_count` coded P_Skip MBs.
+- **Benches**: `test_core.py` runs every picture against `refmem.RefMem`
+  (both channels, poison cleared at each IDR) and adds P sequences from
+  the model (t6 smoke, t7 contents / shapes / gaps); `tb_core.cpp` has a
+  C++ memory model of both channels (latency, gaps, ready, poison) and
+  codes non-IDR frames as P (`TB_P=0` for I only).
 
 ## Open questions
 

@@ -14,7 +14,7 @@ module s1_eq_tb;
     s1_intra u (.clk(clk), .rst(rst), .frm_valid(frm_valid), .frm_ready(frm_ready), .frm_mbw(fw), .frm_mbh(fh),
         .frm_qp(fq), .sp_valid(sp_valid), .sp_ready(sp_ready), .sp_data(sp_data), .cxr_en(cxr_en), .cxr_addr(cxr_addr),
         .cxr_data(cxr_data), .s2_mbdone(done_p), .mb_valid(mb_valid), .mb_ready(mb_ready), .mb_x(mb_x), .mb_y(mb_y),
-        .mb_i16(mb_i16), .mb_i4modes(modes), .mb_i16mode(m16), .mb_cmode(mc), .mb_qp(qp));
+        .mb_i16(mb_i16), .mb_i4modes(modes), .mb_i16mode(m16), .mb_cmode(mc), .mb_qp(qp), .mb_cost4(), .mb_cost16(), .mb_inter(1'b0));
     integer f, kind, i, nmb, seed, seedd, seedc, sc;
     integer base, gx, gy, j; reg [31:0] h4;
     function [7:0] smp; input integer k, x, y, b; integer v; begin

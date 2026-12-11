@@ -87,7 +87,7 @@ module p_s1_tb #(
         .pb_rd(pb_rd), .pb_slot(pb_slot), .pb_row(pb_row), .pb_data(pb_data), .pb_free(pb_free));
 
     p_refwin #(.BUG(WIN_BUG)) u_win (
-        .clk(clk), .rst(rst), .start(win_start), .mb_width(mb_width), .mb_height(mb_height),
+        .clk(clk), .rst(rst), .start(win_start), .abort(1'b0), .mb_width(mb_width), .mb_height(mb_height),
         .ref_base(ref_base), .busy(win_busy), .win_ok(win_ok), .s1_done(s1_done),
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
         .rd_req_len(rd_req_len), .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),

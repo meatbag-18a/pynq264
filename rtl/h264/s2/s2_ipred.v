@@ -47,6 +47,15 @@
 // (s2_xform's I16 / chroma DC-set input contract) and the shared edge
 // registers stay exact. A context retires when all 24 blocks are issued.
 //
+// Inter MBs (Track P, phase 2; docs/h264-pframes.md "Phase 2"): every
+// block is ready at once (no intra dependency, no MB-level parameters);
+// the older-MB rules (same block index, edge registers) still apply, since
+// the inter MB's recon writes the same edge registers and context store.
+// The prediction comes from S1's prediction buffer (rows in the S1 source
+// layout: luma rows 0-15, chroma line l in row 16 + l as {Cr, Cb}), read
+// one cycle ahead of the P0 stage that uses it; out_inter selects
+// s2_xform's inter rounding.
+//
 // Loop timing: recon transferred on ro_* at edge e -> edge registers and
 // ready flags at e; picker + neighbour mux -> P0 at e+1; prediction ->
 // out register at e+2; s2_xform accepts at e+3 (3 cycles added to its L).
@@ -66,6 +75,10 @@ module s2_ipred #(
     input  [1:0]      mb_i16mode,
     input  [1:0]      mb_cmode,
     input  [5:0]      mb_qp,
+    // Track P (phase 2): inter MB (P_L0_16x16) with its prediction in slot
+    // mb_pslot of S1's prediction buffer (p_mc); mb_i16 is 0 for it
+    input             mb_inter,
+    input             mb_pslot,
     // source pixels
     input             sp_valid,
     output            sp_ready,
@@ -86,7 +99,7 @@ module s2_ipred #(
     output reg [4:0]  out_blk,
     output reg [5:0]  out_qp,
     output reg        out_i16,
-    output            out_inter,
+    output reg        out_inter,
     // from s2_xform
     input             ro_valid,
     output            ro_ready,
@@ -101,9 +114,16 @@ module s2_ipred #(
     output [6:0]      rec_mby,
     // an MB is completely reconstructed (its bottom row is in the context store
     // from the next cycle's edge on); in MB order
-    output reg        mb_done
+    output reg        mb_done,
+    // prediction buffer (p_mc, read latency 1): read every cycle at the
+    // row of the block / row the P0 stage holds next; pb_free when an inter
+    // MB has read its last row (the slot may be refilled)
+    output            pb_rd,
+    output            pb_slot,
+    output     [4:0]  pb_row,
+    input      [127:0] pb_data,
+    output reg        pb_free
 );
-    assign out_inter = 1'b0;
 
     // ================================================================ constants
     function [1:0] bx_of;           // luma4x4BlkIdx -> x
@@ -181,6 +201,7 @@ module s2_ipred #(
     reg  [31:0] nx_modes;
     reg  [1:0]  nx_i16m, nx_cm;
     reg  [5:0]  nx_qp;
+    reg         nx_inter, nx_pslot;
     reg  [127:0] nx_top;            // luma top row
     reg  [127:0] nx_ctop;           // {Cr 8, Cb 8}
     reg  [23:0] nx_tl;              // {Cr, Cb, Y} top-left
@@ -211,6 +232,7 @@ module s2_ipred #(
                     if (mb_acc) begin
                         nx_x <= mb_x; nx_y <= mb_y; nx_i16 <= mb_i16; nx_modes <= mb_i4modes;
                         nx_i16m <= mb_i16mode; nx_cm <= mb_cmode; nx_qp <= mb_qp;
+                        nx_inter <= mb_inter; nx_pslot <= mb_pslot;
                         rd_k <= 2'd0;
                         rd_got <= 3'd0;
                         ns <= 5'd0;
@@ -355,6 +377,7 @@ module s2_ipred #(
     reg  [31:0] kmodes [0:1];
     reg  [1:0]  ki16m [0:1], kcm [0:1];
     reg  [5:0]  kqp [0:1];
+    reg         kinter [0:1], kpslot [0:1];
     reg  [127:0] ktop [0:1], kctop [0:1];
     reg  [23:0] ktl [0:1];
     reg  [11:0] kst [0:1];
@@ -523,14 +546,14 @@ module s2_ipred #(
     wire        lp_need_h = kv[h] && ki16[h] && !klpd[h];
     wire        lp_k = lp_need_h ? h : n;
     wire        lp_need = kv[lp_k] && ki16[lp_k] && !klpd[lp_k];
-    wire        cp_need_h = kv[h] && !kcpd[h];
+    wire        cp_need_h = kv[h] && !kcpd[h] && !kinter[h];
     wire        cp_k = cp_need_h ? h : n;
-    wire        cp_need = kv[cp_k] && !kcpd[cp_k];
+    wire        cp_need = kv[cp_k] && !kcpd[cp_k] && !kinter[cp_k];
     reg  [1:0]  lp_st, cp_st;       // 0 idle, 1..2 computing, 3 done
     reg         lp_own, cp_own;     // context of the parameters
     // the head still needs its parameters until all its blocks of the kind are issued
     wire        lp_held = kv[h] && ki16[h] && !(&kiss[h][15:0]);
-    wire        cp_held = kv[h] && !(&kiss[h][23:16]);
+    wire        cp_held = kv[h] && !kinter[h] && !(&kiss[h][23:16]);
     wire        lp_go = lp_need && lp_st[0] == lp_st[1] && k_lgen_ok[lp_k] && (lp_k == h || !lp_held);
     wire        cp_go = cp_need && cp_st[0] == cp_st[1] && k_cgen_ok[cp_k] && (cp_k == h || !cp_held);
     wire [1:0]  lp_ok = {lp_st == 2'd3 && lp_own == 1'b1 && klpd[1], lp_st == 2'd3 && lp_own == 1'b0 && klpd[0]};
@@ -685,7 +708,9 @@ module s2_ipred #(
 `ifdef IP_BROKEN_STALE
                 if (xx == 2'd0) ld = 1'b1;
 `endif
-                if (ki16[kk])
+                if (kinter[kk])
+                    rdy[kk][k7] = 1'b1;
+                else if (ki16[kk])
                     rdy[kk][k7] = lp_ok[kk] && (ki16m[kk] != 2'd1 || xx == 2'd0 || kiss[kk][bl]);
                 else
                     rdy[kk][k7] = ld && (yy == 2'd0 || kdn[kk][bt]);
@@ -695,7 +720,7 @@ module s2_ipred #(
                                   && (yy == 2'd3 || kiss[h][bd]);
             end
             for (k7 = 16; k7 < 24; k7 = k7 + 1) begin
-                rdy[kk][k7] = cp_ok[kk] && (kcm[kk] != 2'd1 || k7 % 2 == 0 || kiss[kk][k7 - 1]);
+                rdy[kk][k7] = kinter[kk] || (cp_ok[kk] && (kcm[kk] != 2'd1 || k7 % 2 == 0 || kiss[kk][k7 - 1]));
                 if (o) rdy[kk][k7] = rdy[kk][k7] && kiss[h][k7];
             end
             rdy[kk] = rdy[kk] & ~kiss[kk] & ~outs & {24{kv[kk] && k_src_ok[kk]}};
@@ -727,6 +752,7 @@ module s2_ipred #(
     reg         p0_last;            // last block of its MB (releases the source slot)
     reg  [5:0]  p0_qp;
     reg         p0_i16;
+    reg         p0_inter, p0_pslot;
     reg  [2:0]  p0_mode;            // 0 V, 1 H, 2 DC from vtop/vleft, 3 constant, 4 plane
     reg  [31:0] p0_vtop, p0_vleft;
     reg         p0_tav, p0_lav;
@@ -823,6 +849,7 @@ module s2_ipred #(
             kseq[lt] <= lseq;
             kx[lt] <= nx_x; ky[lt] <= nx_y; ki16[lt] <= nx_i16; kmodes[lt] <= nx_modes;
             ki16m[lt] <= nx_i16m; kcm[lt] <= nx_cm; kqp[lt] <= nx_qp;
+            kinter[lt] <= nx_inter; kpslot[lt] <= nx_pslot;
             ktop[lt] <= nx_top; kctop[lt] <= nx_ctop; ktl[lt] <= nx_tl;
             kst[lt] <= nx_st; kt15[lt] <= px(nx_top, 15);
             kct7[{lt, 1'b0}] <= px(nx_ctop, 7); kct7[{lt, 1'b1}] <= px(nx_ctop, 15);
@@ -854,6 +881,7 @@ module s2_ipred #(
             p0_row <= p0_row + 1'b1;
         if (p0_load) begin
             p0_blk <= pick; p0_seq <= kseq[pk]; p0_qp <= kqp[pk]; p0_i16 <= ki16[pk] && pick < 5'd16;
+            p0_inter <= kinter[pk]; p0_pslot <= kpslot[pk];
             p0_last <= (kiss[pk] | pick_oh) == 24'hffffff;
             p0_mode <= m_mode; p0_vtop <= m_vtop; p0_vleft <= m_vleft;
             p0_tav <= m_tav; p0_lav <= m_lav; p0_dcv <= m_dcv;
@@ -864,9 +892,18 @@ module s2_ipred #(
     end
 
     // source slot release (reader side): after the last row of an MB's last block
-    always @(posedge clk)
+    always @(posedge clk) begin
         if (rst) sr_mb <= 3'd0;
         else if (p0_v && adv && p0_row == 2'd3 && p0_last) sr_mb <= sr_mb + 1'b1;
+        pb_free <= !rst && p0_v && adv && p0_row == 2'd3 && p0_last && p0_inter;
+    end
+
+    // prediction-buffer read address: the P0 state after this edge
+    wire [4:0]  pn_blk = p0_load ? pick : p0_blk;
+    wire [1:0]  pn_row = p0_load ? 2'd0 : (p0_v && adv) ? p0_row + 1'b1 : p0_row;
+    assign pb_rd = 1'b1;
+    assign pb_slot = p0_load ? kpslot[pk] : p0_pslot;
+    assign pb_row = pn_blk < 5'd16 ? {by_of(pn_blk[3:0]), pn_row} : {2'b10, pn_blk[1], pn_row};
 
     // ---------------------------------------------------------------- out: prediction row
     reg  [6:0]  sbeat;
@@ -885,6 +922,10 @@ module s2_ipred #(
         d_dc = dc4(d_st, d_sl, p0_tav, p0_lav);
         for (k12 = 0; k12 < 4; k12 = k12 + 1) begin
             pv = p0_rowb + p0_cb[k12];
+            if (p0_inter)               // prediction buffer row (block x, or chroma {Cr, Cb} half)
+                pr[8*k12 +: 8] = p0_blk < 5'd16 ? pb_data[32*bx_of(p0_blk[3:0]) + 8*k12 +: 8]
+                                                : pb_data[64*(p0_blk >= 5'd20) + 32*p0_blk[0] + 8*k12 +: 8];
+            else
             case (p0_mode)
                 3'd0: pr[8*k12 +: 8] = px(p0_vtop, k12);
                 3'd1: pr[8*k12 +: 8] = px(p0_vleft, p0_row);
@@ -898,6 +939,7 @@ module s2_ipred #(
         if (rst) begin
             out_valid <= 1'b0;
             out_blk <= 5'd0;            // s2_xform's in_ready looks at in_blk
+            out_inter <= 1'b0;
         end else if (adv)
             out_valid <= p0_v;
         if (adv && p0_v) begin
@@ -906,6 +948,7 @@ module s2_ipred #(
             out_blk <= p0_blk;
             out_qp <= p0_qp;
             out_i16 <= p0_i16;
+            out_inter <= p0_inter;
         end
     end
 
@@ -913,9 +956,9 @@ module s2_ipred #(
 `ifdef SIM
     wire [31:0] e_mb, e_sp, e_out, e_rec, e_live;
     reg  [31:0] e_int;
-    vr_check #(.W(57), .NAME("ipred.mb")) u_chk_mb (
+    vr_check #(.W(59), .NAME("ipred.mb")) u_chk_mb (
         .clk(clk), .rst(rst), .valid(mb_valid), .ready(mb_ready),
-        .data({mb_x, mb_y, mb_i16, mb_i4modes, mb_i16mode, mb_cmode, mb_qp}),
+        .data({mb_x, mb_y, mb_i16, mb_i4modes, mb_i16mode, mb_cmode, mb_qp, mb_inter, mb_pslot}),
         .error(), .n_err(e_mb), .n_xfer());
     vr_check #(.W(32), .NAME("ipred.sp")) u_chk_sp (
         .clk(clk), .rst(rst), .valid(sp_valid), .ready(sp_ready), .data(sp_data),

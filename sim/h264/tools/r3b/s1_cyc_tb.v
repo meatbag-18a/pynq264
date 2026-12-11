@@ -11,7 +11,7 @@ module s1_cyc_tb;
     s1_intra u (.clk(clk), .rst(rst), .frm_valid(frm_valid), .frm_ready(frm_ready), .frm_mbw(7'd20), .frm_mbh(7'd4),
         .frm_qp(6'd28), .sp_valid(1'b1), .sp_ready(sp_ready), .sp_data(sp_data), .cxr_en(cxr_en), .cxr_addr(cxr_addr),
         .cxr_data(cxr_data), .s2_mbdone(done_p), .mb_valid(mb_valid), .mb_ready(1'b1), .mb_x(mb_x), .mb_y(mb_y),
-        .mb_i16(mb_i16), .mb_i4modes(modes), .mb_i16mode(m16), .mb_cmode(mc), .mb_qp(qp));
+        .mb_i16(mb_i16), .mb_i4modes(modes), .mb_i16mode(m16), .mb_cmode(mc), .mb_qp(qp), .mb_cost4(), .mb_cost16(), .mb_inter(1'b0));
     integer n = 0, t0 = 0, cyc = 0, t8 = 0;
     always @(posedge clk) begin
         cyc <= cyc + 1;

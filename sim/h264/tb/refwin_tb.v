@@ -62,7 +62,7 @@ module refwin_tb #(
     output     [31:0]  n_err
 );
     p_refwin #(.BUG(BUG), .EVEN(EVEN)) u_win (
-        .clk(clk), .rst(rst), .start(start), .mb_width(mb_width), .mb_height(mb_height), .ref_base(ref_base),
+        .clk(clk), .rst(rst), .start(start), .abort(1'b0), .mb_width(mb_width), .mb_height(mb_height), .ref_base(ref_base),
         .busy(busy), .win_ok(win_ok), .s1_done(s1_done),
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
         .rd_req_len(rd_req_len), .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),
@@ -71,7 +71,7 @@ module refwin_tb #(
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out));
 
     p_recwr #(.BUG(RECWR_BUG)) u_wr (
-        .clk(clk), .rst(rst), .start(wstart), .mb_width(mb_width), .rec_base(rec_base), .written(written),
+        .clk(clk), .rst(rst), .start(wstart), .abort(1'b0), .busy(), .mb_width(mb_width), .rec_base(rec_base), .written(written),
         .rec_valid(rec_valid), .rec_ready(rec_ready), .rec_data(rec_data), .rec_blk(rec_blk),
         .rec_mbx(rec_mbx), .rec_mby(rec_mby),
         .wr_req_valid(wr_req_valid), .wr_req_ready(wr_req_ready), .wr_req_addr(wr_req_addr),

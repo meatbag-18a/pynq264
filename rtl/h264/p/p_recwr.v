@@ -23,6 +23,10 @@
 // BUG (broken variants for the bench self-test): 1 block 23 of every MB
 // into the next MB's slot, 2 tile address step 256 instead of 384.
 //
+// Abort: the open write transaction (request offered or accepted) is
+// finished from its full slot; then nothing more is requested and blocks are
+// taken and dropped until the next start. busy while a transaction is open.
+//
 // `start` (every picture, I and P) latches rec_base / mb_width and resets
 // the MB counter; `written` counts MBs whose last beat was accepted.
 `timescale 1ps / 1ps
@@ -34,6 +38,8 @@ module p_recwr #(
     input              clk,
     input              rst,
     input              start,
+    input              abort,       // frame dropped: finish an accepted write, drop the rest
+    output             busy,        // a write transaction is open
     input      [6:0]   mb_width,
     input      [31:0]  rec_base,
     output reg [13:0]  written,
@@ -70,9 +76,12 @@ module p_recwr #(
     wire [13:0] lag = b_n - written;
     wire        b_go = b_v && lag < NSLOT;
     wire        a_go = a_v && (!b_v || b_go);
-    assign rec_ready = !a_v || a_go;
+    reg         ab;                 // aborted: drop input, no new transactions
+    assign rec_ready = ab || !a_v || a_go;
     always @(posedge clk) begin
-        if (rst || start) begin
+        if (rst || start) ab <= 1'b0;
+        else if (abort) ab <= 1'b1;
+        if (rst || start || abort || ab) begin
             a_v <= 1'b0;
             b_v <= 1'b0;
         end else begin
@@ -142,6 +151,7 @@ module p_recwr #(
     wire [63:0] pd = bq[rp_bank];
     wire        pl = rp_b == 6'd47;
     wire        slot_full = cnt[w_slot] == 5'd24;
+    assign busy = wr_req_valid || req_done;
 
     always @(posedge clk) begin
         if (rst || start) begin
@@ -154,7 +164,7 @@ module p_recwr #(
             for (s = 0; s < NSLOT; s = s + 1) cnt[s] <= 5'd0;
             if (start) wr_req_addr <= rec_base;
         end else begin
-            if (!wr_req_valid && !req_done && slot_full) wr_req_valid <= 1'b1;
+            if (!wr_req_valid && !req_done && slot_full && !ab && !abort) wr_req_valid <= 1'b1;
             if (wr_req_valid && wr_req_ready) begin
                 wr_req_valid <= 1'b0;
                 req_done <= 1'b1;

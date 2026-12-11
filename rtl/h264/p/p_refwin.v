@@ -13,6 +13,10 @@
 //          {line mod 24, word >> 1} (stride 64 words: no multiplier; 1,536
 //          words = 3 BRAM36 per bank, 12 in all, as refstore.chroma_bank).
 //
+// Abort (frame dropped by the core): no new requests; a request already
+// offered completes and every outstanding tile is received (written into
+// the cache, unused); busy until then. The next start resets everything.
+//
 // Refill (P pictures only; `start` latches the frame registers and resets
 // the pointers): tiles in refstore.refill_order (MB rows 0 and 1 column-
 // interleaved, then raster), one 384-B read per tile (rd_req_len = 47), at
@@ -56,6 +60,7 @@ module p_refwin #(
     input              rst,
     // frame
     input              start,          // P picture start: latch, reset pointers
+    input              abort,          // frame aborted: no new requests, in-flight reads drain
     input      [6:0]   mb_width,
     input      [6:0]   mb_height,
     input      [31:0]  ref_base,
@@ -153,6 +158,7 @@ module p_refwin #(
     wire        req_x = rd_req_valid && rd_req_ready;
     wire        tile_done;
     reg         active;
+    reg         ab;                 // aborted: draining
 
     // request-order FIFO: {slot, c} per outstanding tile
     reg  [8:0]  of [0:MAX_OUT-1];
@@ -165,7 +171,9 @@ module p_refwin #(
             q_end <= 1'b1;
             n_out <= 3'd0;
             of_wp <= 3'd0;
+            ab <= 1'b0;
         end else if (start) begin
+            ab <= 1'b0;
             rd_req_valid <= 1'b0;
             active <= 1'b1;
             qc <= 7'd0; qr <= 7'd0; qs <= 2'd0;
@@ -193,6 +201,9 @@ module p_refwin #(
                     rd_req_addr <= rd_req_addr + 32'd384;   // raster
             end
             n_out <= n_out + (req_x ? 3'd1 : 3'd0) - (tile_done ? 3'd1 : 3'd0);
+            // abort: a pending request still completes (valid/ready), then no more
+            if (abort) ab <= 1'b1;
+            if (abort || ab) q_end <= 1'b1;
         end
     end
 
@@ -272,7 +283,7 @@ module p_refwin #(
     end
     // from registers only (a few comparators): valid in the cycle after s1_done
     assign win_ok = a_end || fu_y > sy || (fu_y == sy && (fu_x > sx || (BUG == 2 && fu_x == sx)));
-    assign busy = active && !a_end;
+    assign busy = active && (ab ? (n_out != 3'd0 || rd_req_valid) : !a_end);
 
     // ================================================================ banks
     // luma bank (j, k) at index 3 j + k; chroma bank (comp, k) at 2 comp + k

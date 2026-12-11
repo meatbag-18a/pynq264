@@ -43,7 +43,7 @@
 // a newer MB completes first). The count is cleared when the record leaves;
 // the slot cannot be written again before S3 releases it, later.
 //
-// CBP (7.4.5): I4x4 luma bit i = any TotalCoeff of blocks 4i..4i+3; I16
+// CBP (7.4.5): I4x4 and P_L0_16x16 luma bit i = any TotalCoeff of blocks 4i..4i+3; I16
 // luma = 15 if any AC TotalCoeff, else 0; chroma = 2 if any chroma AC
 // TotalCoeff, else 1 if any chroma DC level, else 0. rec_tc: luma 0-15 (I16:
 // AC blocks; s2_quant forces the DC position to 0, so co_tc counts the AC
@@ -61,6 +61,12 @@ module h264_coefbuf (
     input      [31:0]  mi_i4modes,  // 2 bits per luma4x4BlkIdx (0 V, 1 H, 2 DC)
     input      [1:0]   mi_i16mode,
     input      [1:0]   mi_cmode,
+    // Track P: P_L0_16x16 (mi_i16 = 0), the "MV == P_Skip MV" flag and mvd
+    // (S1's record, h264_mbwriter rec_skip / rec_mvdx / rec_mvdy)
+    input              mi_inter,
+    input              mi_skip,
+    input      [11:0]  mi_mvdx,
+    input      [11:0]  mi_mvdy,
     // S2 levels (s2_xform co_*)
     input              co_valid,
     output             co_ready,
@@ -72,13 +78,16 @@ module h264_coefbuf (
     // MB records to h264_mbwriter
     output             r_valid,
     input              r_ready,
-    output     [1:0]   r_kind,      // 0 I4x4, 1 I16x16
+    output     [1:0]   r_kind,      // 0 I4x4, 1 I16x16, 2 P_L0_16x16
     output     [63:0]  r_i4modes,   // 4 bits per block
     output     [1:0]   r_i16mode,
     output     [1:0]   r_cmode,
     output     [5:0]   r_cbp,
     output     [119:0] r_tc,
     output     [1:0]   r_slot,
+    output             r_skip,
+    output     [11:0]  r_mvdx,
+    output     [11:0]  r_mvdy,
     // coefficient buffer read port (h264_coef_feed)
     input              cb_rd,
     input      [8:0]   cb_raddr,
@@ -93,6 +102,8 @@ module h264_coefbuf (
     reg         f_i16 [0:7];
     reg  [31:0] f_modes [0:7];
     reg  [1:0]  f_i16m [0:7], f_cm [0:7];
+    reg         f_inter [0:7], f_skip [0:7];
+    reg  [11:0] f_mvdx [0:7], f_mvdy [0:7];
     assign mi_ready = (iw - ir) != 4'd8;
     wire        push = mi_valid && mi_ready;
     wire        pop = r_valid && r_ready;
@@ -102,6 +113,10 @@ module h264_coefbuf (
             f_modes[iw[2:0]] <= mi_i4modes;
             f_i16m[iw[2:0]] <= mi_i16mode;
             f_cm[iw[2:0]] <= mi_cmode;
+            f_inter[iw[2:0]] <= mi_inter;
+            f_skip[iw[2:0]] <= mi_skip;
+            f_mvdx[iw[2:0]] <= mi_mvdx;
+            f_mvdy[iw[2:0]] <= mi_mvdy;
         end
         if (rst) begin
             iw <= 4'd0;
@@ -205,7 +220,10 @@ module h264_coefbuf (
         lany = |l8;
         cac = |tcv[119:80];
     end
-    assign r_kind = h_i16 ? 2'd1 : 2'd0;
+    assign r_kind = f_inter[ir[2:0]] ? 2'd2 : h_i16 ? 2'd1 : 2'd0;
+    assign r_skip = f_inter[ir[2:0]] && f_skip[ir[2:0]];
+    assign r_mvdx = f_mvdx[ir[2:0]];
+    assign r_mvdy = f_mvdy[ir[2:0]];
     assign r_i4modes = mv;
     assign r_i16mode = f_i16m[ir[2:0]];
     assign r_cmode = f_cm[ir[2:0]];

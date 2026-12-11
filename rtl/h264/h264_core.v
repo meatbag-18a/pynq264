@@ -1,17 +1,30 @@
-// h264_core: top level of the new mode A H.264 core, intra-only version
-// (Phase 6b R4 preparation; docs/h264-core.md sections 1, 2, 4, 5, 8).
-// R4: built and conformance-tested (see docs/phases/06b-results.md, R4).
+// h264_core: top level of the new mode A H.264 core (Phase 6b; docs/h264-core.md
+// sections 1, 2, 4, 5, 8). R4: intra core built and conformance-tested (see
+// docs/phases/06b-results.md, R4). Track P phase 2 (docs/h264-pframes.md
+// "Phase 2 integration plan"): P slices (P_L0_16x16 / P_Skip, even integer
+// MVs, one reference) with the reference store on the spec 4.2 channels.
 //
 // Glue only; all work is in the blocks:
 //   S1  s1_intra (+ s1_sad64)        intra analysis / mode decision
+//       p_s1 (+ its own s1_sad64)    P path: MV prediction, ME, P decision, MC
+//       p_refwin                     reference window cache (4.2 read channel)
+//   S2->ref p_recwr                  recon -> MB-tiled reference (4.2 write channel)
 //   S2  s2_ipred -> s2_xform          prediction, transform loop, recon
 //   S2->S3 h264_coefbuf               coefficient buffer + MB-record FIFO
 //   S3  h264_slicehdr, h264_mbwriter, h264_coef_feed, h264_cavlc,
 //       h264_pack_arb, h264_packer    bitstream, NAL out
 //
-// Every frame is coded as an I slice (IDR or not, as `idr` says); P slices
-// are not supported by this core: `slice_type` = P sets err_unsupported and
-// the frame is still coded as I.
+// slice_type 0: I slice (IDR or not, as `idr` says); 1: P slice. Every
+// picture is a reference: its recon goes to rec_base (MB-tiled, 384 B per
+// MB); a P picture reads the previous one at ref_base (the PS swaps the two
+// buffers every picture). err_unsupported stays 0 (kept in the status).
+//
+// S1 in P pictures: s1_intra runs as in I pictures; p_s1 takes the same
+// luma rows (tap of the S1 row FIFO), runs ME on the window cache and,
+// once s1_intra's record (with its costs) is out, decides P16 / intra and
+// fetches the MC prediction. The record S1 -> S2 / S3 is the pair (s1_intra
+// record, p_s1 record), transferred together. In I pictures p_s1 answers
+// "intra" at once (it keeps the MV / co-located stores consistent).
 //
 // ---------------------------------------------------------------- buffering
 // Pixel input (spec 4.1): 96 beats of 4 samples per MB (64 luma, 16 Cb,
@@ -79,11 +92,11 @@
 // does not enforce it.
 //
 // ---------------------------------------------------------------- not here yet
-// Reference store interface (spec 4.2: ref_base / rec_base, burst
-// channels): intra only, so recon leaves on rec_* (s2_ipred's recon port:
-// one 4x4 block per beat with its MB position) for the bench / a later
-// tiler; lambda_sel / me_ref_pts: S1 has no such inputs yet. NAL output
-// FIFO (8 KB): only the packer's 4-word FIFO for now.
+// lambda_sel / me_ref_pts: fixed in v1 (LAMBDA16, 8 refinement points).
+// NAL output FIFO (8 KB): only the packer's 4-word FIFO for now.
+// rec_*: a monitor of S2's recon blocks as they enter p_recwr (no ready).
+// Abort: the reference-store blocks run on rst, not on the pipeline reset;
+// they get `abort`, finish / drain their open transactions and hold `busy`.
 `timescale 1ps / 1ps
 module h264_core #(
     parameter CX_LAT = 2            // context store read latency (fixed: BRAM + output register)
@@ -97,11 +110,13 @@ module h264_core #(
     input      [6:0]   mb_width,
     input      [6:0]   mb_height,
     input      [5:0]   qp,
-    input              slice_type,  // 0 I, 1 P (unsupported here)
+    input              slice_type,  // 0 I, 1 P
     input              idr,
     input      [3:0]   frame_num,
     input      [15:0]  idr_pic_id,
     input      [23:0]  wd_limit,    // 0: watchdog off
+    input      [31:0]  ref_base,    // P: reference picture (MB-tiled)
+    input      [31:0]  rec_base,    // this picture's reconstruction
     // ---- status (valid after done)
     output reg [31:0]  st_bits,
     output reg [15:0]  st_mb_count,
@@ -126,9 +141,25 @@ module h264_core #(
     output     [31:0]  nal_data,
     output     [3:0]   nal_keep,
     output             nal_last,
-    // ---- reconstruction (s2_ipred rec_*; reference-store stand-in)
+    // ---- reference store (spec 4.2)
+    output             rd_req_valid,
+    input              rd_req_ready,
+    output     [31:0]  rd_req_addr,
+    output     [5:0]   rd_req_len,
+    input              rd_valid,
+    output             rd_ready,
+    input      [63:0]  rd_data,
+    input              rd_last,
+    output             wr_req_valid,
+    input              wr_req_ready,
+    output     [31:0]  wr_req_addr,
+    output     [5:0]   wr_req_len,
+    output             wr_valid,
+    input              wr_ready,
+    output     [63:0]  wr_data,
+    output             wr_last,
+    // ---- reconstruction monitor (s2_ipred rec_* blocks as p_recwr takes them)
     output             rec_valid,
-    input              rec_ready,
     output     [127:0] rec_data,    // sample (x, y) of the 4x4 block at [8(x + 4y) +: 8]
     output     [4:0]   rec_blk,     // 0-15 luma4x4BlkIdx, 16-19 Cb, 20-23 Cr chroma4x4BlkIdx
     output     [6:0]   rec_mbx,
@@ -145,12 +176,15 @@ module h264_core #(
     reg  [15:0] r_id;
     reg  [23:0] r_wd;
     reg  [13:0] r_nmb;              // MBs in the frame
+    reg         r_p;                // P picture
+    reg  [31:0] r_ref, r_rec;
     reg         frm_pend;           // s1_intra frame command not yet taken
     reg         prst_r;             // pipeline abort (one cycle)
+    reg         s3_start;           // go, registered (the fields are latched by then)
     wire        prst = rst || prst_r;
 
-    wire        s1_frm_ready, mbw_busy, sh_busy;
-    assign busy = f_busy || frm_pend || !s1_frm_ready || mbw_busy || sh_busy;
+    wire        s1_frm_ready, mbw_busy, sh_busy, win_busy, wr_busy;
+    assign busy = f_busy || frm_pend || !s1_frm_ready || mbw_busy || sh_busy || win_busy || wr_busy;
     wire        go = start && !busy;
 
     // ================================================================ pixel input, framing
@@ -284,13 +318,90 @@ module h264_core #(
         .sp_valid(s1a_v), .sp_ready(s1_sp_ready), .sp_data(s1a_data),
         .cxr_en(cxr1_en), .cxr_addr(cxr1_addr), .cxr_data(cx1_q1), .s2_mbdone(s2_mbdone),
         .mb_valid(m_valid), .mb_ready(m_ready), .mb_x(m_x), .mb_y(m_y), .mb_i16(m_i16),
-        .mb_i4modes(m_modes), .mb_i16mode(m_i16m), .mb_cmode(m_cm), .mb_qp(m_qp));
+        .mb_i4modes(m_modes), .mb_i16mode(m_i16m), .mb_cmode(m_cm), .mb_qp(m_qp),
+        .mb_cost4(m_cost4), .mb_cost16(m_cost16), .mb_inter(p_inter));
 
-    // record S1 -> S2, pushed into the S3 record FIFO in the same transfer
+    // ---------------------------------------------------------------- S1 P path
+    // The luma rows s1_intra takes (rows 0..15 of each MB's 24) also go to
+    // p_s1's current-MB array; after row 15 p_s1 starts the MB (it is idle:
+    // s1_intra loads MB n + 1 only after MB n's record transfer, which waits
+    // for p_s1's record of MB n).
+    wire [21:0] m_cost4, m_cost16;
+    wire        p_valid, p_ready, p_inter, p_forced, p_skip, p_slot;
+    wire [11:0] p_mvx, p_mvy, p_mvdx, p_mvdy;
+    wire        s1_pop = s1a_v && s1_sp_ready;
+    reg  [4:0]  s1_row;             // row of the current MB s1_intra takes next
+    reg         p_go;
+    reg  [6:0]  p_mx, p_my;         // MB of the next p_go
+    reg         m_valid_q;
+    wire        ic_valid = m_valid && !m_valid_q;   // s1_intra's record (and costs) just came out
+    reg         p_fstart;
+    always @(posedge clk) begin
+        p_go <= !prst && s1_pop && s1_row == 5'd15;
+        m_valid_q <= !prst && m_valid;
+        p_fstart <= s3_start;
+        if (prst || go) begin
+            s1_row <= 5'd0;
+            p_mx <= 7'd0; p_my <= 7'd0;
+        end else begin
+            if (s1_pop) s1_row <= (s1_row == 5'd23) ? 5'd0 : s1_row + 1'b1;
+            if (p_go) begin
+                p_mx <= (p_mx == r_w - 1'b1) ? 7'd0 : p_mx + 1'b1;
+                if (p_mx == r_w - 1'b1) p_my <= p_my + 1'b1;
+            end
+        end
+    end
+    wire        win_ok, s1_done;
+    wire        ly_req, ly_valid, c_req, c_comp, c_valid;
+    wire [10:0] ly_x, ly_y;
+    wire [9:0]  c_x, c_y;
+    wire [7:0]  ly_tag, ly_tag_out, c_tag, c_tag_out;
+    wire [511:0] ly_data;
+    wire [63:0] c_data;
+    wire        psad_v, psad_ov;
+    wire [511:0] psad_a, psad_b;
+    wire [7:0]  psad_t, psad_ot;
+    wire [13:0] psad_tot;
+    wire        pb_rd, pb_slot, pb_free;
+    wire [4:0]  pb_row;
+    wire [127:0] pb_data;
+    p_s1 u_p (
+        .clk(clk), .rst(prst), .frm_start(p_fstart), .frm_p(r_p), .mb_width(r_w), .mb_height(r_h), .qp(r_qp),
+        .cur_we(s1_pop && s1_row < 5'd16), .cur_row(s1_row[3:0]), .cur_data(s1a_data),
+        .mb_go(p_go), .mb_x(p_mx), .mb_y(p_my), .busy(),
+        .ic_valid(ic_valid), .ic_cost4(m_cost4), .ic_cost16(m_cost16), .ic_i16mode(m_i16m),
+        .d_valid(p_valid), .d_ready(p_ready), .d_inter(p_inter), .d_forced(p_forced), .d_skip(p_skip),
+        .d_mvx(p_mvx), .d_mvy(p_mvy), .d_mvdx(p_mvdx), .d_mvdy(p_mvdy), .d_slot(p_slot),
+        .win_ok(win_ok), .s1_done(s1_done),
+        .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag),
+        .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out),
+        .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
+        .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out),
+        .sad_valid(psad_v), .sad_a(psad_a), .sad_b(psad_b), .sad_tag(psad_t),
+        .sad_out_valid(psad_ov), .sad_total(psad_tot), .sad_out_tag(psad_ot),
+        .pb_rd(pb_rd), .pb_slot(pb_slot), .pb_row(pb_row), .pb_data(pb_data), .pb_free(pb_free));
+    // ME's own SAD unit (orchestrator decision 2026-12-11, docs/h264-pframes.md)
+    s1_sad64 u_psad (
+        .clk(clk), .rst(prst), .in_valid(psad_v), .in_a(psad_a), .in_b(psad_b), .in_tag(psad_t),
+        .out_valid(psad_ov), .out_grp(), .out_total(psad_tot), .out_tag(psad_ot));
+    p_refwin u_win (
+        .clk(clk), .rst(rst), .start(p_fstart && r_p), .abort(prst_r), .mb_width(r_w), .mb_height(r_h),
+        .ref_base(r_ref), .busy(win_busy), .win_ok(win_ok), .s1_done(s1_done),
+        .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
+        .rd_req_len(rd_req_len), .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),
+        .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag), .ly_valid(ly_valid), .ly_data(ly_data),
+        .ly_tag_out(ly_tag_out), .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
+        .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out));
+
+    // record S1 -> S2, pushed into the S3 record FIFO in the same transfer;
+    // both S1 halves (s1_intra, p_s1) hand over together
     wire        mi_ready, ip_mb_ready;
-    wire        ip_mb_valid = m_valid && mi_ready;
-    assign m_ready = ip_mb_ready && mi_ready;
+    wire        ip_mb_valid = m_valid && p_valid && mi_ready;
+    assign m_ready = p_valid && ip_mb_ready && mi_ready;
+    assign p_ready = m_valid && ip_mb_ready && mi_ready;
     wire        mb_xfer = m_valid && m_ready;
+    wire        x_i16_rec = m_i16 && !p_inter;
+    wire        ip_rec_valid, ip_rec_ready;
 
     // ================================================================ S2
     wire        x_valid, x_ready, x_i16, x_inter;
@@ -303,16 +414,29 @@ module h264_core #(
     wire        s2_sp_valid = in_run && pix_valid && s1a_ok;
     s2_ipred #(.CX_LAT(CX_LAT)) u_ip (
         .clk(clk), .rst(prst),
-        .mb_valid(ip_mb_valid), .mb_ready(ip_mb_ready), .mb_x(m_x), .mb_y(m_y), .mb_i16(m_i16),
+        .mb_valid(ip_mb_valid), .mb_ready(ip_mb_ready), .mb_x(m_x), .mb_y(m_y), .mb_i16(x_i16_rec),
         .mb_i4modes(m_modes), .mb_i16mode(m_i16m), .mb_cmode(m_cm), .mb_qp(m_qp),
+        .mb_inter(p_inter), .mb_pslot(p_slot),
         .sp_valid(s2_sp_valid), .sp_ready(s2_sp_ready), .sp_data(pix_data),
         .cxr_en(cxr2_en), .cxr_addr(cxr2_addr), .cxr_data(cx2_q1),
         .cxw_en(cxw_en), .cxw_addr(cxw_addr), .cxw_be(cxw_be), .cxw_data(cxw_data),
         .out_valid(x_valid), .out_ready(x_ready), .out_src(x_src), .out_pred(x_pred), .out_blk(x_blk),
         .out_qp(x_qp), .out_i16(x_i16), .out_inter(x_inter),
         .ro_valid(ro_valid), .ro_ready(ro_ready), .ro_data(ro_data), .ro_blk(ro_blk),
-        .rec_valid(rec_valid), .rec_ready(rec_ready), .rec_data(rec_data), .rec_blk(rec_blk),
-        .rec_mbx(rec_mbx), .rec_mby(rec_mby), .mb_done(s2_mbdone));
+        .rec_valid(ip_rec_valid), .rec_ready(ip_rec_ready), .rec_data(rec_data), .rec_blk(rec_blk),
+        .rec_mbx(rec_mbx), .rec_mby(rec_mby), .mb_done(s2_mbdone),
+        .pb_rd(pb_rd), .pb_slot(pb_slot), .pb_row(pb_row), .pb_data(pb_data), .pb_free(pb_free));
+
+    // recon -> reference store (every picture)
+    wire [13:0] wr_written;
+    assign rec_valid = ip_rec_valid && ip_rec_ready;
+    p_recwr u_wr (
+        .clk(clk), .rst(rst), .start(s3_start), .abort(prst_r), .busy(wr_busy), .mb_width(r_w),
+        .rec_base(r_rec), .written(wr_written),
+        .rec_valid(ip_rec_valid && !prst), .rec_ready(ip_rec_ready), .rec_data(rec_data), .rec_blk(rec_blk),
+        .rec_mbx(rec_mbx), .rec_mby(rec_mby),
+        .wr_req_valid(wr_req_valid), .wr_req_ready(wr_req_ready), .wr_req_addr(wr_req_addr),
+        .wr_req_len(wr_req_len), .wr_valid(wr_valid), .wr_ready(wr_ready), .wr_data(wr_data), .wr_last(wr_last));
 
     wire        co_valid, co_ready, co_last;
     wire [63:0] co_data;
@@ -327,7 +451,8 @@ module h264_core #(
         .ro_valid(ro_valid), .ro_ready(ro_ready), .ro_data(ro_data), .ro_blk(ro_blk));
 
     // ================================================================ S2 -> S3
-    wire        r_valid, r_ready, cb_rd, slot_free, cbuf_err;
+    wire        r_valid, r_ready, cb_rd, slot_free, cbuf_err, r_skip;
+    wire [11:0] r_mvdx, r_mvdy;
     wire [1:0]  r_kind, r_i16m, r_cm, r_slot;
     wire [63:0] r_modes, cb_rdata;
     wire [5:0]  r_cbp;
@@ -335,12 +460,14 @@ module h264_core #(
     wire [8:0]  cb_raddr;
     h264_coefbuf u_cb (
         .clk(clk), .rst(prst),
-        .mi_valid(mb_xfer), .mi_ready(mi_ready), .mi_i16(m_i16), .mi_i4modes(m_modes),
+        .mi_valid(mb_xfer), .mi_ready(mi_ready), .mi_i16(x_i16_rec), .mi_i4modes(m_modes),
         .mi_i16mode(m_i16m), .mi_cmode(m_cm),
+        .mi_inter(p_inter), .mi_skip(p_skip), .mi_mvdx(p_mvdx), .mi_mvdy(p_mvdy),
         .co_valid(co_valid), .co_ready(co_ready), .co_data(co_data), .co_blk(co_blk), .co_row(co_row),
         .co_last(co_last), .co_tc(co_tc),
         .r_valid(r_valid), .r_ready(r_ready), .r_kind(r_kind), .r_i4modes(r_modes),
         .r_i16mode(r_i16m), .r_cmode(r_cm), .r_cbp(r_cbp), .r_tc(r_tc), .r_slot(r_slot),
+        .r_skip(r_skip), .r_mvdx(r_mvdx), .r_mvdy(r_mvdy),
         .cb_rd(cb_rd), .cb_raddr(cb_raddr), .cb_rdata(cb_rdata), .slot_free(slot_free),
         .err(cbuf_err));
     wire        rec_xfer3 = r_valid && r_ready;
@@ -362,19 +489,18 @@ module h264_core #(
     wire [63:0] f_d;
     wire [1:0]  f_k;
     wire [4:0]  f_nc;
-    reg         s3_start;           // go, registered (the fields are latched by then)
     wire [31:0] e_mbw, e_feed, e_cavlc, e_arb, e_pkr;   // block checker totals (SIM)
 
     h264_slicehdr u_sh (
-        .clk(clk), .rst(prst), .start(s3_start), .busy(sh_busy), .idr(r_idr), .slice_p(1'b0),
+        .clk(clk), .rst(prst), .start(s3_start), .busy(sh_busy), .idr(r_idr), .slice_p(r_p),
         .frame_num(r_fn), .idr_pic_id(r_id), .qp(r_qp), .deblock_off(1'b1),
         .s_valid(sh_v), .s_ready(sh_r), .s_cmd(sh_c), .s_bits(sh_b), .s_len(sh_n), .s_last(sh_l));
     h264_mbwriter u_mbw (
         .clk(clk), .rst(prst), .start(s3_start), .busy(mbw_busy), .mb_width(r_w),
-        .mb_height(r_h), .slice_p(1'b0),
-        .rec_valid(r_valid), .rec_ready(r_ready), .rec_kind(r_kind), .rec_skip(1'b0),
+        .mb_height(r_h), .slice_p(r_p),
+        .rec_valid(r_valid), .rec_ready(r_ready), .rec_kind(r_kind), .rec_skip(r_skip),
         .rec_i4modes(r_modes), .rec_i16mode(r_i16m), .rec_cmode(r_cm),
-        .rec_mvdx(12'd0), .rec_mvdy(12'd0), .rec_qpd(7'd0), .rec_cbp(r_cbp),
+        .rec_mvdx(r_mvdx), .rec_mvdy(r_mvdy), .rec_qpd(7'd0), .rec_cbp(r_cbp),
         .rec_tc(r_tc), .rec_slot(r_slot),
         .h_valid(h_v), .h_ready(h_r), .h_cmd(h_c), .h_bits(h_b), .h_len(h_n), .h_last(h_l),
         .d_valid(d_v), .d_ready(d_r), .d_slot(d_slot), .d_id(d_id), .d_kind(d_kind), .d_nc(d_nc),
@@ -405,10 +531,14 @@ module h264_core #(
     wire        nal_xfer = nal_valid && nal_ready;
     reg         nal_done;           // the slice's last word went out
     reg  [13:0] rec_cnt;            // MBs reconstructed by S2 in this frame
-    wire        frame_end = f_busy && !prst_r && nal_done && rec_cnt == r_nmb;
+    // all recon written to the reference store and the refill drained, too
+    wire        frame_end = f_busy && !prst_r && nal_done && rec_cnt == r_nmb && wr_written == r_nmb
+                            && !wr_busy && !win_busy;
     reg  [23:0] wd_cnt, mb_gap;
-    wire        progress = rec_xfer3 || s2_mbdone || pix_acc || nal_xfer;
-    wire        stalled = (nal_valid && !nal_ready) || (in_run && !pix_valid);
+    wire        progress = rec_xfer3 || s2_mbdone || pix_acc || nal_xfer || (rd_valid && rd_ready)
+                           || (wr_valid && wr_ready);
+    wire        stalled = (nal_valid && !nal_ready) || (in_run && !pix_valid) || (rd_req_valid && !rd_req_ready)
+                          || (wr_req_valid && !wr_req_ready) || (wr_valid && !wr_ready);
     wire        wd_fire = f_busy && r_wd != 24'd0 && wd_cnt >= r_wd;
     wire        abort = f_busy && !prst_r && (frame_err || wd_fire);
     wire [2:0]  keep_n = {2'd0, nal_keep[0]} + nal_keep[1] + nal_keep[2] + nal_keep[3];
@@ -421,6 +551,8 @@ module h264_core #(
             r_w <= mb_width; r_h <= mb_height; r_qp <= qp;
             r_idr <= idr; r_fn <= frame_num; r_id <= idr_pic_id; r_wd <= wd_limit;
             r_nmb <= mb_width * mb_height;
+            r_p <= slice_type;
+            r_ref <= ref_base; r_rec <= rec_base;
         end
         if (rst) begin
             f_busy <= 1'b0;
@@ -431,7 +563,7 @@ module h264_core #(
             f_busy <= 1'b1;
             frm_pend <= 1'b1;
             err_framing <= 1'b0; err_watchdog <= 1'b0; err_overflow <= 1'b0;
-            err_unsupported <= slice_type;
+            err_unsupported <= 1'b0;
             st_dropped <= 1'b0;
         end else begin
             if (frm_pend && s1_frm_ready) frm_pend <= 1'b0;
@@ -458,7 +590,8 @@ module h264_core #(
             if (s2_mbdone) rec_cnt <= rec_cnt + 1'b1;
             if (rec_xfer3) begin
                 st_mb_count <= st_mb_count + 1'b1;
-                st_intra_count <= st_intra_count + 1'b1;
+                if (r_kind != 2'd2) st_intra_count <= st_intra_count + 1'b1;
+                if (r_kind == 2'd2 && r_skip && r_cbp == 6'd0) st_skip_count <= st_skip_count + 1'b1;
                 mb_gap <= 24'd0;
                 // record-to-record interval; the first record's latency from
                 // start (pipeline fill, ~350 cycles) is not an MB period
@@ -473,7 +606,19 @@ module h264_core #(
     // ================================================================ simulation checkers
 `ifdef SIM
     wire [31:0] e_pix, e_s1sp, e_s2sp, e_mb, e_rec3, e_d, e_pk, e_nal, e_rec, e_cbw, e_cxw;
-    wire [31:0] e_lv_mb, e_lv_s3, e_lv_prog, e_lv_frm;
+    wire [31:0] e_lv_mb, e_lv_s3, e_lv_prog, e_lv_frm, e_p1, e_rd, e_wq, e_wd;
+    vr_check #(.W(52), .NAME("core.mb_p")) u_chk_p (
+        .clk(clk), .rst(prst), .valid(p_valid), .ready(p_ready),
+        .data({p_inter, p_forced, p_skip, p_mvx, p_mvy, p_mvdx, p_mvdy, p_slot}), .error(), .n_err(e_p1), .n_xfer());
+    vr_check #(.W(38), .NAME("core.rd_req")) u_chk_rd (
+        .clk(clk), .rst(rst), .valid(rd_req_valid), .ready(rd_req_ready), .data({rd_req_addr, rd_req_len}),
+        .error(), .n_err(e_rd), .n_xfer());
+    vr_check #(.W(38), .NAME("core.wr_req")) u_chk_wq (
+        .clk(clk), .rst(rst), .valid(wr_req_valid), .ready(wr_req_ready), .data({wr_req_addr, wr_req_len}),
+        .error(), .n_err(e_wq), .n_xfer());
+    vr_check #(.W(65), .NAME("core.wr")) u_chk_wd (
+        .clk(clk), .rst(rst), .valid(wr_valid), .ready(wr_ready), .data({wr_data, wr_last}),
+        .error(), .n_err(e_wd), .n_xfer());
     reg  [31:0] e_int;
     vr_check #(.W(34), .NAME("core.pix")) u_chk_pix (
         .clk(clk), .rst(prst), .valid(pix_valid && in_run), .ready(pix_ready),
@@ -487,9 +632,9 @@ module h264_core #(
     vr_check #(.W(57), .NAME("core.mb_s1s2")) u_chk_mb (
         .clk(clk), .rst(prst), .valid(m_valid), .ready(m_ready),
         .data({m_x, m_y, m_i16, m_modes, m_i16m, m_cm, m_qp}), .error(), .n_err(e_mb), .n_xfer());
-    vr_check #(.W(198), .NAME("core.mb_s2s3")) u_chk_rec3 (
+    vr_check #(.W(223), .NAME("core.mb_s2s3")) u_chk_rec3 (
         .clk(clk), .rst(prst), .valid(r_valid), .ready(r_ready),
-        .data({r_kind, r_modes, r_i16m, r_cm, r_cbp, r_tc, r_slot}), .error(), .n_err(e_rec3), .n_xfer());
+        .data({r_kind, r_modes, r_i16m, r_cm, r_cbp, r_tc, r_slot, r_skip, r_mvdx, r_mvdy}), .error(), .n_err(e_rec3), .n_xfer());
     vr_check #(.W(15), .NAME("core.desc")) u_chk_d (
         .clk(clk), .rst(prst), .valid(d_v), .ready(d_r),
         .data({d_slot, d_id, d_kind, d_nc, d_ml}), .error(), .n_err(e_d), .n_xfer());
@@ -500,7 +645,7 @@ module h264_core #(
         .clk(clk), .rst(prst), .valid(nal_valid), .ready(nal_ready),
         .data({nal_data, nal_keep, nal_last}), .error(), .n_err(e_nal), .n_xfer());
     vr_check #(.W(147), .NAME("core.rec")) u_chk_rec (
-        .clk(clk), .rst(prst), .valid(rec_valid), .ready(rec_ready),
+        .clk(clk), .rst(prst), .valid(ip_rec_valid), .ready(ip_rec_ready),
         .data({rec_data, rec_blk, rec_mbx, rec_mby}), .error(), .n_err(e_rec), .n_xfer());
     // one writer per buffer write port
     port_owner_check #(.N(1), .NAME("core.cbuf_wr")) u_chk_cbw (
@@ -536,7 +681,8 @@ module h264_core #(
     assign sim_n_err = e_pix + e_s1sp + e_s2sp + e_mb + e_rec3 + e_d + e_pk + e_nal + e_rec + e_cbw + e_cxw
                        + e_lv_mb + e_lv_s3 + e_lv_prog + e_lv_frm + e_int
                        + u_s1.sim_n_err + u_ip.sim_n_err + u_x.sim_n_err
-                       + e_mbw + e_feed + e_cavlc + e_arb + e_pkr;
+                       + e_mbw + e_feed + e_cavlc + e_arb + e_pkr
+                       + e_p1 + e_rd + e_wq + e_wd + u_win.n_err + u_wr.n_err + u_p.n_err + u_p.u_mvp.n_err;
 `else
     assign sim_n_err = 32'd0;
 `endif

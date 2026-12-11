@@ -60,7 +60,14 @@ module s1_intra #(
     output reg [31:0] mb_i4modes,
     output reg [1:0]  mb_i16mode,
     output reg [1:0]  mb_cmode,
-    output reg [5:0]  mb_qp
+    output reg [5:0]  mb_qp,
+    // Track P (phase 2): the decision costs (valid with mb_valid; the P-MB
+    // decision compares them, docs/h264-pframes.md P4), and whether the
+    // record finally goes out as an inter MB (sampled with the transfer: a
+    // P MB is "not I4x4" in the mode context, 8.3.1.1 -> DC)
+    output     [21:0] mb_cost4,
+    output     [21:0] mb_cost16,
+    input             mb_inter
 );
     function [1:0] bx_of; input [3:0] b; bx_of = {b[2], b[0]}; endfunction
     function [1:0] by_of; input [3:0] b; by_of = {b[3], b[1]}; endfunction
@@ -491,6 +498,8 @@ module s1_intra #(
     reg  [4:0]  db;                 // block in DEC
     reg  [31:0] chm;                // chosen I4x4 modes
     reg  [21:0] cost4, cost16, costc;
+    assign mb_cost4 = cost4;
+    assign mb_cost16 = cost16;
     reg  [1:0]  m16, mc;
     // current block (comb)
     reg  [1:0]  dx, dy, ml, mt, pm, bm;
@@ -608,8 +617,8 @@ module s1_intra #(
                         if (mb_valid && mb_ready) begin
                             mb_valid <= 1'b0;
                             n_g <= n_g + 1'b1;
-                            mctx[cx] <= {!mb_i16, mb_i4modes[31:30], mb_i4modes[29:28], mb_i4modes[23:22], mb_i4modes[21:20]};
-                            lctx <= {!mb_i16, mb_i4modes[31:30], mb_i4modes[27:26], mb_i4modes[15:14], mb_i4modes[11:10]};
+                            mctx[cx] <= {!mb_i16 && !mb_inter, mb_i4modes[31:30], mb_i4modes[29:28], mb_i4modes[23:22], mb_i4modes[21:20]};
+                            lctx <= {!mb_i16 && !mb_inter, mb_i4modes[31:30], mb_i4modes[27:26], mb_i4modes[15:14], mb_i4modes[11:10]};
                             if (cx == f_w - 1'b1) begin
                                 cx <= 7'd0;
                                 cy <= cy + 1'b1;

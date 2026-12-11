@@ -73,7 +73,7 @@ module intra_tb (
         .frm_mbh(frm_mbh), .frm_qp(frm_qp), .sp_valid(sp1_valid), .sp_ready(sp1_ready), .sp_data(sp1_data),
         .cxr_en(cxr1_en), .cxr_addr(cxr1_addr), .cxr_data(cxr1_data), .s2_mbdone(mb_done),
         .mb_valid(m_valid), .mb_ready(m_ready), .mb_x(m_x), .mb_y(m_y), .mb_i16(m_i16),
-        .mb_i4modes(m_modes), .mb_i16mode(m_i16m), .mb_cmode(m_cm), .mb_qp(m_qp));
+        .mb_i4modes(m_modes), .mb_i16mode(m_i16m), .mb_cmode(m_cm), .mb_qp(m_qp), .mb_cost4(), .mb_cost16(), .mb_inter(1'b0));
 
     s2_ipred u_ip (
         .clk(clk), .rst(rst),
@@ -86,7 +86,8 @@ module intra_tb (
         .out_qp(x_qp), .out_i16(x_i16), .out_inter(x_inter),
         .ro_valid(ro_valid), .ro_ready(ro_ready), .ro_data(ro_data), .ro_blk(ro_blk),
         .rec_valid(rec_valid), .rec_ready(rec_ready), .rec_data(rec_data), .rec_blk(rec_blk),
-        .rec_mbx(rec_mbx), .rec_mby(rec_mby), .mb_done(mb_done));
+        .rec_mbx(rec_mbx), .rec_mby(rec_mby), .mb_done(mb_done),
+        .mb_inter(1'b0), .mb_pslot(1'b0), .pb_rd(), .pb_slot(), .pb_row(), .pb_data(128'd0), .pb_free());
 
     s2_xform u_x (
         .clk(clk), .rst(rst),

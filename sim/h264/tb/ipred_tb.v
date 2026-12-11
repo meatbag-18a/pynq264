@@ -62,7 +62,8 @@ module ipred_tb (
         .out_qp(x_qp), .out_i16(x_i16), .out_inter(x_inter),
         .ro_valid(ro_valid), .ro_ready(ro_ready), .ro_data(ro_data), .ro_blk(ro_blk),
         .rec_valid(rec_valid), .rec_ready(rec_ready), .rec_data(rec_data), .rec_blk(rec_blk),
-        .rec_mbx(rec_mbx), .rec_mby(rec_mby), .mb_done());
+        .rec_mbx(rec_mbx), .rec_mby(rec_mby), .mb_done(),
+        .mb_inter(1'b0), .mb_pslot(1'b0), .pb_rd(), .pb_slot(), .pb_row(), .pb_data(128'd0), .pb_free());
 
     s2_xform u_x (
         .clk(clk), .rst(rst),
