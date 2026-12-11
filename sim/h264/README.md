@@ -15,6 +15,10 @@
 | `test_packer.py` | bench `run.py packer`: `h264_pack_arb` + `h264_packer` vs bit writer + `ebsp`, EP corners, syntax-order and free arbitration, throughput |
 | `test_s3.py` | bench `run.py s3`: whole S3 (slice header, MB writer, coefficient feeder, CAVLC, arbiter, packer) on `check_streams.py` pictures, slice NALs byte-exact vs `models/bitstream.py`; `highrate`: cycles/MB and word split at 670–2,000 bits/MB on model-coded pictures (R1b) |
 | `run_variant.py` | runs a bench with toplevel parameters overridden, e.g. `run_variant.py cavlc BUG=1`: deliberately broken variants must fail |
+| `test_p_mvpred.py` | bench `run.py p_mvpred` (Track P, P2): `rtl/h264/p/p_mvpred.v` vs `models/mvpred.py` on picture sequences, rule and `check_pframes.REQUIRED` coverage |
+| `test_p_refwin.py`, `refmem.py` | bench `run.py p_refwin` (P1): window cache / refill `p_refwin.v` and recon writer `p_recwr.v` vs `models/refstore.py`; `refmem.py` is the cocotb memory model of the spec §4.2 channels (random latency, gaps, poison) |
+| `test_p_me.py`, `pseq.py` | bench `run.py p_me` (P3): ME `p_me.v` vs `models/me.py`, evals bit-exact, cycles/MB; `pseq.py` makes model P sequences with the per-MB S1 inputs |
+| `test_p_s1.py` | bench `run.py p_s1` (P2–P4): S1 P path `p_s1.v` (mvpred, ME, decision, MC) with the real window cache and memory model vs `me.encode_p_frame` |
 | `mbstats.py` | Per-MB statistics of a Baseline CAVLC stream (MB bits, header bits, every CAVLC syntax element's length per block): input of the cycle model |
 
 ## Cycle model

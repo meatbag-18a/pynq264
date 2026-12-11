@@ -1,6 +1,8 @@
 # Mode A core, Track P (Phase 6b step 7): P-frame design sketch
 
-Status: **sketch, 2026-12-11**. Refines [h264-core.md](h264-core.md)
+Status: **sketch, 2026-12-11; Track P phase 1 built** (standalone blocks
+and benches, see "As built: Track P phase 1"; phase 2 = integration,
+planned below). Refines [h264-core.md](h264-core.md)
 (approved; §8 decisions D1–D12 stand) for step 7 of
 [phases/06b-hardh264-extensions.md](phases/06b-hardh264-extensions.md)
 (design decision 4: ME). Nothing here reopens a decision there. Models
@@ -417,6 +419,253 @@ process.
   - Moving content needs an MV seed to start from. Decided (user,
     2026-12-11): ±2 refinement is good enough for Phase 6b; a coarse
     search is a later TODO in PLAN.md ("Later TODOs (quality)").
+
+## As built: Track P phase 1 (2026-12-11)
+
+Standalone blocks in `rtl/h264/p/`, each with a cocotb bench (Icarus,
+`sim/h264/run.py <bench>`) and broken variants (`run_variant.py <bench>
+BUG=k`, each must fail). Nothing is instantiated in `h264_core` yet
+(phase 2, below). Even integer MVs, 8 refinement points (U1).
+
+| Block | File | What | Bench |
+|---|---|---|---|
+| MV predictor | `p_mvpred.v` | P2: mvp, P_Skip MV, raw A/B/C, co-located store | `p_mvpred` |
+| Window cache | `p_refwin.v` | P1: refill controller on the §4.2 read channel, luma 24 + chroma 12 BRAM36 banks, aligner | `p_refwin` (+ `p_recwr`) |
+| Recon writer | `p_recwr.v` | P1: S2 recon blocks → 384-B tile writes | `p_refwin` |
+| ME | `p_me.v` | P3: candidates, SAD passes, cost, ring | `p_me` |
+| Decision | `p_pdec.v` | P4: forced skip / intra / P16 | `p_s1` |
+| MC fetch | `p_mc.v` | P4: prediction buffer (2 slots) | `p_s1` |
+| S1 P path | `p_s1.v` | sequencer: mvpred → ME → decision → MC | `p_s1` |
+
+Bench support: `sim/h264/refmem.py` (cocotb memory model of both §4.2
+channels after `refstore.MemModel`: random latency, ≤ 4 outstanding,
+gaps, poison), `sim/h264/pseq.py` (model sequences with the per-MB S1
+inputs and decisions), harnesses `sim/h264/tb/{refwin_tb,me_tb,p_s1_tb}.v`.
+
+### Bench results (Icarus, 2026-12-11)
+| Bench | Volume | Result | Broken variants (all must fail) |
+|---|---|---|---|
+| `p_mvpred` | 1,412 MBs, picture sequences, mb_width 1–8 | mvp, skip MV, A/B/C, co-located exact on every MB; all mvpred branches and all 36 non-slice `check_pframes.REQUIRED` labels hit (min 4) | median tie toward C, skip not zeroed, no C→D, D re-read, single-refIdx dropped: 5/5 fail |
+| `p_refwin` | 1x1 … 9x4 MBs, 2–3 pictures each, fast and slow S1 | 1,971 luma + 1,100 chroma reads exact, 448 written tiles exact, refill order, overwrite and window-resident rules, poison, 0 checker errors | no overwrite rule, early `win_ok`, column-bank rotation, tile valid at first beat: 4/4 fail |
+| `p_me` | 686 MBs of model sequences (1x3 … 11x9, QP 0–51) + directed ties | every evaluated (MV, SAD, cost) in order, best MV/cost, `skip_ok`/skip SAD bit-exact | ties to the later eval, no de-dup, ring clipped: 3/3 fail |
+| `p_s1` | 382 MBs, 276 of them in P pictures (incl. an IDR restart), real `p_refwin` + memory model | inter/intra, MV, mvd, `rec_skip`, forced skip and the 24-row prediction exact on every P MB, MV context from the hardware's own decisions; median 112 cycles per P MB | P-slice mb_type bits omitted, no forced skip, chroma MV not halved: 3/3 fail (mvpred / ME / window variants: their own benches) |
+
+**Cycles** (no stalls): ME go → done mean 72.3, max 82 per MB at 176×144
+(sketch: 30 + 38 = 68; each dependent phase drains window latency 7 + SAD
+4 + sum/cost 3). Whole P path (`p_s1`, mb_go → record, intra costs ready,
+window resident): median 112 (mvpred 5, ME ~72, decision 3, MC 24, hand
+shakes). The sketch's S1 total of 168 assumed ME and intra on one SAD unit
+in series; see the Phase 2 SAD decision.
+
+**Resources** (yosys `synth_xilinx -family xc7`, per block, no P&R; LUT
+= logic LUTs, LUT-RAM counted separately as RAM32M × 4):
+
+| Block | LUT | LUT-RAM | FF | BRAM36 | DSP | Spec §6 estimate |
+|---|---:|---:|---:|---:|---:|---|
+| `p_refwin` (cache, refill, aligner) | 6,270 | 8 | 2,960 | 36 | 13 | aligner + ME control 2,000 LUT / 24 BRAM; chroma 400 LUT / 12 BRAM |
+| `p_recwr` | 300 | | 540 | 4 | 1 | (refstore FIFOs: 2 BRAM36 for both) |
+| `p_me` | 1,210 | 380 | 1,840 | | 1 | (in "ME control") |
+| `p_mvpred` (incl. co-located store) | 420 | | 290 | 4.5 | | (context store) |
+| `p_mc` | 420 | 440 | 210 | | | 400 (chroma MC) |
+| `s1_sad64` (one unit, for the SAD decision) | 1,570 | | 790 | | | 2,000 |
+
+- **The aligner is the big item** (`p_refwin` 6.3k LUT against ~2.4k
+  planned): 4 rows × 24 px through a 12:1 bank rotation and an 8-way byte
+  shift, registered (D9). Area options when the budget is assessed: only
+  even x (4-way shift, v1 never reads odd x), merging the column-bank
+  rotation into the shift, a 12-entry table instead of the 12 `lq · wpl`
+  products (the 13 DSPs).
+- `p_mc` first inferred its prediction buffer as flip-flops (two write
+  ports per bank); rebuilt as single-write-port LUT-RAMs (luma 4 × 8 ×
+  128, Cb and Cr 16 × 64).
+
+### Settled in implementation (deviations from the sketch marked *)
+- **p_mvpred.** As sketched: A register, 1-row store with a registered
+  read, D ← B ← C shift register; at a row start entries 0 and 1 are read
+  in two cycles. Fixed latency 4 (mb_start → pred_valid). The 8.4.1.3.1
+  B = C = A rule is kept (one mux) although provably a no-op.
+  The **co-located store lives in p_mvpred** (it shares the MB address
+  and the read-at-start / write-at-result timing): 18-bit entries {inter,
+  mvx 9 bit, mvy 8 bit} in quarter-pel (±64 × ±32 pel), 2K × 18 per BRAM36,
+  so 4 BRAM36 at 1080p as planned; the MB address is counted inside.
+- **p_refwin.**
+  - * **No refill FIFO**: beats go straight into the cache (`rd_ready` is
+    always 1); the overwrite rule is checked at request time, which is
+    safe because S1 progress only grows. Saves the spec's 4 KB read FIFO.
+  - * **No lead limit** beyond `MAX_OUT` = 4 outstanding tiles and the
+    overwrite rule (the refill may run up to ~2 MB rows ahead; that is
+    what the overwrite rule allows anyway).
+  - Chroma bank address `{line mod 24, word >> 1}` (stride 64, no
+    multiplier; same depth as `refstore.chroma_bank`). Luma address
+    `lq · wpl + word / 3` with a 4 × 7-bit product; /3 as
+    `(v · 171) >> 9` (exact for v < 512).
+  - `win_ok` is a function of registers only, so it refers to the next MB
+    in the cycle after `s1_done`.
+  - Read ports: luma (4 × 16 px, **any** integer x) and chroma (8 px of
+    one line) are independent and usable in the same cycle; fixed latency
+    7 (input reg, divmod/slot, bank address, BRAM, BRAM output reg,
+    row/column-bank rotation, byte shift).
+- **p_recwr.** * **16 MB assembly slots** (6 KB; 4 banks by row mod 4,
+  192 × 64 bit, 32-bit write enables: 4 BRAM36) instead of a 4 KB FIFO
+  behind a tiler: S2 delivers 4×4 blocks of up to two MBs interleaved, so
+  a tile can only be written once all 24 blocks are in. A block is written
+  in one cycle (no S2 back-pressure in steady state), a beat read in one.
+  With the refill FIFO gone the net change is +2 BRAM36 against the
+  spec's 2 for both FIFOs; NSLOT = 4 in LUT-RAM (~350 LUT, 0 BRAM) is the
+  fallback.
+- **p_me.** Candidate stage 3 cycles (to-even, clip, de-dup), then one
+  window read per cycle (4 per MV), source rows and window block to the
+  SAD unit, the 4 totals summed, cost = 16 SAD + λ·bits with
+  se(v) = 2·bitlen(|v|) + 1, strict-less compare in evaluation order.
+  The SAD unit is outside `p_me` (ports) so S1 can choose to share it.
+  The skip MV's SAD is eval 0's whenever `skip_ok`.
+- **p_pdec.** Registered, one cycle; `SKIP_SAD_THR` and `LAMBDA16` as
+  tables. Intra delta bits: I_NxN +4; I_16x16 +2/+4/+2/+2 for m = 0..3.
+- **p_mc.** 4 luma + 16 chroma reads issued in 16 cycles on both ports,
+  done 24 cycles after `go`. The prediction buffer is 2 slots × 24 rows ×
+  128 bit in the S1 source layout (rows 16–23 = {Cr, Cb}), 4 LUT-RAM banks
+  by row mod 4 (a luma result = 4 rows in one cycle).
+- **p_s1.** One FSM; the intra costs may arrive any time after `mb_go`
+  (latched). I pictures: every MB intra at once (keeps the MV and
+  co-located stores consistent). `s1_done` after the MB's last window
+  read (after MC for inter MBs, after the decision for intra MBs).
+
+## Phase 2 integration plan (Track P, written 2026-12-11; not started)
+
+Phase 2 starts once R4's intra core has passed its milestone. It changes
+R4's files, so it is listed here exactly; nothing below is applied yet.
+The phase-1 blocks (`rtl/h264/p/`) are used unchanged.
+
+### 1. `h264_core` ports and frame control
+- **Per-frame fields** (sampled at `start && !busy`, spec §4.4): add
+  `ref_base[31:0]`, `rec_base[31:0]`. `slice_type` = P becomes supported:
+  `err_unsupported` only for values the core cannot code (none left in v1;
+  keep the flag, tie the P case off). `me_ref_pts` / `lambda_sel` stay
+  absent (8 points and `LAMBDA16` are fixed in v1).
+- **§4.2 read channel** (new outputs/inputs): `rd_req_valid`,
+  `rd_req_ready`, `rd_req_addr[31:0]`, `rd_req_len[5:0]`, `rd_valid`,
+  `rd_ready`, `rd_data[63:0]`, `rd_last` → `p_refwin`.
+- **§4.2 write channel**: `wr_req_valid`, `wr_req_ready`,
+  `wr_req_addr[31:0]`, `wr_req_len[5:0]`, `wr_valid`, `wr_ready`,
+  `wr_data[63:0]`, `wr_last` ← `p_recwr`.
+- **`rec_*`**: `s2_ipred`'s recon port now feeds `p_recwr` inside the
+  core. Keep `rec_valid/rec_data/rec_blk/rec_mbx/rec_mby` as a
+  *monitor* output (`rec_valid` = the internal transfer; `rec_ready`
+  removed) so `test_core.py`'s recon checks keep working without
+  back-pressure power over the pipeline. The Verilator `tb.cpp` dumps the
+  recon from the memory model's REF buffer after `done` instead.
+- **`done`** additionally waits for `p_recwr.written == r_nmb` (every
+  write accepted: "all writes acknowledged before done") and
+  `!p_refwin.busy`.
+- **Start sequencing**: `go` pulses `p_refwin.start` only for P pictures
+  and `p_recwr.start` for every picture (an IDR-interval-1 option to skip
+  writes is not needed in v1). `p_s1.frm_start`/`frm_p` with
+  `s1_intra`'s frame command.
+- **Abort** (`prst`): `p_refwin`, `p_recwr` and `p_s1` reset with the
+  pipeline; read data still in flight after an abort must be drained:
+  `p_refwin` keeps `rd_ready` = 1, and an aborted frame is followed by an
+  IDR (no reads), so in-flight beats are discarded by a "drop" counter of
+  outstanding beats (small addition to `p_refwin`: count accepted
+  requests × 48 − received beats, ignore data while `start` has not come;
+  today it flags `rd_valid && !active` as an error).
+- **Status**: `st_skip_count` from `h264_mbwriter` (already counts),
+  add `st_inter_count` (P16 + skip) if the PS wants it (optional).
+
+### 2. S1
+- **`s1_intra`** (R3's module, the one change the sketch allows): export
+  its decision costs as outputs `mb_cost4[21:0]`, `mb_cost16[21:0]`
+  (the existing `cost4`/`cost16` registers, valid with `mb_valid`).
+  `mb_i16mode` is already an output. In P pictures `s1_intra` runs exactly
+  as in I pictures (D4: costs on source, top row from the context store).
+- **`p_s1`** next to `s1_intra`, fed the same source rows: `cur_we` =
+  the luma rows of the S1 row adapter (`s1a_*` FIFO pops of rows 0..15 of
+  each MB, i.e. `s1a_v && s1_sp_ready` with a row counter < 16) — the
+  same 128-bit rows `s1_intra` loads. `mb_go` when both blocks are idle
+  and the MB's luma rows are in (a counter in the core).
+  `ic_valid/ic_cost4/ic_cost16/ic_i16mode` = `s1_intra`'s `mb_valid`
+  (first cycle) and the exported costs.
+- **Record merge** (new, in `h264_core`, ~40 lines): the S1 record to S2
+  and to `h264_coefbuf` is the pair (`s1_intra` record, `p_s1` record);
+  it is offered when both are valid, and both are acknowledged in the
+  same transfer. Fields: `kind` = `p_s1.d_inter ? P16 : (mb_i16 ? I16 :
+  I4)`; intra modes from `s1_intra`; `mv`, `mvd`, `skip` (`rec_skip`),
+  prediction slot from `p_s1`. In I pictures `p_s1` answers intra at once.
+- **SAD unit: needs a plan-level OK.** Spec §2/§6 assume one 64-PE unit
+  shared by intra and ME. Measured: ME 72 cycles per MB on average (82
+  max; every dependent phase drains window latency 7 + SAD 4 + cost 3),
+  `s1_intra` ~88 per MB of which ~41 are its SAD passes and ~17 its
+  decision. Two options:
+  - **(a) recommended: a second `s1_sad64` for `p_me`.** ME and intra run
+    concurrently; S1 per P MB ≈ max(ME, intra) + decision + MC ≈ 115–130
+    cycles (`p_s1` alone: median 112). Cost 1,570 LUT + 790 FF (yosys,
+    above). No change to `s1_intra` beyond the cost export.
+  - **(b) shared unit, phase-gated:** `s1_intra` loads and computes its
+    parameters while the ME runs, and starts its SAD phase only after
+    `p_me`'s `done` (one new input, `sad_go`, gating its SAD-phase start;
+    the SAD input mux selects by phase, results by tag bit). S1 per P MB
+    ≈ 5 + 72 + 41 + 17 + 3 + 24 ≈ 162 cycles: inside the 168 budget with
+    no margin (82-cycle ME MBs exceed it), still inside 1080p60's 204.
+  Per-cycle interleaving of ME and intra passes is not attractive: the ME
+  would need a SAD-slot reservation 8 cycles ahead (window reads cannot
+  wait) and `s1_intra` a per-cycle stall.
+- **MC → S2**: `p_s1`'s prediction buffer read port and `pb_free` go to
+  `s2_ipred`.
+
+### 3. S2 (`s2_ipred`, `s2_xform`)
+- **`s2_ipred` record inputs**: add `mb_inter` and `mb_pslot`. For an
+  inter MB:
+  - prediction of every block = the prediction-buffer rows
+    (`pb_rd/pb_slot/pb_row` → `pb_data` one cycle later, 128-bit rows in
+    the source layout: luma rows 0–15, chroma rows 16–23 as {Cr, Cb});
+    the 32-bit row slice of block (bx, by) is
+    `pb_data[32·bx +: 32]` of row 4·by + r (chroma: 64-bit half by
+    component, then 32-bit by cx). This replaces the intra generator's
+    output mux, at the same pipeline stage (the prediction register).
+  - readiness: no intra dependency (no recon wait, no MB-level
+    parameters); the per-index MB order and slot-ownership rules still
+    apply (`s2_xform`'s chroma-DC input contract and the shared slot
+    use); I16 luma DC path unused, chroma DC used.
+  - `out_inter` = `mb_inter` (today tied 0): `s2_xform` already has the
+    inter path (`in_inter`: rounding f = 1/6, no I16 DC) — it is tested
+    by `test_s2_xform` with `inter=True` blocks.
+  - recon still updates the edge registers and the context store (an
+    intra MB right of / below a P MB predicts from it).
+  - `pb_free` pulses when the inter MB has issued all 24 blocks (the
+    slot's rows are no longer needed).
+  - neighbour mode context for I4x4 mode prediction: an inter neighbour
+    counts as "not I4x4" → DC (8.3.1.1: `dcPredModePredictedFlag` is 0,
+    mode 2 for a non-I4x4 neighbour in a P slice with
+    constrained_intra_pred 0). `s1_intra` must see the same: its
+    row/left mode context gets "DC" for P MBs (a 2-line change in the
+    S1 context update, driven by the merged record's kind).
+- Nothing else changes in `s2_xform`.
+
+### 4. S3 records
+- `h264_coefbuf` FIFO entries gain `kind[1:0]` (2 = P16), `skip`,
+  `mvdx[11:0]`, `mvdy[11:0]` (pushed with the merged record);
+  `r_kind` = the stored kind instead of `h_i16 ? 1 : 0`.
+- `h264_mbwriter`: `slice_p` = the frame's slice type, `rec_skip`,
+  `rec_mvdx/y` from the FIFO (ports exist, tied 0 today). P_Skip (CBP 0
+  and skip) is decided there already (AB10).
+- `h264_slicehdr`: `slice_p` from the frame (port exists).
+
+### 5. Core-level test plan
+1. `test_core.py` gains P pictures: the model is
+   `me.encode_p_frame` (+ `encode_i_frame`) with the S1 record writer of
+   `check_pframes.p_slice_nal`; per frame NAL bytes and recon equal, then
+   ffmpeg decode == recon (the `check_pframes` pattern). The memory model
+   (`refmem.RefMem`, random latency, poison) serves both §4.2 channels;
+   `ref_base/rec_base` ping-pong per `refstore.AddrMap.bases`.
+2. **20-frame smoke** at IDR 10, 3×2 … 11×9 MBs, a few QPs and the
+   `check_pframes --group me` content kinds (static, pans, objects,
+   cuts), random gaps / back-pressure.
+3. **300 frames at small sizes** (64×48 … 352×288, U2) through
+   `sim/hardh264/regress.py --profile new` with `TB_IDR_INTERVAL=10`:
+   Verilator `tb.cpp` (R4's) gets the C++ memory model (poison, random
+   latency, both channels), drives `slice_type`, `idr`, `frame_num`
+   mod 16, `idr_pic_id`, `ref_base/rec_base`, and dumps each frame's
+   recon from the REF buffer.
+4. 1080p: short smoke only (a few frames).
 
 ## Open questions
 
