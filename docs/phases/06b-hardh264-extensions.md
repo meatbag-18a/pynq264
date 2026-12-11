@@ -395,8 +395,10 @@ fixes in with tests before the rework.
   - Details: 06b-results.md, "Steps 8–9 (no P&R)".
 - [ ] Fmax ≥ 100 MHz on the XC7Z020-1 with nextpnr-xilinx
   (`rtl/h264/eval/pnr.sh` adapted).
-  - **Open:** P&R not run (by rule); measured when P&R runs for another
-    reason.
+  - **Open.** First P&R attempt (2026-12-11): flat synthesis and packing
+    done (`TOP=core rtl/h264/eval/pnr.sh`). Placement was stopped by the
+    user's decision at nextpnr's "93 %" LUT report, so Fmax is not
+    measured yet. Details: 06b-results.md, "Step 8: first P&R attempt".
   - yosys depth proxy: `s2_xform` 48 (the `s2_quant` shift/clamp
     stage), every other block ≤ 21. This is the first place to look.
 - [ ] ≤ ~50 % LUTs (≈ 26k), BRAM and DSP use reported. Note whether
@@ -406,7 +408,13 @@ fixes in with tests before the rework.
     (the whole-core flat run's memory precondition did not hold):
     - 27,904 logic LUT (52.5 %) + 3,012 LUT-eq of LUT-RAM/SRL;
     - 20,625 FF, 48 BRAM36, 25 DSP.
-  - nextpnr LUT sites are not measured: no P&R.
+  - nextpnr packed (2026-12-11): 49,968 `SLICE_LUTX` cells, reported as
+    93 %. That is a cell count against 6LUT sites; 16,575 of the cells are
+    LUT1 the packer added for CARRY4 inputs, 11,313 of them on 5LUT
+    halves. Measured in LUT sites, the core takes at most 35,720 (67 %),
+    still over 50 %. 48 BRAM36 (34 %), 25 DSP (11 %), 21,339 FF (20 %).
+    The tool fixes T1/T2 (not applied) are in 06b-results.md, "Step 8:
+    first P&R attempt".
   - **Mode A + B: not in one bitstream, so the two-bitstream fallback
     applies.**
   - Area options with their costs are in 06b-results.md; the user

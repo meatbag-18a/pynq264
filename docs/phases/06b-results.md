@@ -1198,6 +1198,145 @@ the same `-qp`, deblocking on.
   - x264 at other presets;
   - SSIM BD-rate (the SSIM figures are in the tables).
 
+## Step 8: first P&R attempt (2026-12-11)
+
+The whole mode A core went through flat synthesis and nextpnr packing for the
+first time. Placement was stopped by the user's decision (see below), so
+**Fmax is not measured**. The packed design was then analysed for the LUT
+count.
+
+**Flow.** `TOP=core REV=HEAD rtl/h264/eval/pnr.sh`:
+- `h264_core` (RTL at fc310de, including the tuned `p_pdec.v`) in the
+  harness `rtl/h264/eval/h264_core_timing_top.v`. Four 64-bit LFSRs drive
+  every input from flip-flops; all 507 output bits are registered and
+  XOR-reduced to two pins.
+- `synth_xilinx -flatten -abc9`, then nextpnr-xilinx (himbaechel) with a
+  10 ns clock (`pynq_z1_core_timing.xdc`).
+- `STAGE=pack` stops after packing and runs `rtl/h264/eval/lut_sites.py`.
+- One yosys bug had to be avoided: its DSP packer asserts
+  (`xilinx_dsp.cc:400`) when it absorbs a flip-flop with a nonzero init
+  value. The harness LFSRs feed `mb_width * mb_height` directly, so they no
+  longer have init values.
+
+**Runs** (nice 19, one at a time):
+
+| step | wall | peak RSS | result |
+|---|---:|---:|---|
+| yosys flat synthesis | 251 s | 1,058 MB | done |
+| nextpnr, 100 MHz | 1,356 s | 1,046 MB | stopped (SIGTERM) during simulated-annealing refinement |
+| nextpnr `--pack-only` | 11 s | 671 MB | done |
+
+**Placement.** HeAP took 903 s, 857 s of it in strict legalisation. The
+run was stopped at about 09:20 by the user's decision: at "93 %" LUT
+use it was unlikely to finish. Fmax and the critical paths are still open.
+
+### Resources
+
+| | yosys per-block sum (no P&R) | yosys flat (core + harness) | harness alone | nextpnr packed |
+|---|---:|---:|---:|---:|
+| logic LUT (LUT1–6) | 27,904 | 27,599 + 455 INV | 187 | see below |
+| LUT-RAM/SRL (LUT-eq.) | 3,012 | 2,994 | 0 | 2,946 sites (5,630 cells) |
+| FF | 20,625 | 21,339 | 864 | 21,339 (20 %) |
+| CARRY4 | 2,915 | 2,903 | 0 | 2,973 (22 %) |
+| BRAM36 | 48 | 47 + 2 × RAMB18 | 0 | 48 (34 %) |
+| DSP48E1 | 25 | 25 | 0 | 25 (11 %) |
+| nextpnr `SLICE_LUTX` | | | | **49,968 / 53,200 (93 %)** |
+| LUT sites, upper bound (`lut_sites.py`) | | | | **35,720 (67.1 %)** |
+
+The harness costs 187 LUTs and 864 FFs. It has no carry chains, so none of
+the LUT1 cells below come from it.
+
+### Why nextpnr reports 93 %: 16,575 LUT1 cells
+
+yosys produced 32 LUT1 and 455 INV. nextpnr's packer adds the rest.
+
+| LUT1 cause | cells | LUT sites taken |
+|---|---:|---:|
+| CARRY4 **DI** feed-through (`pack_carry.cc`) | 11,313 | **0**: the 5LUT half of the carry position, whose 6LUT holds S |
+| CARRY4 **S** feed-through | 4,691 | 4,691 |
+| inverters (yosys INV → LUT1) | 467 | (in yosys's count already) |
+| carry zero feeds, LUT1 buffers, MUXF7 feeds | 104 | ~100 |
+
+Drivers of the feed-through inputs:
+- **DI:** a constant 0 (4,538: incrementers, S = a, DI = 0), an FF
+  (2,562), another CARRY4 (1,036), a LUT that has other loads (2,471).
+- **S:** a constant 0 (1,618) or 1 (239), an FF (1,054), a 6-input LUT
+  (1,025), a LUT5 with other loads (400), a CARRY4 (236), a DSP (108).
+
+**1. Counting artefact (most of the 93 %).** In
+`print_utilisation` and in `check_part_limits` (`part_resources.cc`), nextpnr
+counts every `SLICE_LUTX` *cell*. The denominator, though, counts only 6LUT
+bels: `getBelHidden` hides the 5LUT halves. So two cells that share one site
+count twice:
+- the 11,370 LUTs on a carry's DI (5LUT);
+- the second `RAMD32` of each pair (2,636).
+
+Counting sites instead gives at most **35,720 LUT sites (67 %)**:
+- 11,682 used carry positions, each one site (S on the 6LUT, DI on the
+  5LUT);
+- 21,044 logic LUTs outside the carry chains;
+- 2,946 LUT-RAM sites;
+- 48 SRL.
+
+It is an upper bound because it assumes no two independent LUTs share a
+site. The packer only pairs LUT6_2 halves, so it is probably close.
+
+The same artefact explains the old core's "1.6 × sites per logic LUT" (step
+8 above). The pessimistic 45–49k estimate there should be read as ≈ 36k.
+
+**`check_part_limits` must be fixed before the platform is added.** It calls
+`log_error` once the cell count passes 53,200. The core alone is at 49,968
+cells, so mode A plus the platform (+9–13k LUT) would be refused at pack time,
+even though it needs only ~45–49k sites.
+
+**2. Real overhead: S route-throughs, 4,691 sites (8.8 %).** On silicon,
+a carry's S input comes only from its position's O6, so a LUT is needed
+whenever S is not the output of a ≤ 5-input, single-load LUT. Vivado needs
+the same route-through LUT for the FF-, DSP- and CARRY4-driven S inputs
+(~1.4k) and for constant S. Two parts could be recovered:
+- The **~1.4k S inputs driven by a LUT6 or a multi-load LUT5.** The packer
+  limits the S LUT to 5 inputs, so that it shares the site's 5 inputs with
+  the DI LUT. The DI input can instead come from the site's AX–DX bypass pin
+  (the `xCY0` mux). Then the DI feed-through goes away and the S LUT may be
+  a full LUT6.
+- The **1,857 constant-S positions** (S = 0 or 1). These come from how
+  yosys maps the carries (carry-out and extension bits), not from nextpnr.
+  Not investigated further.
+
+**No option avoids it.** No `--vopt` option touches carry packing; the
+available ones are fasm, xdc, placement, delay-matrix, hold-fix, replicate,
+pre-placement, pr-window, clock-tree, bram-place and place-metrics. On the
+yosys side, `-nocarry` would replace every CARRY4 with LUT logic, which is
+worse, and `-abc9` does not change the carry mapping.
+
+### Tool fixes (not applied: pinned submodule; the user decides)
+
+| # | change | where | size | effect |
+|---|---|---|---|---|
+| T1 | Count LUT *sites*: in `check_part_limits`, leave out cells constrained to a 5LUT bel (carry DI feeds, LUT6_2 O5 halves, the second RAMD32 of each pair). In `print_utilisation`, or a xilinx-specific log line, after placement count positions with a 6LUT or 5LUT bound. | `himbaechel/uarch/xilinx/part_resources.cc`, `common/kernel/design_utils.cc` (or a uarch hook) | ~30–50 lines | Report says ~67 % instead of 93 %. **Needed so that mode A + platform is not refused** at > 53,200 cells. No change to the netlist. |
+| T2 | Carry DI from the AX–DX bypass instead of a 5LUT feed-through, when the bypass pin is free (not used by an FF's bypass input). Then the S LUT may have 6 inputs: move or duplicate it into the site. | `pack_carry.cc` (feed-through choice), `fasm.cc` (`ACY0`… mux bits), `xilinx_place.cc` (site validity: AX shared with the AFF bypass) | ~150–250 lines, plus a hardware check | −11.3k cells (counting), up to −1.4k sites (~2.7 %). Also removes a LUT delay from every DI path. |
+
+### Verdict on area
+
+- **The area problem is mostly the RTL; the tool adds ~9 %.**
+  - Measured in sites, the core is ~35.7k LUT sites (67 %), against the
+    ~50 % target (26.6k).
+  - yosys's own count is already 30.6k LUT-eq (58 %). The rest is the
+    4.7k S route-throughs, of which at most ~1.4k could be recovered by T2.
+- **Mode A + platform** (9–13k LUT): ~45–49k sites (84–92 %). It needs T1
+  in any case, plus the RTL area options above (A1, then A2/A3, ~3k
+  LUT-eq). Those are being applied separately.
+- **Timing caveat for the next P&R:** every carry chain currently has a
+  feed-through LUT on its DI inputs and on 4.7k of its S inputs. Each adds
+  a LUT delay plus routing to the paths into the carry chains.
+
+### Open
+
+- Fmax and the critical paths. The next P&R comes after the area changes
+  (and T1/T2 if the user wants them). The suspected worst path is still the
+  `s2_quant` Qe stage (shift → clamp → negate, depth 48).
+- No RTL timing fix has been made.
+
 ## P-mode decision tuning (2026-12-11)
 
 The P4 decision has two tuning knobs: the forced-skip threshold
