@@ -89,8 +89,8 @@ per-tile check that the write has committed; that is not planned.
   padding nor clamping.
 - The picture is the **coded** 1920 × 1088. The 8 padding lines of MB row
   67 are valid reference data, because the decoder uses them too.
-- **Edge clamping (later option, not v1; spec §1 says out-of-picture MVs
-  are not searched).** 8.4.2.2.1/8.4.2.2.2 clip reference coordinates to
+- **Edge clamping (later option, not v1; a choice of this sketch, not of
+  the spec: v1 does not search out-of-picture MVs).** 8.4.2.2.1/8.4.2.2.2 clip reference coordinates to
   the picture. The aligner would do this as follows:
   - clamp each of the 4 line indices;
   - replicated lines all map to line 0 or line H−1, so the distinct lines
@@ -396,7 +396,8 @@ out and on both reference-store channels.
    `me_ref_pts` setting.
 10. The MV context lives in S1's own row store with the B/C/D shift
     register; A is in registers.
-11. There is no picture-edge clamping in v1 (spec §1).
+11. There is no picture-edge clamping in v1 (settled here; the spec is
+    silent on it).
     - At very small sizes most MBs are edge MBs, and motion toward an
       edge then falls back to intra (seen in the self-test).
     - At 1080p, 4.6 % of MBs are edge MBs.
