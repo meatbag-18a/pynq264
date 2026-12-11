@@ -124,9 +124,20 @@ hardh264, rather than run several slice-parallel intra-only cores.
 ## Steps
 
 ### 1. Test infrastructure (≈ 1 week)
-- [ ] Regression runner over the corpus (`build/corpus/`) and the synthetic
+- [x] Regression runner over the corpus (`build/corpus/`) and the synthetic
   set, all QPs 0–51, with conformance (decoder == reconstruction, every
   frame, P frames included) as a hard failure.
+  - `sim/hardh264/regress.py` (9b4e457): `--quick` (54 cases, all 52 QPs
+    over the 8 `*_6b` sources at small sizes + two 1080p extremes) and
+    `--full` (8 × 52 × 10 frames at 1080p, ~15.7 h on a free machine;
+    user-started only). `--ab OTHER_TB` compares streams, recon and
+    `FRAME` lines. Profiles `old` (skip_loop_filter decode) and `new`
+    (plain decode, IDR interval via `TB_IDR_INTERVAL`).
+  - Old core, quick mode: **54/54 pass** (763 s on a loaded VM).
+    Injected faults (stream byte, recon, hang, dropped/extra frame, A/B
+    drift) are all reported as FAIL.
+  - Still to do for P frames: `h264hdr.py --num-ref-frames 1
+    --deblocking-off` (R1) and `TB_IDR_INTERVAL` in the new core's bench.
 - [ ] Stress mode in the Verilator bench (`sim/hardh264/stress.py`,
   `tb.cpp` `TB_GAP_MAX`/`TB_QP_RANDOM`; for the current core output
   back-pressure does not apply, since it has no output handshake):
