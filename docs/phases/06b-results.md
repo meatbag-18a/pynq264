@@ -1529,6 +1529,48 @@ logic levels cut, and the placement needs to be less congested.
    (`--placer-heap-congestion-spread`) is a candidate option to try. That
    is not a seed sweep.
 
+### Run 3 (T2 binary, same netlist) (2026-12-11)
+
+An A/B of run 2 with only nextpnr changed:
+- the T2 fork, `carry-di-bypass` f29e8ae, sha256 `b8e4f39e…2c85e6f4d06`;
+- run 2's `top.json` unchanged, the same seed 1, XDC, chipdb and options;
+- no memory guard, nice 19.
+
+Output is in `build/h264/pnr_core_t2/`. The first start, under the guard,
+was restarted after 20 s.
+
+**Packing:**
+- 10,293 carry DI inputs come from the bypass pins;
+- 1,102 S LUTs were moved into the carry site and 176 duplicated (run 2:
+  922 and 162);
+- LUT1 cells: 5,039 (run 2: 16,575);
+- `SLICE_LUTX` cells: **38,446 / 53,200 (72 %)** (run 2: 49,968, 93 %).
+
+LUT sites after placement were not measured, because the run was stopped
+before it wrote the design.
+
+**Placement:**
+- HeAP took 2,861 s, 2,790 s of it in strict legalisation (run 2: 1,281 s).
+  The VM was busier, with RTL benches running alongside.
+- SA took 437 s.
+- **Post-placement estimate 52.94 MHz** (run 2: 57.65).
+- Worst slack −8.9 ns (run 2: −7.35). A new cluster of about 168 endpoints
+  lies at −7.0 to −8.0 ns. Below −0.6 ns there are about 3,000–4,500
+  endpoints (run 2: ~2,600–3,700).
+
+**Routing:**
+- router2 iteration 1: 75,935 overused wires (run 2: 69,465).
+- The user stopped the run at 12:04 right after that iteration, 3,830 s
+  wall, peak RSS 1,646 MB.
+
+**Conclusion (user's verdict).** T2 cuts the cell count by 11.5k and makes
+the utilisation report honest. On this netlist it does **not** improve
+timing or congestion: the post-placement Fmax is 4.7 MHz lower and the
+first-iteration overuse is 9 % higher. It is not the high-leverage fix. The
+timing work stays with the RTL fixes in run 2's list, plus the congestion.
+A separate analysis of the new −7 ns cluster and of the congestion uses
+this run's `place_metrics.txt` and `place_hops.txt`.
+
 ### Open
 
 - Fmax ≥ 100 MHz: **not met** (post-placement estimate 57.65 MHz; routing
