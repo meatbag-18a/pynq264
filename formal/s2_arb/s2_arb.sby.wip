@@ -1,0 +1,33 @@
+# WORK IN PROGRESS (unfinished, see formal/README.md). Named .sby.wip so
+# formal/run.sh (formal/*/*.sby) skips it. Run: sby -f s2_arb.sby.wip prove
+# S2 quantiser port arbiter (rtl/h264/s2/s2_qarb.v) in the abstract
+# requester harness s2_arb_fv.v (Phase 6b; docs/h264-core.md section 5).
+#   prove        k-induction: one-hot grant, grant only to a requester, grant
+#                held to the end of the transaction, writes only from the
+#                owner, bounded response (AC and DC)
+#   cover        AC -> DC -> AC handoffs, both chroma DC units contending
+#   prove_broken the bench's S2_BROKEN_ARB variant (grant not held); must FAIL
+[tasks]
+prove
+cover
+prove_broken prove
+
+[options]
+prove: mode prove
+prove: depth 18
+cover: mode cover
+cover: depth 40
+prove_broken: expect fail
+
+[engines]
+smtbmc z3
+
+[script]
+prove_broken: read -define S2_BROKEN_ARB
+read -formal s2_qarb.v
+read -formal s2_arb_fv.v
+prep -top s2_arb_fv
+
+[files]
+../../rtl/h264/s2/s2_qarb.v
+s2_arb_fv.v

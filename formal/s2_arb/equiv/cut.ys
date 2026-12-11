@@ -1,0 +1,37 @@
+# s2_xform before (gold) vs after (gate) the s2_qarb extraction, with the
+# unchanged submodules cut: their instances are deleted, the nets into them
+# become compared outputs and the nets out of them shared free inputs.
+# Run through run.sh. Proves in ~1 min.
+read_verilog -Igold gold/s2/s2_xform.v gold/s2/s2_fwd.v gold/s2/s2_quant.v gold/s2/s2_ldc.v gold/s2/s2_cdc.v gold/s2/s2_fifo.v gold/s2/s2_inv.v
+blackbox s2_fwd s2_quant s2_ldc s2_cdc s2_fifo s2_inv
+hierarchy -top s2_xform
+proc; opt_clean
+select -set bb t:s2_fwd t:s2_quant t:s2_ldc t:s2_cdc t:s2_fifo t:s2_inv
+expose @bb %ci1 w:* %i
+expose -input @bb %co1 w:* %i
+delete @bb
+opt_clean
+rename s2_xform gold
+design -stash gold
+read_verilog -Igate gate/s2/s2_xform.v gate/s2/s2_qarb.v gate/s2/s2_fwd.v gate/s2/s2_quant.v gate/s2/s2_ldc.v gate/s2/s2_cdc.v gate/s2/s2_fifo.v gate/s2/s2_inv.v
+blackbox s2_fwd s2_quant s2_ldc s2_cdc s2_fifo s2_inv
+hierarchy -top s2_xform
+proc; flatten; opt_clean
+select -set bb t:s2_fwd t:s2_quant t:s2_ldc t:s2_cdc t:s2_fifo t:s2_inv
+expose @bb %ci1 w:* %i
+expose -input @bb %co1 w:* %i
+delete @bb
+opt_clean
+rename s2_xform gate
+design -stash gate
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+equiv_struct
+equiv_simple -seq 3
+equiv_induct -seq 3
+equiv_struct
+equiv_simple -seq 3
+equiv_induct -seq 3
+equiv_status -assert

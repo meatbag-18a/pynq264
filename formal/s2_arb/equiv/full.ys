@@ -1,0 +1,20 @@
+# s2_xform before (gold) vs after (gate) the s2_qarb extraction, whole datapath
+# flattened. Run through run.sh. Did not converge in ~30 min on the shared
+# 2-vCPU VM (equiv_simple over ~10k $equiv cells); see formal/README.md.
+read_verilog -Igold gold/s2/s2_xform.v gold/s2/s2_fwd.v gold/s2/s2_quant.v gold/s2/s2_ldc.v gold/s2/s2_cdc.v gold/s2/s2_fifo.v gold/s2/s2_inv.v
+prep -flatten -top s2_xform
+rename s2_xform gold
+design -stash gold
+read_verilog -Igate gate/s2/s2_xform.v gate/s2/s2_qarb.v gate/s2/s2_fwd.v gate/s2/s2_quant.v gate/s2/s2_ldc.v gate/s2/s2_cdc.v gate/s2/s2_fifo.v gate/s2/s2_inv.v
+prep -flatten -top s2_xform
+rename s2_xform gate
+design -stash gate
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+memory_map; opt -fast
+equiv_make gold gate equiv
+hierarchy -top equiv
+equiv_struct
+equiv_simple -seq 2
+equiv_induct -seq 2
+equiv_status -assert
