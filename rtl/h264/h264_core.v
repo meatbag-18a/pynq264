@@ -108,7 +108,7 @@ module h264_core #(
     output reg [15:0]  st_skip_count,
     output reg [15:0]  st_intra_count,
     output reg [31:0]  st_cycles,
-    output reg [23:0]  st_max_mb_cycles,
+    output reg [23:0]  st_max_mb_cycles,   // max cycles between consecutive MB records into S3
     output reg         st_dropped,
     output reg         err_framing,
     output reg         err_watchdog,
@@ -460,7 +460,9 @@ module h264_core #(
                 st_mb_count <= st_mb_count + 1'b1;
                 st_intra_count <= st_intra_count + 1'b1;
                 mb_gap <= 24'd0;
-                if (mb_gap > st_max_mb_cycles) st_max_mb_cycles <= mb_gap;
+                // record-to-record interval; the first record's latency from
+                // start (pipeline fill, ~350 cycles) is not an MB period
+                if (st_mb_count != 16'd0 && mb_gap + 1'b1 > st_max_mb_cycles) st_max_mb_cycles <= mb_gap + 1'b1;
             end else if (mb_gap != 24'hffffff)
                 mb_gap <= mb_gap + 1'b1;
             if (progress) wd_cnt <= 24'd0;
