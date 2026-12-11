@@ -768,7 +768,10 @@ orchestrator, which took the recommendation.
     but the core is built for 1080p60 headroom** (user: "I insist on
     1080p60"): K = 2 (D11), input via DDR (D8). 75 MHz (306 cycles/MB at
     1080p30) is kept only as a fallback note, not a plan. The 1080p60
-    check is §3.8.
+    check is §3.8. **Update (user, 2026-12-11):** the clock is not fixed at
+    100 MHz; the core must close timing at whatever clock suffices for
+    1080p60: 489,600 MB/s × worst per-frame cycles/MB at 1080p60 / 240 Mb/s
+    (≈ 185 → ≈ 91 MHz with the as-built cycles).
 11. **D11 — K = 2 levels per cycle in the new CAVLC** (user: "if it's not
     too much harder"). Two chained suffixLength updates per cycle, ~300
     LUT more than K = 1; bitstream path 155 vs 241 cycles/MB at 1,100

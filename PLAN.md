@@ -81,8 +81,9 @@ Revision history:
   bits/MB for I and P pictures, ≤ 204 up to ~2,400 bits/MB (1080p60
   headroom); conformant on the corpus (decoder == reconstruction, every
   frame). yosys after the area pass: ~27.5k logic LUT + ~1.7k LUT-eq
-  LUT-RAM, ~21k FF, ~56 BRAM36, 25 DSP. **Timing closure at 100 MHz is in
-  progress** (first P&R: 57.65 MHz after placement, routing congested).
+  LUT-RAM, ~21k FF, ~56 BRAM36, 25 DSP. **Timing closure is in progress**;
+  the target is the clock sufficient for 1080p60 (≈ 91 MHz with today's
+  cycles; first P&R: 57.65 MHz after placement, routing congested).
 
 ### Pipeline (1080p30)
 1. **Frame-rate selection:** inputs ≤ 30 fps are encoded every frame. 50 or
@@ -194,8 +195,9 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   these rest on the cocotb benches with protocol checkers and
   broken-variant tests. **Not a Phase 6b exit criterion** (user,
   2026-12-11).
-- **Long randomised stress of the new core** (Phase 6b exit item "no hang
-  in ≥ 10⁸ macroblocks"; user, 2026-12-11: TODO list). `regress.py` /
+- **Long randomised stress of the new core** ("no hang in ≥ 10⁸
+  macroblocks"; user, 2026-12-11: TODO list, not a Phase 6b exit
+  criterion). `regress.py` /
   `tb_core` with random gaps, NAL back-pressure and slow memory, random
   QP, I and P frames; multi-hour, so run on a quiet machine.
 
@@ -592,14 +594,18 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   rate change mid-recording starts a new file (`name-2.mkv`, …); a video
   stream, when present, is copied into the MKV.
 
-- Mode A core size (2026-12-11, user): the "≤ ~50 % of the LUTs" limit
-  for the one-core decision above is **relaxed**. It was a proxy for
-  "small enough to place and route"; the real goal is that the core fits
-  and closes timing at 100 MHz on the XC7Z020-1.
+- Mode A core size and clock (2026-12-11, user): the "≤ ~50 % of the
+  LUTs" limit for the one-core decision above is **relaxed**. It was a
+  proxy for "small enough to place and route". The real goal is that the
+  core fits and closes timing at **whatever clock is sufficient for
+  1080p60**, not 100 MHz per se: 489,600 MB/s × the worst per-frame
+  cycles/MB at 1080p60 / 240 Mb/s (≈ 185 today, so ≈ 91 MHz; recomputed
+  as the RTL changes).
 - Mode A + mode B (2026-12-11): **two bitstreams**; mode B (JPEG-LS) is
   parked for now (user).
 - Phase 6b exit (2026-12-11, user): formal proofs of the arbiters and
-  schedulers are **not** an exit criterion (TODO list); the long stress
-  run, odd MVs and the coarse search are on the TODO list too.
+  schedulers and the ≥ 10⁸-macroblock stress run are **not** exit
+  criteria (TODO list); odd MVs and the coarse search are on the TODO
+  list too.
 
 No open questions at the moment.

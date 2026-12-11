@@ -7,8 +7,9 @@ CLK2/MB, with upstream bugs; see [06-results.md](06-results.md) and
   held-back hardh264 inter component, with a somewhat larger search;
 - **Intra 16×16** and the matching chroma modes;
 - **one core that encodes 1080p30 by itself**, one slice per frame, that
-  fits and closes timing at 100 MHz (the earlier "up to ~50 % of the
-  LUTs" is relaxed: user, 2026-12-11);
+  fits and closes timing at a clock fast enough for **1080p60** (the
+  earlier "up to ~50 % of the LUTs" and the fixed 100 MHz are relaxed:
+  user, 2026-12-11; see step 8);
 - **all upstream bugs fixed, and no deadlock possible.**
 
 Still simulation first: everything is verified in Verilator/GHDL against
@@ -394,7 +395,14 @@ fixes in with tests before the rework.
   - ≤ 204 (60p) holds up to ~2,400 bits/MB.
   - P pictures cost the same cycles as I pictures at equal bits/MB.
   - Details: 06b-results.md, "Steps 8–9 (no P&R)".
-- [ ] Fmax ≥ 100 MHz on the XC7Z020-1 with nextpnr-xilinx
+- [ ] Fmax sufficient for **1080p60** on the XC7Z020-1 with nextpnr-xilinx
+  (user, 2026-12-11; was "≥ 100 MHz"). Required clock = 489,600 MB/s ×
+  the worst per-frame cycles/MB at 1080p60, 240 Mb/s, IDR 10 (every frame
+  finishes in 1/60 s, one input buffer). With the measured cycles (I
+  frames up to ~2,100 bits/MB ≈ 185 cycles/MB after A2) that is
+  **≈ 91 MHz**; recompute from measured cycles whenever the RTL changes.
+  (Averaging over the GOP via the DDR input buffer would lower it towards
+  ~65 MHz, but that is not assumed.)
   (`rtl/h264/eval/pnr.sh` adapted).
   - **Open.** First P&R attempt (2026-12-11): flat synthesis and packing
     done (`TOP=core rtl/h264/eval/pnr.sh`). Placement was stopped by the
@@ -454,20 +462,22 @@ fixes in with tests before the rework.
     yet.
 
 ## Exit criteria
-- One core encodes 1080p30 in simulation at ≤ 370 cycles/MB (≥ 100 MHz),
+- One core encodes 1080p30 in simulation at ≤ 370 cycles/MB, and its
+  cycles/MB at 1080p60 / 240 Mb/s fit the clock it closes timing at
+  (1080p60 capable; user 2026-12-11),
   one slice per frame, IDR every 10, P frames with P_Skip/P_16x16 (even
   integer MVs suffice) and Intra 4×4/16×16.
 - Every stream in the regression decodes in ffmpeg with no warnings, and
   the decoder output equals the encoder reconstruction for every frame.
   Long sequences (300 frames, IDR 10) at small sizes; 1080p as short
   smoke runs.
-- **No hang in ≥ 10⁸ macroblocks** of randomised stress with random
-  back-pressure (on the PLAN.md TODO list, 2026-12-11). All `repro.sh`
-  cases report ok. (Formal proofs of the scheduler/arbiters: no longer an
-  exit criterion, PLAN.md TODO list; user 2026-12-11.)
-- Synthesis + place-and-route for the XC7Z020-1 at ≥ 100 MHz; the design
-  fits the device (the "≤ ~50 % of the LUTs" target is relaxed, user
-  2026-12-11).
+- All `repro.sh` cases report ok. (No longer exit criteria, PLAN.md TODO
+  list, user 2026-12-11: the ≥ 10⁸-macroblock randomised stress run and the
+  formal proofs of the scheduler/arbiters.)
+- Synthesis + place-and-route for the XC7Z020-1 that fits the device and
+  closes timing at a clock sufficient for 1080p60 (step 8: ≈ 91 MHz with
+  today's cycles; the fixed 100 MHz and the "≤ ~50 % of the LUTs" target
+  are relaxed, user 2026-12-11).
 - Quality versus x264 Baseline recorded on the corpus.
 
 **Rough total: 20–30 weeks of focused work.** Steps 2 and 3 can overlap;
