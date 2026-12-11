@@ -289,13 +289,28 @@ fixes in with tests before the rework.
   pairing) all fail.
 
 ### 6. Intra prediction and mode decision (≈ 3–4 weeks)
-- [ ] Intra 4×4 (V, H, DC as now), on the new loop: the serial dependency
+- [x] Intra 4×4 (V, H, DC as now), on the new loop: the serial dependency
   between 4×4 blocks dominates the I4x4 cycle count. Budget about 16 ×
   (4 + loop latency) cycles.
-- [ ] Intra 16×16: vertical, horizontal, DC and plane.
-- [ ] Chroma: DC, horizontal, vertical, plane.
-- [ ] Mode decision I4x4 vs I16x16: SATD (Hadamard) or SAD cost plus a
-  λ·bits estimate.
+  - `rtl/h264/s2/s2_ipred.v` (5064f7f): predictor + wavefront issue
+    scheduler; adds 3 cycles, **total L = 18** (limit ~22).
+    **159 cycles/MB** (spec ~145 at L = 18): MBs don't overlap at the
+    boundary yet (needs two issuing-MB contexts).
+- [x] Intra 16×16: vertical, horizontal, DC and plane. **164 cycles/MB**
+  (spec 102): `s2_inv` reconstructs the right-column blocks last, so the
+  next MB's I16/chroma prediction waits (fix: right column first).
+- [x] Chroma: DC, horizontal, vertical, plane.
+- [x] Mode decision I4x4 vs I16x16: SATD (Hadamard) or SAD cost plus a
+  λ·bits estimate. SAD + λ·bits (D3), on source pixels in S1 (D4):
+  `rtl/h264/s1/s1_intra.v`, `s1_sad64.v` (4e22ae0); λ = √(0.85·2^((QP−12)/3)),
+  Q4. S1 ~88 cycles/MB.
+  - Checks: model `sim/h264/models/intra.py` (6ba0773) decodes exactly in
+    ffmpeg on 2,992 MBs (QP 0–51, every mode at edges/corners/interior);
+    RTL benches `s2_ipred` 5/5 and `intra` 4/4 (S1 → S2, records and
+    costs bit-exact to the model, 42 RTL-built streams decode exactly);
+    five broken variants caught (`ipred_broken.py`).
+  - yosys: s2_ipred ~3.7k LUT, s1_intra + SAD ~11.3k LUT (~3× the spec's
+    estimates; no P&R yet).
 - [ ] Stretch: the 6 diagonal Intra 4×4 modes.
 
 ### 7. P frames (≈ 6–10 weeks)
