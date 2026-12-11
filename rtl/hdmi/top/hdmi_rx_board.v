@@ -1,0 +1,219 @@
+// Phase 2 / Phase 3 board design for the PYNQ-Z1, PL only (loaded over
+// JTAG; the PS is not used).
+//   PASSTHROUGH = 0 (Phase 2): HDMI IN is received, aligned and decoded;
+//     the decoded pixels are re-encoded as DVI on HDMI OUT (visual check,
+//     not bit-exact).
+//   PASSTHROUGH = 1 (Phase 3): symbol-level repeater, HDMI IN -> HDMI OUT
+//     bit-exact (data islands included); the decoded capture tap feeds
+//     only a frame CRC / island counter for the status register.
+// Status and control over JTAG (BSCANE2 USER1, 512 bits; see
+// sw/jtag/hdmi_status.py for the field map), LEDs, buttons.
+//   LED0 RX clock MMCM locked   LED1 all three lanes locked
+//   LED2 deskew locked          LED3 on = no symbol errors in the last
+//                                    second, blinking = errors
+//   LD4 green: HDMI (data islands seen), LD4 blue: sysclk heartbeat,
+//   LD5 red: HDMI OUT HPD pin level (raw)
+//   BTN0 re-scan eyes   BTN1 clear error counters
+//   BTN2 drop source HPD for 200 ms (source re-reads the EDID)
+module hdmi_rx_board #(
+	parameter integer PASSTHROUGH = 0,
+	parameter integer P720        = 0
+) (
+	input  wire       sysclk,
+	input  wire       hdmi_in_clk_p, hdmi_in_clk_n,
+	input  wire [2:0] hdmi_in_data_p, hdmi_in_data_n,
+	output wire       hdmi_in_hpd,
+	inout  wire       hdmi_in_scl,
+	inout  wire       hdmi_in_sda,
+	input  wire       hdmi_out_hpd,
+	output wire       hdmi_out_clk_p, hdmi_out_clk_n,
+	output wire [2:0] hdmi_out_data_p, hdmi_out_data_n,
+	input  wire [3:0] btn,
+	output wire [3:0] led,
+	output wire [5:0] rgb
+);
+	// ---------------- system clock domain (125 MHz)
+	wire c200_u, c200, l200;
+	xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(1), .MULT_F(8.0), .DIV0_F(5.0), .DIV1(8), .DIV2(8))
+		msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(), .clk2(), .locked(l200));
+	xil_bufg b200 (.i(c200_u), .o(c200));
+	wire idc_rdy;
+	xil_idelayctrl idc (.refclk(c200), .rst(~l200), .rdy(idc_rdy));
+
+	// ---------------- receive PHY + recovered clocks
+	wire rx5, rx1, rx_locked;
+	reg  mmcm_rst = 1'b1;
+	wire rx_rst;
+	wire [2:0]  dly_ld;
+	wire [14:0] dly_tap;
+	wire [9:0]  raw0, raw1, raw2;
+	hdmi_rx_phy #(.P720(P720)) rxp (.clk_p(hdmi_in_clk_p), .clk_n(hdmi_in_clk_n), .d_p(hdmi_in_data_p),
+		.d_n(hdmi_in_data_n), .mmcm_rst(mmcm_rst), .clk_x5(rx5), .clk_x1(rx1), .locked(rx_locked),
+		.rst(rx_rst), .dly_ld(dly_ld), .dly_tap(dly_tap), .raw0(raw0), .raw1(raw1), .raw2(raw2));
+	reset_sync rrs (.clk(rx1), .arst(~rx_locked | ~idc_rdy), .rst(rx_rst));
+
+	// MMCM watchdog: while unlocked, pulse its reset (1 us every 10 ms) so
+	// it re-acquires after the TMDS clock stops and returns.
+	wire rx_locked_s;
+	sync_bits sl (.clk(sysclk), .d(rx_locked), .q(rx_locked_s));
+	reg [20:0] wd = 0;
+	always @(posedge sysclk) begin
+		wd <= (wd == 21'd1249999) ? 21'd0 : wd + 21'd1;
+		mmcm_rst <= !rx_locked_s && (wd < 21'd125);
+	end
+
+	// TMDS clock frequency: rx1/16 toggles counted over 1 ms of sysclk
+	reg [3:0] rdiv = 0;
+	always @(posedge rx1) rdiv <= rdiv + 4'd1;
+	wire rdiv_s;
+	sync_bits sd (.clk(sysclk), .d(rdiv[3]), .q(rdiv_s));
+	reg rdiv_d = 0;
+	reg [16:0] ms = 0;
+	reg [15:0] edges = 0;
+	reg [31:0] rx_khz = 0;
+	always @(posedge sysclk) begin
+		rdiv_d <= rdiv_s;
+		ms <= (ms == 17'd124999) ? 17'd0 : ms + 17'd1;
+		if (ms == 0) begin
+			rx_khz <= {13'd0, edges, 3'd0};      // 2 edges per 16 clocks
+			edges  <= 0;
+		end else if (rdiv_s != rdiv_d)
+			edges <= edges + 16'd1;
+	end
+
+	// ---------------- JTAG control (TCK domain -> pulses)
+	wire [511:0] status;
+	wire [511:0] jctrl;
+	wire         jtog;
+	xil_bscan #(.CHAIN(1), .W(512)) js (.status(status), .ctrl(jctrl), .ctrl_toggle(jtog));
+	wire jtog_rx, jtog_sys;
+	sync_bits sj1 (.clk(rx1), .d(jtog), .q(jtog_rx));
+	sync_bits sj2 (.clk(sysclk), .d(jtog), .q(jtog_sys));
+	reg jtog_rx_d = 0, jtog_sys_d = 0;
+	wire jupd_rx  = jtog_rx != jtog_rx_d;
+	wire jupd_sys = jtog_sys != jtog_sys_d;
+	always @(posedge rx1) jtog_rx_d <= jtog_rx;
+	always @(posedge sysclk) jtog_sys_d <= jtog_sys;
+
+	wire [3:0] btn_rx, btn_sys;
+	sync_bits #(4) sb1 (.clk(rx1), .d(btn), .q(btn_rx));
+	sync_bits #(4) sb2 (.clk(sysclk), .d(btn), .q(btn_sys));
+	reg [3:0] btn_rx_d = 0, btn_sys_d = 0;
+	always @(posedge rx1) btn_rx_d <= btn_rx;
+	always @(posedge sysclk) btn_sys_d <= btn_sys;
+	wire rescan = (btn_rx[0] & ~btn_rx_d[0]) | (jupd_rx & jctrl[0]);
+	wire clr    = (btn_rx[1] & ~btn_rx_d[1]) | (jupd_rx & jctrl[1]);
+	wire hpd_kick = (btn_sys[2] & ~btn_sys_d[2]) | (jupd_sys & jctrl[2]);
+
+	// ---------------- RX core (recovered clock domain)
+	wire [9:0]  s0, s1, s2;
+	wire        s_valid;
+	wire        tap_de, tap_hs, tap_vs, tap_isl, tap_isl_start, tap_hdmi;
+	wire [23:0] tap_rgb;
+	wire [11:0] tap_nib;
+	wire [2:0]  lane_locked;
+	wire [14:0] eye_len, eye_start;
+	wire [11:0] offsets;
+	wire [23:0] scans;
+	wire [8:0]  delays;
+	wire [7:0]  relocks;
+	wire [95:0] err_inv, err_disp;
+	wire [12:0] h_total, h_active;
+	wire [11:0] v_total, v_active;
+	wire        h_pol, v_pol, interlaced;
+	wire [15:0] frames;
+	hdmi_rx_core core (.clk(rx1), .rst(rx_rst), .rescan(rescan), .clr(clr), .raw0(raw0), .raw1(raw1), .raw2(raw2),
+		.dly_ld(dly_ld), .dly_tap(dly_tap), .s0(s0), .s1(s1), .s2(s2), .s_valid(s_valid),
+		.tap_de(tap_de), .tap_hsync(tap_hs), .tap_vsync(tap_vs), .tap_rgb(tap_rgb), .tap_isl(tap_isl),
+		.tap_isl_start(tap_isl_start), .tap_isl_nib(tap_nib), .tap_hdmi(tap_hdmi),
+		.lane_locked(lane_locked), .eye_len(eye_len), .eye_start(eye_start), .offsets(offsets), .scans(scans),
+		.delays(delays), .relocks(relocks), .err_invalid(err_inv), .err_disp(err_disp),
+		.h_total(h_total), .h_active(h_active), .v_total(v_total), .v_active(v_active),
+		.h_pol(h_pol), .v_pol(v_pol), .interlaced(interlaced), .frames(frames));
+
+	wire [31:0] crc;
+	wire [15:0] islands;
+	frame_crc fc (.clk(rx1), .de(tap_de), .rgb(tap_rgb), .vsync(tap_vs), .v_pol(v_pol), .isl_start(tap_isl_start),
+		.crc(crc), .islands(islands));
+
+	// ---------------- transmit
+	wire [9:0] t0, t1, t2;
+	generate if (PASSTHROUGH) begin : rep
+		hdmi_repeater r (.clk(rx1), .valid(s_valid), .s0(s0), .s1(s1), .s2(s2), .q0(t0), .q1(t1), .q2(t2));
+	end else begin : dvi
+		// re-encode the decoded pixels as DVI (Phase 2 visual check)
+		localparam [2:0] M_CTRL = 3'd0, M_VIDEO = 3'd1;
+		wire [2:0] m = tap_de ? M_VIDEO : M_CTRL;
+		tmds_encode #(.CHANNEL(0)) e0 (.clk(rx1), .mode(m), .d(tap_rgb[7:0]),   .c({tap_vs, tap_hs}), .terc(4'd0), .q(t0));
+		tmds_encode #(.CHANNEL(1)) e1 (.clk(rx1), .mode(m), .d(tap_rgb[15:8]),  .c(2'b00), .terc(4'd0), .q(t1));
+		tmds_encode #(.CHANNEL(2)) e2 (.clk(rx1), .mode(m), .d(tap_rgb[23:16]), .c(2'b00), .terc(4'd0), .q(t2));
+	end endgenerate
+	hdmi_tx_phy txp (.clk_x5(rx5), .clk_x1(rx1), .rst(rx_rst), .q0(t0), .q1(t1), .q2(t2),
+		.clk_p(hdmi_out_clk_p), .clk_n(hdmi_out_clk_n), .d_p(hdmi_out_data_p), .d_n(hdmi_out_data_n));
+
+	// ---------------- EDID + HPD (system clock domain)
+	wire scl_i, sda_i, sda_low;
+	wire [7:0] edid_reads;
+	xil_iobuf_od pscl (.pad(hdmi_in_scl), .oe_low(1'b0), .i(scl_i));
+	xil_iobuf_od psda (.pad(hdmi_in_sda), .oe_low(sda_low), .i(sda_i));
+	edid_i2c edid (.clk(sysclk), .scl_in(scl_i), .sda_in(sda_i), .sda_low(sda_low), .reads(edid_reads));
+
+	// Source HPD: high 100 ms after configuration; dropped for 200 ms on
+	// BTN2 / JTAG, and (Phase 3) whenever the HDMI OUT HPD pin changes, so
+	// the source re-reads the EDID and re-trains after a sink replug. The
+	// pin's polarity is not assumed: any change counts.
+	wire sink_hpd;
+	sync_bits sh (.clk(sysclk), .d(hdmi_out_hpd), .q(sink_hpd));
+	reg sink_hpd_d = 0;
+	reg [24:0] hpd_low = 25'd12500000;    // 100 ms
+	reg hpd_out = 0;
+	always @(posedge sysclk) begin
+		sink_hpd_d <= sink_hpd;
+		if (hpd_kick || (PASSTHROUGH && sink_hpd != sink_hpd_d))
+			hpd_low <= 25'd25000000;      // 200 ms
+		else if (hpd_low != 0)
+			hpd_low <= hpd_low - 25'd1;
+		hpd_out <= (hpd_low == 0);
+	end
+	assign hdmi_in_hpd = hpd_out;
+
+	// ---------------- status register (512 bits, LSB first; field map in
+	// sw/jtag/hdmi_status.py). Multi-bit values from the recovered clock
+	// domain are copied into a snapshot every 2^20 clocks; JTAG captures
+	// asynchronously, so the reader reads twice and compares. Single-bit
+	// flags and the system-clock fields are live.
+	reg [511:0] snap = 0;
+	reg [19:0]  scnt = 0;
+	always @(posedge rx1) begin
+		scnt <= scnt + 20'd1;
+		if (scnt == 0)
+			snap <= {crc, islands, frames, 4'd0, v_active, 4'd0, v_total, 3'd0, h_active, 3'd0, h_total,
+			         err_disp, err_inv, relocks, 7'd0, delays, scans, 4'd0, offsets, 1'd0, eye_start,
+			         1'd0, eye_len, 96'd0};
+	end
+	wire [7:0] flags = {interlaced, hpd_out, sink_hpd, tap_hdmi, s_valid, idc_rdy, rx_locked, 1'b1};
+	assign status = {snap[511:96], rx_khz, edid_reads, 3'd0, h_pol, v_pol, lane_locked, flags,
+	                 PASSTHROUGH ? 8'd3 : 8'd2, 32'h48444D49};
+
+	// ---------------- LEDs
+	reg [27:0] hb = 0;
+	always @(posedge sysclk) hb <= hb + 28'd1;
+	reg [27:0] errwin = 0;
+	reg err_seen = 0, err_last = 0;
+	wire any_err = (err_inv != 0) || (err_disp != 0);
+	reg [95:0] e_prev = 0;
+	always @(posedge rx1) begin
+		errwin <= errwin + 28'd1;
+		if (err_inv[31:0] != e_prev[31:0] || err_inv[63:32] != e_prev[63:32] || err_inv[95:64] != e_prev[95:64])
+			err_seen <= 1'b1;
+		e_prev <= err_inv;
+		if (errwin == 28'd148500000) begin
+			errwin   <= 0;
+			err_last <= err_seen;
+			err_seen <= 1'b0;
+		end
+	end
+	wire pwm = (hb[3:0] == 4'd0);
+	assign led = {err_last ? hb[23] : (rx_locked & s_valid), s_valid, &lane_locked, rx_locked};
+	assign rgb = {sink_hpd & pwm, 1'b0, 1'b0, 1'b0, tap_hdmi & pwm, hb[26] & pwm};
+endmodule

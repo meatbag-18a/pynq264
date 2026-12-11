@@ -8,26 +8,35 @@ real board.
 
 **Depends on:** Phase 0 (ISERDES/IDELAY/MMCM spike). Phase 1 helps: its TX
 can feed IN over a loopback cable as a known source.
-**Status:** not started.
+**Status:** in progress. RTL, cocotb benches and bitstreams done
+(2026-12-10); the hardware run (the go/no-go itself) is pending. See
+[02-results.md](02-results.md).
 
 ## Steps
-- [ ] EDID: I²C slave on DDC emulating a 256-byte EEPROM.
+- [x] EDID: I²C slave on DDC emulating a 256-byte EEPROM.
   - Advertises ≤ 1080p60, RGB 8-bit only, selectable RGB quantization
     range (the QS bit), and LPCM 2-ch 32/44.1/48 kHz.
   - Hot-plug detect (HPD) control.
-- [ ] Clock recovery: MMCM locked to the TMDS clock (×1 pixel, ×5 bit
+- [x] Clock recovery: MMCM locked to the TMDS clock (×1 pixel, ×5 bit
   clock), lock and frequency detection.
-- [ ] Per-lane `ISERDESE2` 1:10 + `IDELAYE2`; `IDELAYCTRL` reference clock.
-- [ ] Eye-centring calibration: sweep the IDELAY taps, find the error-free
+- [x] Per-lane `ISERDESE2` 1:10 + `IDELAYE2`; `IDELAYCTRL` reference clock.
+- [x] Eye-centring calibration: sweep the IDELAY taps, find the error-free
   window on control tokens, centre in it, re-centre periodically or on
   error increase.
-- [ ] Word alignment (bitslip on control tokens), then a lane deskew FIFO.
-- [ ] TMDS decode, video/control/data-island period detection.
-- [ ] Mode detection: H/V totals, active size, refresh rate, progressive
+  - Done: re-centres on error increase (or on request); a periodic
+    re-centre would glitch the passthrough, so it is not automatic.
+- [x] Word alignment (bitslip on control tokens), then a lane deskew FIFO.
+  - Done as a fabric gearbox that evaluates all 10 bit offsets in
+    parallel during the eye scan (no ISERDES BITSLIP), and an 8-deep
+    delay line per lane.
+- [x] TMDS decode, video/control/data-island period detection.
+- [x] Mode detection: H/V totals, active size, refresh rate, progressive
   or interlaced, reported over AXI-Lite.
-- [ ] Error counters per lane: invalid symbols, disparity errors, and
-  later TERC4/BCH errors.
-- [ ] Simple visual check: decoded pixels → Phase 1 TX (re-encoded).
+  - Reported over JTAG for now (BSCANE2, `sw/jtag/hdmi_status.py`); the
+    AXI-Lite view comes with the PS software (Phase 5).
+- [x] Error counters per lane: invalid symbols, disparity errors, and
+  later TERC4/BCH errors. (TERC4/BCH: Phase 4.)
+- [x] Simple visual check: decoded pixels → Phase 1 TX (re-encoded).
   This is not yet bit-exact passthrough.
 
 ## Exit criteria

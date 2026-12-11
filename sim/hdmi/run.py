@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""cocotb benches for the HDMI RTL (Phases 1-3), under Icarus Verilog.
+
+    source pynq/env.sh
+    sim/hdmi/run.py                # all benches
+    sim/hdmi/run.py tmds_encode    # one bench
+
+Builds go to build/hdmi/cocotb/<bench>/. Xilinx primitives are replaced by
+the behavioural models in sim/hdmi/models/ (written for these benches; no
+Vivado unisims). Exit status is non-zero if any test fails.
+"""
+import sys
+from pathlib import Path
+
+from cocotb_tools.runner import get_runner
+
+ROOT = Path(__file__).resolve().parents[2]
+RTL = ROOT / "rtl/hdmi"
+HERE = Path(__file__).resolve().parent
+MODELS = sorted((HERE / "models").glob("*.v"))
+
+
+def rtl(*names):
+    return [RTL / n for n in names]
+
+
+# bench -> (toplevel, sources, test module, parameters)
+BENCHES = {
+    "tmds_encode": ("tmds_encode_tb", rtl("tmds_encode.v", "tmds_classify.v") + [HERE / "tb/tmds_encode_tb.v"],
+                    "test_tmds", {}),
+    "hdmi_tx_core": ("hdmi_tx_core", rtl("hdmi_tx_core.v", "video_timing.v", "test_pattern.v",
+                                          "hdmi_packet.v", "audio_tone.v", "tmds_encode.v"),
+                     "test_tx_core", {"SIM_SMALL": 1}),
+    "oserdes": ("oserdes_tb", rtl("xil/xil_oserdes10.v") + [HERE / "tb/oserdes_tb.v"] + MODELS,
+                "test_oserdes", {}),
+    "rx_chain": ("rx_chain_tb", rtl("hdmi_tx_core.v", "video_timing.v", "test_pattern.v", "hdmi_packet.v",
+                                    "audio_tone.v", "tmds_encode.v", "tmds_classify.v", "rx_lane_align.v",
+                                    "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v",
+                                    "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
+                 + [HERE / "tb/rx_chain_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_rx_chain", {}),
+    "repeater": ("repeater_tb", rtl("hdmi_tx_core.v", "video_timing.v", "test_pattern.v", "hdmi_packet.v",
+                                    "audio_tone.v", "tmds_encode.v", "tmds_classify.v", "rx_lane_align.v",
+                                    "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v", "hdmi_repeater.v", "hdmi_rx_core.v", "hdmi_tx_phy.v", "xil/xil_tmds_obuf.v",
+                                    "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
+                 + [HERE / "tb/repeater_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_repeater", {}),
+    "edid_i2c": ("edid_i2c", rtl("edid_i2c.v"), "test_edid", {"SIM_FILTER": 1}),
+}
+
+
+def main(names):
+    names = names or list(BENCHES)
+    failed = []
+    for name in names:
+        top, srcs, module, params = BENCHES[name]
+        build = ROOT / "build/hdmi/cocotb" / name
+        build.mkdir(parents=True, exist_ok=True)
+        for h in RTL.glob("*.hex"):            # $readmemh paths are relative to the run directory
+            (build / h.name).write_bytes(h.read_bytes())
+        runner = get_runner("icarus")
+        runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
+                     includes=[RTL], parameters=params, timescale=("1ps", "1ps"),
+                     build_args=["-DSIM"])
+        import os
+        module = os.environ.get("BENCH_MODULE", module)
+        results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,
+                              extra_env={"PYTHONPATH": str(HERE), "EDID_HEX": str(RTL / "edid.hex")})
+        from cocotb_tools.check_results import get_results
+        _, n_fail = get_results(results)
+        if n_fail:
+            failed.append(name)
+    if failed:
+        print("FAILED:", " ".join(failed))
+        return 1
+    print("all benches passed:", " ".join(names))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

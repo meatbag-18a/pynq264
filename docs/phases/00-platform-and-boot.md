@@ -11,8 +11,10 @@ It also proves that the open toolchain handles the fast I/O primitives that
 HDMI needs, before any real RTL is written.
 
 **Depends on:** nothing. This is the first phase.
-**Status:** in progress. The toolchain (§1) is built; everything else is
-open.
+**Status:** in progress. The toolchain (§1) is built; the primitive
+spike's bitstream side is done; everything else is open. Phases 1-3 load
+bitstreams over JTAG and need no boot chain
+([00-results.md](00-results.md)).
 
 **Exit criteria:**
 - reproducible build from source to SD image, with no Vivado;
@@ -67,6 +69,10 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   - `BUFIO`/`BUFR` clocking.
   - Record which primitives and attributes openXC7 handles, and the timing
     it reports.
+  - 2026-12-10: the synthesis/P&R/bitstream side is done for every
+    primitive above ([00-results.md](00-results.md), including an
+    ISERDESE2 slave workaround). The hardware runs are the Phase 1 (OSERDES
+    at 742.5 MHz) and Phase 2 (ISERDES/IDELAY) tests.
 - [ ] GHDL + Yosys smoke test: synthesise vendored hardh264 (unmodified)
   for xc7z020 and note resources and Fmax. (This is a read-only probe ahead
   of Phase 6.)

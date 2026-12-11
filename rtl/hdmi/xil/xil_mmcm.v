@@ -1,0 +1,40 @@
+// MMCME2_ADV with internal feedback and up to three outputs (unbuffered;
+// put each through xil_bufg). Fvco = Fin * MULT_F / DIVCLK must be
+// 600..1200 MHz on a -1 part; Fout_n = Fvco / DIVn. Only CLKOUT0 may be
+// fractional. rst is asynchronous and must be pulsed after CLKIN returns.
+module xil_mmcm #(
+	parameter real    CLKIN_PERIOD = 8.0,
+	parameter integer DIVCLK       = 1,
+	parameter real    MULT_F       = 8.0,
+	parameter real    DIV0_F       = 8.0,
+	parameter integer DIV1         = 8,
+	parameter integer DIV2         = 8
+) (
+	input  wire clkin,
+	input  wire rst,
+	output wire clk0,
+	output wire clk1,
+	output wire clk2,
+	output wire locked
+);
+	wire fb;
+	MMCME2_ADV #(
+		.BANDWIDTH("OPTIMIZED"), .COMPENSATION("INTERNAL"),
+		.CLKIN1_PERIOD(CLKIN_PERIOD), .DIVCLK_DIVIDE(DIVCLK),
+		.CLKFBOUT_MULT_F(MULT_F), .CLKFBOUT_PHASE(0.0),
+		.CLKOUT0_DIVIDE_F(DIV0_F), .CLKOUT0_PHASE(0.0), .CLKOUT0_DUTY_CYCLE(0.5),
+		.CLKOUT1_DIVIDE(DIV1), .CLKOUT1_PHASE(0.0), .CLKOUT1_DUTY_CYCLE(0.5),
+		.CLKOUT2_DIVIDE(DIV2), .CLKOUT2_PHASE(0.0), .CLKOUT2_DUTY_CYCLE(0.5),
+		.STARTUP_WAIT("FALSE")
+	) mmcm (
+		.CLKIN1(clkin), .CLKIN2(1'b0), .CLKINSEL(1'b1),
+		.CLKFBIN(fb), .CLKFBOUT(fb), .CLKFBOUTB(),
+		.CLKOUT0(clk0), .CLKOUT0B(), .CLKOUT1(clk1), .CLKOUT1B(),
+		.CLKOUT2(clk2), .CLKOUT2B(), .CLKOUT3(), .CLKOUT3B(),
+		.CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
+		.LOCKED(locked), .CLKINSTOPPED(), .CLKFBSTOPPED(),
+		.PWRDWN(1'b0), .RST(rst),
+		.DADDR(7'd0), .DCLK(1'b0), .DEN(1'b0), .DI(16'd0), .DO(), .DRDY(), .DWE(1'b0),
+		.PSCLK(1'b0), .PSEN(1'b0), .PSINCDEC(1'b0), .PSDONE()
+	);
+endmodule

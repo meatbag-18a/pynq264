@@ -6,17 +6,24 @@ included, by re-serialising the received 10-bit TMDS symbols unchanged
 path, which later phases attach as a tap.
 
 **Depends on:** Phases 1 and 2.
-**Status:** not started.
+**Status:** in progress. RTL, cocotb benches and bitstreams done
+(2026-12-10); hardware tests pending. See [03-results.md](03-results.md).
 
 ## Steps
-- [ ] Repeater: deskewed RX symbols → TX `OSERDESE2`, clocked from the
+- [x] Repeater: deskewed RX symbols → TX `OSERDESE2`, clocked from the
   recovered pixel clock, a few clocks of latency, no frame buffer.
 - [ ] Clean behaviour on loss of lock or a mode change: blank the TX
   (or show a defined "no signal" state), re-lock, resume without a reboot.
-- [ ] HPD handling: source unplug/replug, sink (monitor) unplug/replug.
+  - [x] Loss of lock / source unplugged: blanking control tokens, RX
+    MMCM watchdog, automatic re-scan and re-lock (simulated).
+  - [ ] Mode changes across pixel-clock classes: each bitstream's RX
+    MMCM covers one class (120-240 MHz or 60-120 MHz); switching needs
+    MMCM DRP reprogramming from the measured TMDS clock.
+- [x] HPD handling: source unplug/replug, sink (monitor) unplug/replug.
+  (Sink HPD changes pulse the source HPD low for 200 ms.)
 - [ ] Optional: proxy the downstream monitor's EDID (filtered to the
   supported modes) instead of the fixed EDID.
-- [ ] A tap interface for capture: decoded pixels + timing, and
+- [x] A tap interface for capture: decoded pixels + timing, and
   data-island symbols, exposed as streams for Phases 4–8.
 
 ## Exit criteria

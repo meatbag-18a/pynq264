@@ -11,9 +11,9 @@ The design itself (and the decisions log) is in [PLAN.md](../../PLAN.md).
 | # | Phase | Delivers | Depends on | Status |
 |---|---|---|---|---|
 | 0 | [Platform and boot chain](00-platform-and-boot.md) | Open toolchain, U-Boot SPL + ps7_init, DDR test, bare-metal UART/GbE (≥ 900 Mb/s UDP), SERDES spike at 742.5 MHz | — | **in progress** (toolchain done) |
-| 1 | [HDMI output](01-hdmi-output.md) | 1080p60 test pattern + test tone on HDMI OUT | 0 | not started |
-| 2 | [HDMI input](02-hdmi-input.md) | Error-free 1080p60 receive; **go/no-go for 1080p60** | 0 (1 helps) | not started |
-| 3 | [Passthrough](03-passthrough.md) | Bit-exact 1080p60 mirror with audio; capture tap | 1, 2 | not started |
+| 1 | [HDMI output](01-hdmi-output.md) | 1080p60 test pattern + test tone on HDMI OUT | 0 | **in progress** (RTL/sim/bitstream done; hardware test pending) |
+| 2 | [HDMI input](02-hdmi-input.md) | Error-free 1080p60 receive; **go/no-go for 1080p60** | 0 (1 helps) | **in progress** (RTL/sim/bitstream done; hardware go/no-go pending) |
+| 3 | [Passthrough](03-passthrough.md) | Bit-exact 1080p60 mirror with audio; capture tap | 1, 2 | **in progress** (RTL/sim/bitstream done; hardware tests pending) |
 | 4 | [Data-island and audio decode](04-audio-decode.md) | Bit-exact LPCM + PTS, InfoFrames | 3 | not started |
 | 5 | [Capture plumbing and MPEG-TS](05-capture-plumbing.md) | DDR rings, PS TS mux, UDP, control port, `mirrorctl` v1 (audio only) | 0, 4 | not started |
 | 6 | [hardh264 evaluation](06-hardh264-evaluation.md) | Quality/bitrate/resource numbers; **go/no-go for mode A** | 0 (parallel with 1–5) | **in progress** (interim results: intra-only) |

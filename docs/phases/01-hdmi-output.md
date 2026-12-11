@@ -6,28 +6,30 @@ test pattern and test-tone audio. This builds and proves the transmit half
 later phase rely on.
 
 **Depends on:** Phase 0 (toolchain, OSERDES/MMCM spike, HDMI OUT pinout).
-**Status:** not started.
+**Status:** in progress. RTL, cocotb benches and bitstreams done
+(2026-12-10, `rtl/hdmi/`, `sim/hdmi/`); the monitor test is pending. See
+[01-results.md](01-results.md).
 
 ## Steps
-- [ ] Video timing generator (CEA-861 720p60 and 1080p60: 74.25 /
+- [x] Video timing generator (CEA-861 720p60 and 1080p60: 74.25 /
   148.5 MHz pixel clock), with sync, data enable, and the active and blanking
   regions.
-- [ ] Test-pattern generator (colour bars, ramp, moving element to spot
+- [x] Test-pattern generator (colour bars, ramp, moving element to spot
   dropped frames).
-- [ ] TMDS 8b/10b encoder (DVI video and control periods) with a cocotb
+- [x] TMDS 8b/10b encoder (DVI video and control periods) with a cocotb
   test against a reference model.
-- [ ] 10:1 serialiser: `OSERDESE2` master/slave pair per lane, `TMDS_33`
+- [x] 10:1 serialiser: `OSERDESE2` master/slave pair per lane, `TMDS_33`
   outputs, clocked from an MMCM (×1 and ×5 pixel clock).
 - [ ] 720p60 on a real monitor, then 1080p60.
-- [ ] HDMI data islands:
+- [x] HDMI data islands:
   - preambles and guard bands;
   - TERC4 encoding and BCH ECC;
   - packet scheduler in horizontal blanking.
-- [ ] Packets: AVI InfoFrame (RGB full range, matching the plan's default),
+- [x] Packets: AVI InfoFrame (RGB full range, matching the plan's default),
   Audio InfoFrame, Audio Clock Regeneration (N/CTS for 48 kHz), Audio
   Sample Packets.
-- [ ] 1 kHz 48 kHz-LPCM test tone through the data islands.
-- [ ] Constraints: HDMI OUT pins (`constraints/`), clocks.
+- [x] 1 kHz 48 kHz-LPCM test tone through the data islands.
+- [x] Constraints: HDMI OUT pins (`constraints/`), clocks.
 
 ## Exit criteria
 - 1080p60 colour bars plus a clean 1 kHz tone on a real TV/monitor, stable
