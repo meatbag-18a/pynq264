@@ -338,6 +338,18 @@ fixes in with tests before the rework.
     **I4x4 159 → 112.7, I16 164 → 125.6 cycles/MB**, L = 18, S1 ~90.
     Re-verified: `s2_xform`, `s2_ipred` 5/5, `IP_BROKEN_OVL` caught.
 - [ ] Stretch: the 6 diagonal Intra 4×4 modes.
+- **Milestone R4 (2026-12-11): the new intra core** (`rtl/h264/h264_core.v`,
+  7acdd7f … acd7316) is conformant and within budget.
+  - `run.py core` 5/5 (byte-exact NALs vs the model, recon exact, aborts).
+  - `regress.py --quick --profile new`: 4 × 54/54 by R4 (seeds, gaps,
+    back-pressure) + 14/14 random-QP; re-verified on a fresh HEAD build,
+    seed 7: 54/54.
+  - 1080p frame 0 of 8 sources × QP 12/20/28: 24/24 ffmpeg-exact;
+    120–136 cycles/MB (S2-bound) up to ~1,300 bits/MB, 180 at 1,949;
+    noise QP 0 (3,188 bits/MB) 224. All under 370; ≤ 204 (60p) up to
+    ~1,350 bits/MB.
+  - vs the old core at the same QP: camera/noisy +0.55…+1.1 dB for −1…+8 %
+    bits; synthetic/game 14–51 % fewer bits. No BD-rate yet (step 9).
 
 ### 7. P frames (≈ 6–10 weeks)
 - [ ] Reference-store interface and memory model; recon write, reference
