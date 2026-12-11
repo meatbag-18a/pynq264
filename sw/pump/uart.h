@@ -11,5 +11,8 @@ int uart_getc(void);                    /* -1 if nothing received */
 void uart_flush(void);                  /* wait until the TX FIFO and shifter are empty */
 int printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 extern uint32_t uart_cd, uart_bdiv;
+extern uint32_t uart_rx_count;          /* bytes read by uart_getc */
+int uart_rx_selftest(void);             /* internal loopback: 1 = receiver works */
+uint32_t uart_sr(void), uart_isr(void), uart_cr(void), uart_mr(void);
 
 #endif

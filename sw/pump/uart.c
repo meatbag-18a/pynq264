@@ -77,12 +77,42 @@ void uart_puts(const char *s)
 		uart_putc(*s++);
 }
 
+uint32_t uart_rx_count;
+
 int uart_getc(void)
 {
 	if (REG(SR) & SR_RXEMPTY)
 		return -1;
+	uart_rx_count++;
 	return (int)(REG(FIFO) & 0xFF);
 }
+
+/* Receiver check without the pins: local loopback (MR.CHMODE = 2) sends TX straight to RX
+ * inside the controller. Returns 1 if the byte came back. Leaves the mode at normal. */
+int uart_rx_selftest(void)
+{
+	uart_flush();
+	while (!(REG(SR) & SR_RXEMPTY))
+		(void)REG(FIFO);
+	uint32_t mr = REG(MR);
+	REG(MR) = (mr & ~(3u << 8)) | (2u << 8);
+	REG(FIFO) = 0x5A;
+	int ok = 0;
+	for (uint32_t i = 0; i < 2000000u; i++)
+		if (!(REG(SR) & SR_RXEMPTY)) {
+			ok = (REG(FIFO) & 0xFF) == 0x5A;
+			break;
+		}
+	uart_flush();
+	REG(MR) = mr;
+	REG(ISR) = 0x1FFF;
+	return ok;
+}
+
+uint32_t uart_sr(void) { return REG(SR); }
+uint32_t uart_isr(void) { return REG(ISR); }
+uint32_t uart_cr(void) { return REG(CR); }
+uint32_t uart_mr(void) { return REG(MR); }
 
 static void out(char c, void *ctx)
 {

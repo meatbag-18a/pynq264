@@ -95,22 +95,27 @@ jtag/bringup.sh pump        # OpenOCD: cpu1_park, ps7_init with DDR, load pump.b
 jtag/bringup.sh pump spl    # or: U-Boot SPL runs ps7_init and parks at 0x04000000; pump.bin is loaded there
 ```
 
-Expected on the UART (values from ps7_init; the build id and date vary):
+On the UART (measured on the board 2026-12-10; the build id and date vary):
 
 ```
 hello
 pump <git describe> (built <UTC date>)
   CPU 650 MHz (ARM PLL 1300, DDR PLL 1050, IO PLL 1000 MHz), CPU_3x2x 325 MHz
   UART0 ref 100 MHz, 115207 baud (CD 124, BDIV 6)
-  IDCODE 0x.3727093, silicon rev field 3
-  image 0x4000000-0x4019800, SCTLR 0x00c5187d, L2 on, OCM_CFG 0x1f, SCU filter 0x00000000
+  IDCODE 0x23727093, silicon rev field 3
+  image 0x4000000-0x4019800, SCTLR 0x08c5187d, L2 on, OCM_CFG 0x1f, SCU filter 0x00000000
   cache maintenance self-test: PASS (0 words wrong)
   1000 ms by the global timer = 1000 private-timer ticks (1000 Hz): PASS
+  UART0 receiver, internal loopback: PASS; CR 0x114 MR 0x020 MIO14 0x16e1 MIO15 0x16e0 UART_RST 0x0
 ready: characters typed here are echoed; uptime every 10 s
-uptime 10 s, ticks 10xxx, spurious IRQs 0
+uptime 11 s, ticks 11019, spurious IRQs 0, rx 3 bytes (SR 0x00a ISR 0x0c1a)
 ```
 
-`serialsh.py watch` only listens; to try the echo, use any terminal program on /dev/ttyUSB1.
+`serialsh.py watch` only listens; to try the echo, use an interactive terminal such as
+`screen /dev/ttyUSB1 115200` (exit: Ctrl-a k y). `screen` does no local echo, so the
+characters that appear are pump's echo; the `rx` count in the heartbeat counts what pump
+received. The heartbeat's ISR is UART0's raw interrupt status: 0x20 RX overflow, 0x40
+framing error, 0x80 parity error would show receive problems.
 
 ## From SD (Phase 0 §4)
 

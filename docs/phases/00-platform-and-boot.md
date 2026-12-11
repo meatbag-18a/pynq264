@@ -128,15 +128,17 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   - [ ] Long soak run (`jtag/bringup.sh ddr 20`).
 
 ## 5. Bare-metal networking
-- [ ] UART "hello" from `sw/pump/` (startup code, MMU/caches, GIC; no
-  vendor BSP).
+- [x] UART "hello" from `sw/pump/` (startup code, MMU/caches, GIC; no
+  vendor BSP). Ran on the board over JTAG on 2026-12-10 (`jtag/bringup.sh
+  pump` and `pump spl`): banner, all self-tests PASS, echo and heartbeat
+  ([00-results.md](00-results.md)).
   - [x] Skeleton written and building (2026-12-10): `make pump` (warning-free,
     9.8 KB `pump.bin`, linked for DDR at 0x04000000), `make pump-test` (host
     test of the printf core and the clock/baud arithmetic against the
     ps7_init values) passes; `jtag/bringup.sh pump` / `pump spl` loaders
     ([sw/pump/README.md](../../sw/pump/README.md), [00-results.md](00-results.md)).
-  - [ ] **Hardware pending:** run `jtag/bringup.sh pump` (and `pump spl`) on the
-    board and see the banner and both self-test PASS lines on UART0.
+  - [x] On the board (2026-12-10): banner and self-test PASS lines on UART0
+    via both loaders; typed characters echo (`rx` count matches).
 - [ ] GEM0 + RTL8211E bring-up over MDIO: link at 1000 Mb/s, RGMII clock
   delays correct.
 - [ ] ARP + ICMP echo at 192.168.1.254 → `ping` from the PC.

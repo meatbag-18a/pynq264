@@ -217,3 +217,38 @@ Expected in that log: `No ethernet found` (GEM0 is not enabled in the
 device tree until Phase 0 §5 finds the PHY settings), `Failed to load
 'mirror.bit'` (no SD card; PREBOOT skips it), the MIO 46 USB PHY reset
 pulse from PREBOOT.
+
+## sw/pump on the board over JTAG (2026-12-10)
+
+`jtag/bringup.sh pump` and `jtag/bringup.sh pump spl` both start pump; all
+self-tests pass. Console (`screen /dev/ttyUSB1 115200`):
+
+```
+hello
+pump a88439d4ac72-dirty (built 2026-12-11T07:15Z)
+  CPU 650 MHz (ARM PLL 1300, DDR PLL 1050, IO PLL 1000 MHz), CPU_3x2x 325 MHz
+  UART0 ref 100 MHz, 115207 baud (CD 124, BDIV 6)
+  IDCODE 0x23727093, silicon rev field 3
+  image 0x4000000-0x4019800, SCTLR 0x08c5187d, L2 on, OCM_CFG 0x1f, SCU filter 0x00000000
+  cache maintenance self-test: PASS (0 words wrong)
+  1000 ms by the global timer = 1000 private-timer ticks (1000 Hz): PASS
+  UART0 receiver, internal loopback: PASS; CR 0x114 MR 0x020 MIO14 0x16e1 MIO15 0x16e0 UART_RST 0x0
+ready: characters typed here are echoed; uptime every 10 s
+as
+uptime 11 s, ticks 11019, spurious IRQs 0, rx 3 bytes (SR 0x00a ISR 0x0c1a)
+uptime 21 s, ticks 21019, spurious IRQs 0, rx 3 bytes (SR 0x00a ISR 0x0c1a)
+asuptime 31 s, ticks 31019, spurious IRQs 0, rx 5 bytes (SR 0x00a ISR 0x0c1a)
+asdasdasdasdasduptime 41 s, ticks 41019, spurious IRQs 0, rx 20 bytes (SR 0x00a ISR 0x0c1a)
+```
+
+- An earlier run seemed to show no echo. The receiver diagnostics added
+  for it (internal-loopback test at start-up, `rx` byte count and UART0
+  SR/ISR in the heartbeat) show the receive path works: `screen` does no
+  local echo, so the typed `as`/`asd…` above is pump's echo, and the
+  count matches the keys typed (Enter included). No overflow, framing or
+  parity bits in ISR. The diagnostics stay in pump.
+- SCTLR 0x08c5187d (the README predicted 0x00c5187d; bit 27 is SCTLR.NMFI,
+  read-only and set by the core's configuration).
+- The JTAG loader printed `Error: Target ahb doesn't support
+  checksum_memory`: `verify_image` is not available on the AHB-AP target.
+  Harmless (inside `catch`); removed from `jtag/pump.tcl`.

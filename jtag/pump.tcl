@@ -15,7 +15,9 @@ proc pump_run {bin {base 0x04000000}} {
     ddr_init                    ;# CPU0 halted; pre_config, ps7_init with DDR, post_config
     targets ahb
     load_image $bin $base bin
-    if {[catch {verify_image $bin $base bin} err]} { echo "pump: verify_image: $err" }
+    # No verify_image: it needs checksum_memory, which the AHB-AP (mem_ap) target lacks
+    # ("Target ahb doesn't support checksum_memory", 2026-12-10). The first-word read-back
+    # below and pump's own banner are the check.
     targets zynq.cpu0
     cpu_clean                   ;# AHB-AP writes bypass CPU0's caches; MMU/caches/L2 off, SVC
     set first [lindex [read_memory $base 32 1] 0]

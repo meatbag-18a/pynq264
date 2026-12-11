@@ -99,6 +99,11 @@ int main(void)
 	printf("  1000 ms by the global timer = %u private-timer ticks (%u Hz): %s\n", dt, U(TICK_HZ),
 	       dt >= 995 && dt <= 1005 ? "PASS" : "FAIL");
 
+	int lb = uart_rx_selftest();
+	printf("  UART0 receiver, internal loopback: %s; CR 0x%03x MR 0x%03x MIO14 0x%04x MIO15 0x%04x"
+	       " UART_RST 0x%x\n", lb ? "PASS" : "FAIL", U(uart_cr()), U(uart_mr()),
+	       U(REG(0xF8000738u)), U(REG(0xF800073Cu)), U(REG(0xF8000228u)));
+
 	printf("ready: characters typed here are echoed; uptime every 10 s\n");
 	uint32_t next = ticks + 10 * TICK_HZ;
 	for (;;) {
@@ -107,8 +112,10 @@ int main(void)
 			uart_putc(c == '\r' ? '\n' : (char)c);
 		if ((int32_t)(ticks - next) >= 0) {
 			next += 10 * TICK_HZ;
-			printf("uptime %u s, ticks %u, spurious IRQs %u\n",
-			       U(timer_us() / 1000000u), U(ticks), U(gic_spurious));
+			uint32_t isr = uart_isr();
+			printf("uptime %u s, ticks %u, spurious IRQs %u, rx %u bytes (SR 0x%03x ISR 0x%04x)\n",
+			       U(timer_us() / 1000000u), U(ticks), U(gic_spurious), U(uart_rx_count),
+			       U(uart_sr()), U(isr));
 		}
 	}
 }
