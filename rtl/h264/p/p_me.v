@@ -1,0 +1,374 @@
+// p_me: predictive integer motion estimation of one 16x16 MB (Phase 6b
+// Track P, P3; docs/h264-pframes.md P3). Bit-exact with
+// sim/h264/models/me.py decide_p_mb's search (candidates, refine_passes with
+// refine_pts = 8, mv_bits, cost); bench sim/h264/test_p_me.py (run.py
+// p_me, harness tb/me_tb.v).
+//
+// Even integer MVs only (MeParams(even_only=True, refine_pts=8), the
+// Phase 6b exit mode); MV range +-RX x +-RY integer pel, intersected with
+// "reference block inside the picture" (no edge clamping in v1).
+//
+// Per MB (go, with the p_mvpred outputs; the current MB's 16 luma rows are
+// loaded on cur_* before go):
+//   CAND  candidates skip MV, mvp, zero, A, B, C, co-located (absent if
+//         intra / unavailable), qpel -> integer (floor), rounded toward
+//         zero to even, clipped into the search area, de-duplicated (first
+//         occurrence kept): 3 cycles.
+//   EVAL  per candidate 4 window reads (rows 4q..4q+3, q = 0..3) to the
+//         window cache (p_refwin luma port, tag {eval, q}); each returned
+//         block goes with the matching source rows to the SAD unit
+//         (s1_sad64, outside this module so that S1 can share it); the 4
+//         totals of an eval are summed, cost = 16 SAD + lambda * bits(mv)
+//         (bits = 1 if 4 mv == skip MV, else 1 + se(mvd x) + se(mvd y),
+//         se(v) = 2 bitlen(|v|) + 1), compared in issue order (strictly
+//         lower wins: the first evaluated wins ties).
+//   RING  once every candidate result is in: the 8 points (dx, dy) in
+//         {-2, 0, 2}^2 \ (0, 0) around the best, raster order, points
+//         outside the area dropped; evaluated as above.
+//   DONE  best MV (qpel), best cost, the skip MV's SAD (eval 0, which is
+//         the skip MV whenever skip_ok) and skip_ok (skip MV integer, even,
+//         in the area), one-cycle `done`.
+// lambda = LAMBDA16[QP] (intra.py; same table as s1_intra).
+//
+// Monitor outputs ev_* (one pulse per evaluated MV, in evaluation order)
+// for benches; unused in hardware.
+`timescale 1ps / 1ps
+module p_me #(
+    parameter MVW = 12,
+    parameter RX  = 32,
+    parameter RY  = 16,
+    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped
+) (
+    input              clk,
+    input              rst,
+    input      [6:0]   mb_width,
+    input      [6:0]   mb_height,
+    input      [5:0]   qp,
+    // current MB luma, row r (sample x at [8x +: 8])
+    input              cur_we,
+    input      [3:0]   cur_row,
+    input      [127:0] cur_data,
+    // MB start
+    input              go,
+    output             busy,
+    input      [6:0]   mb_x,
+    input      [6:0]   mb_y,
+    input      [MVW-1:0] mvp_x,
+    input      [MVW-1:0] mvp_y,
+    input      [MVW-1:0] skip_x,
+    input      [MVW-1:0] skip_y,
+    input      [2:0]   nb_inter,
+    input      [3*MVW-1:0] nb_mvx,
+    input      [3*MVW-1:0] nb_mvy,
+    input              col_inter,
+    input      [MVW-1:0] col_mvx,
+    input      [MVW-1:0] col_mvy,
+    // window cache luma read port
+    output reg         ly_req,
+    output reg [10:0]  ly_x,
+    output reg [10:0]  ly_y,
+    output reg [7:0]   ly_tag,
+    input              ly_valid,
+    input      [511:0] ly_data,
+    input      [7:0]   ly_tag_out,
+    // SAD unit
+    output reg         sad_valid,
+    output reg [511:0] sad_a,
+    output reg [511:0] sad_b,
+    output reg [7:0]   sad_tag,
+    input              sad_out_valid,
+    input      [13:0]  sad_total,
+    input      [7:0]   sad_out_tag,
+    // result
+    output reg         done,
+    output reg [MVW-1:0] best_mvx,  // qpel
+    output reg [MVW-1:0] best_mvy,
+    output reg [21:0]  best_cost,
+    output reg [15:0]  skip_sad,
+    output reg         skip_ok,
+    output reg [3:0]   n_evals,
+    output     [10:0]  lambda,      // LAMBDA16[qp] of the current MB (for p_pdec)
+    // monitor
+    output reg         ev_valid,
+    output reg signed [7:0] ev_mvx,
+    output reg signed [7:0] ev_mvy,
+    output reg [15:0]  ev_sad,
+    output reg [21:0]  ev_cost
+);
+    function [10:0] lam16;          // round(16 sqrt(0.85 * 2^((QP - 12) / 3))), as s1_intra
+        input [5:0] q;
+        case (q)
+            0: lam16 = 4;    1: lam16 = 4;    2: lam16 = 5;    3: lam16 = 5;    4: lam16 = 6;
+            5: lam16 = 7;    6: lam16 = 7;    7: lam16 = 8;    8: lam16 = 9;    9: lam16 = 10;
+            10: lam16 = 12;  11: lam16 = 13;  12: lam16 = 15;  13: lam16 = 17;  14: lam16 = 19;
+            15: lam16 = 21;  16: lam16 = 23;  17: lam16 = 26;  18: lam16 = 30;  19: lam16 = 33;
+            20: lam16 = 37;  21: lam16 = 42;  22: lam16 = 47;  23: lam16 = 53;  24: lam16 = 59;
+            25: lam16 = 66;  26: lam16 = 74;  27: lam16 = 83;  28: lam16 = 94;  29: lam16 = 105;
+            30: lam16 = 118; 31: lam16 = 132; 32: lam16 = 149; 33: lam16 = 167; 34: lam16 = 187;
+            35: lam16 = 210; 36: lam16 = 236; 37: lam16 = 265; 38: lam16 = 297; 39: lam16 = 334;
+            40: lam16 = 375; 41: lam16 = 421; 42: lam16 = 472; 43: lam16 = 530; 44: lam16 = 595;
+            45: lam16 = 668; 46: lam16 = 749; 47: lam16 = 841; 48: lam16 = 944; 49: lam16 = 1060;
+            50: lam16 = 1189; default: lam16 = 1335;
+        endcase
+    endfunction
+    function [3:0] bitlen;          // bit length of a 13-bit magnitude
+        input [12:0] v;
+        integer b;
+        begin
+            bitlen = 4'd0;
+            for (b = 0; b < 13; b = b + 1) if (v[b]) bitlen = b + 1;
+        end
+    endfunction
+    // qpel -> integer pel (floor), rounded toward zero to even
+    function signed [9:0] to_even;
+        input signed [MVW-1:0] q;
+        reg   signed [9:0] v;
+        begin
+            v = q >>> 2;
+            to_even = !v[0] ? v : v[9] ? v + 10'sd1 : v - 10'sd1;
+        end
+    endfunction
+    function signed [7:0] clip;
+        input signed [9:0] v;
+        input signed [7:0] lo, hi;
+        clip = (v < lo) ? lo : (v > hi) ? hi : v[7:0];
+    endfunction
+
+    // ---------------------------------------------------------------- current MB
+    reg  [127:0] cur [0:15];
+    always @(posedge clk) if (cur_we) cur[cur_row] <= cur_data;
+
+    // ---------------------------------------------------------------- MB registers
+    localparam P_IDLE = 3'd0, P_C1 = 3'd1, P_C2 = 3'd2, P_C3 = 3'd3, P_CAND = 3'd4, P_RW = 3'd5,
+               P_RING = 3'd6, P_FIN = 3'd7;
+    reg  [2:0]  ph;
+    reg  [6:0]  mx, my;
+    reg  [10:0] lam;
+    reg  signed [MVW-1:0] pvx, pvy, skx, sky;
+    reg  signed [7:0] xmin, xmax, ymin, ymax;
+    reg  signed [MVW-1:0] rawx [0:6], rawy [0:6];
+    reg  [6:0]  present;
+    reg  signed [9:0] ex [0:6], ey [0:6];
+    reg  signed [7:0] cx [0:6], cy [0:6];
+    reg  [6:0]  todo;               // candidates still to issue (CAND) / ring points (RING)
+    reg  signed [7:0] rx [0:7], ry [0:7];
+    reg  signed [7:0] bmx, bmy;     // best so far (integer)
+    reg  [21:0] bcost;
+    reg         bvalid;
+    reg  [3:0]  e_iss;              // evals issued
+    reg  [3:0]  e_res;              // evals completed
+    reg  [1:0]  q;
+    reg  [7:0]  todo_r;
+    assign busy = ph != P_IDLE;
+    assign lambda = lam;
+    integer i;
+
+    wire [6:0]  rem_x = mb_width - 7'd1 - mb_x, rem_y = mb_height - 7'd1 - mb_y;
+
+    // next candidate / ring point (lowest set bit)
+    reg  [2:0]  pick;
+    reg         any;
+    always @(*) begin
+        pick = 3'd0;
+        any = 1'b0;
+        for (i = 7; i >= 0; i = i - 1)
+            if ((ph == P_RING) ? todo_r[i] : (i < 7 && todo[i])) begin pick = i; any = 1'b1; end
+    end
+    wire signed [7:0] px = (ph == P_RING) ? rx[pick] : cx[pick];
+    wire signed [7:0] py = (ph == P_RING) ? ry[pick] : cy[pick];
+
+    // issue: per eval 4 reads; the eval's MV goes to the bits pipeline at q = 0
+    reg         iss;
+    reg  signed [7:0] imx, imy;
+    always @(posedge clk) begin
+        ly_req <= 1'b0;
+        done <= 1'b0;
+        iss <= 1'b0;
+        if (rst) begin
+            ph <= P_IDLE;
+        end else case (ph)
+        P_IDLE: if (go) begin
+            mx <= mb_x; my <= mb_y;
+            lam <= lam16(qp);
+            pvx <= mvp_x; pvy <= mvp_y; skx <= skip_x; sky <= skip_y;
+            xmin <= (16 * mb_x >= RX) ? -RX : -$signed({1'b0, mb_x, 4'd0});
+            xmax <= (16 * rem_x >= RX) ? RX : $signed({1'b0, rem_x, 4'd0});
+            ymin <= (16 * mb_y >= RY) ? -RY : -$signed({1'b0, mb_y, 4'd0});
+            ymax <= (16 * rem_y >= RY) ? RY : $signed({1'b0, rem_y, 4'd0});
+            rawx[0] <= skip_x; rawy[0] <= skip_y;
+            rawx[1] <= mvp_x; rawy[1] <= mvp_y;
+            rawx[2] <= 0; rawy[2] <= 0;
+            for (i = 0; i < 3; i = i + 1) begin
+                rawx[3 + i] <= nb_mvx[MVW * i +: MVW];
+                rawy[3 + i] <= nb_mvy[MVW * i +: MVW];
+            end
+            rawx[6] <= col_mvx; rawy[6] <= col_mvy;
+            present <= {col_inter, nb_inter, 3'b111};
+            ph <= P_C1;
+        end
+        P_C1: begin
+            for (i = 0; i < 7; i = i + 1) begin
+                ex[i] <= to_even(rawx[i]);
+                ey[i] <= to_even(rawy[i]);
+            end
+            ph <= P_C2;
+        end
+        P_C2: begin
+            for (i = 0; i < 7; i = i + 1) begin
+                cx[i] <= clip(ex[i], xmin, xmax);
+                cy[i] <= clip(ey[i], ymin, ymax);
+            end
+            ph <= P_C3;
+        end
+        P_C3: begin
+            todo <= dedup(present);
+            e_iss <= 4'd0;
+            q <= 2'd0;
+            ph <= P_CAND;
+        end
+        P_CAND, P_RING: begin
+            if (any) begin
+                ly_req <= 1'b1;
+                ly_x <= {mx, 4'd0} + {{3{px[7]}}, px};
+                ly_y <= {my, 4'd0} + {{3{py[7]}}, py} + {q, 2'd0};
+                ly_tag <= {2'b0, e_iss, q};
+                if (q == 2'd0) begin
+                    iss <= 1'b1;
+                    imx <= px; imy <= py;
+                end
+                q <= q + 2'd1;
+                if (q == 2'd3) begin
+                    e_iss <= e_iss + 4'd1;
+                    if (ph == P_RING) todo_r[pick] <= 1'b0;
+                    else todo[pick] <= 1'b0;
+                end
+            end else if (e_res == e_iss) begin
+                if (ph == P_CAND) ph <= P_RW;
+                else ph <= P_FIN;
+            end
+        end
+        P_RW: begin                 // ring around the best candidate, dropped outside the area
+            for (i = 0; i < 8; i = i + 1) begin
+                rx[i] <= bmx + ring_dx(i);
+                ry[i] <= bmy + ring_dy(i);
+                todo_r[i] <= in_area(bmx + ring_dx(i), bmy + ring_dy(i));
+                if (BUG == 3) begin
+                    rx[i] <= clip(bmx + ring_dx(i), xmin, xmax);
+                    ry[i] <= clip(bmy + ring_dy(i), ymin, ymax);
+                    todo_r[i] <= 1'b1;
+                end
+            end
+            ph <= P_RING;
+        end
+        default: begin              // P_FIN
+            done <= 1'b1;
+            best_mvx <= {{(MVW-10){bmx[7]}}, bmx, 2'b00};
+            best_mvy <= {{(MVW-10){bmy[7]}}, bmy, 2'b00};
+            best_cost <= bcost;
+            n_evals <= e_iss;
+            ph <= P_IDLE;
+        end
+        endcase
+    end
+
+    function [6:0] dedup;
+        input [6:0] pr;
+        integer a, b;
+        begin
+            dedup = pr;
+            if (BUG != 2)
+                for (a = 1; a < 7; a = a + 1)
+                    for (b = 0; b < a; b = b + 1)
+                        if (pr[a] && pr[b] && cx[a] == cx[b] && cy[a] == cy[b]) dedup[a] = 1'b0;
+        end
+    endfunction
+    function signed [7:0] ring_dx;  // raster order: dy outer, dx inner, centre skipped
+        input integer k;
+        ring_dx = (k == 0 || k == 3 || k == 5) ? -8'sd2 : (k == 1 || k == 6) ? 8'sd0 : 8'sd2;
+    endfunction
+    function signed [7:0] ring_dy;
+        input integer k;
+        ring_dy = (k < 3) ? -8'sd2 : (k < 5) ? 8'sd0 : 8'sd2;
+    endfunction
+    function in_area;
+        input signed [7:0] x, y;
+        in_area = x >= xmin && x <= xmax && y >= ymin && y <= ymax;
+    endfunction
+
+    // ---------------------------------------------------------------- bits per eval (lambda * bits)
+    reg  signed [12:0] b1x, b1y;
+    reg         b1s, b2s, b1v, b2v;
+    reg  [3:0]  b1e, b2e, b3e;
+    reg  [5:0]  b2bits;
+    reg  [16:0] lb [0:15];
+    reg  signed [7:0] evx [0:15], evy [0:15];
+    reg  [3:0]  e_bits;             // eval index of the bits pipeline input
+    always @(posedge clk) begin
+        if (ph == P_C3) e_bits <= 4'd0;
+        else if (iss) e_bits <= e_bits + 4'd1;
+        // stage 1: mvd (qpel), skip test
+        b1v <= iss;
+        b1e <= e_bits;
+        b1x <= $signed({imx, 2'b00}) - pvx;
+        b1y <= $signed({imy, 2'b00}) - pvy;
+        b1s <= $signed({imx, 2'b00}) == skx && $signed({imy, 2'b00}) == sky;
+        if (iss) begin evx[e_bits] <= imx; evy[e_bits] <= imy; end
+        // stage 2: bits
+        b2v <= b1v;
+        b2e <= b1e;
+        b2bits <= b1s ? 6'd1 : 6'd3 + {bitlen(b1x[12] ? -b1x : b1x), 1'b0} + {bitlen(b1y[12] ? -b1y : b1y), 1'b0};
+        // stage 3: lambda * bits
+        if (b2v) lb[b2e] <= lam * b2bits;
+    end
+
+    // ---------------------------------------------------------------- window data -> SAD
+    always @(posedge clk) begin
+        sad_valid <= !rst && ly_valid;
+        sad_b <= ly_data;
+        sad_tag <= ly_tag_out;
+        sad_a <= {cur[{ly_tag_out[1:0], 2'd3}], cur[{ly_tag_out[1:0], 2'd2}],
+                  cur[{ly_tag_out[1:0], 2'd1}], cur[{ly_tag_out[1:0], 2'd0}]};
+    end
+
+    // ---------------------------------------------------------------- results
+    reg  [15:0] acc;
+    reg         r1v;
+    reg  [3:0]  r1e;
+    reg  [15:0] r1sad;
+    reg         r2v;
+    reg  [3:0]  r2e;
+    reg  [21:0] r2cost;
+    reg  [15:0] r2sad;
+    wire [15:0] sum4 = acc + sad_total;
+    always @(posedge clk) begin
+        if (sad_out_valid) acc <= (sad_out_tag[1:0] == 2'd0) ? {2'b0, sad_total} : sum4;
+        r1v <= !rst && sad_out_valid && sad_out_tag[1:0] == 2'd3;
+        r1e <= sad_out_tag[5:2];
+        r1sad <= sum4;
+        r2v <= !rst && r1v;
+        r2e <= r1e;
+        r2sad <= r1sad;
+        r2cost <= {r1sad, 4'd0} + lb[r1e];
+        ev_valid <= !rst && r2v;
+        ev_mvx <= evx[r2e];
+        ev_mvy <= evy[r2e];
+        ev_sad <= r2sad;
+        ev_cost <= r2cost;
+        if (ph == P_C3) begin
+            e_res <= 4'd0;
+            bvalid <= 1'b0;
+            skip_ok <= skx[1:0] == 2'b00 && skx[2] == 1'b0 && sky[1:0] == 2'b00 && sky[2] == 1'b0
+                       && in_area(skx[9:2], sky[9:2]) && skx[MVW-1:9] == {(MVW-9){skx[8]}}
+                       && sky[MVW-1:9] == {(MVW-9){sky[8]}};
+        end else if (r2v) begin
+            e_res <= e_res + 4'd1;
+            if (!bvalid || r2cost < bcost || (BUG == 1 && r2cost == bcost)) begin
+                bvalid <= 1'b1;
+                bcost <= r2cost;
+                bmx <= evx[r2e];
+                bmy <= evy[r2e];
+            end
+            if (r2e == 4'd0) skip_sad <= r2sad;
+        end
+    end
+endmodule

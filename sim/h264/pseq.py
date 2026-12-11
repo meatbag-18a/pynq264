@@ -1,0 +1,67 @@
+"""Model P-picture sequences for the Track P RTL benches (Phase 6b, P3/P4).
+
+p_sequence() encodes synthetic content (check_pframes.content) with the
+model encoder (me.encode_i_frame / encode_p_frame, IDR every 10) and
+returns, for every P picture, what S1 sees per MB: the p_mvpred outputs
+(A/B/C/D neighbours, mvp, skip MV, co-located entry) and the model's
+decision (me.PDecision with the evaluated (mv, sad, cost) list in SAD-unit
+order, intra decision and costs), plus the source and reference pictures.
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "models"))
+import check_pframes as cp  # noqa: E402
+import me  # noqa: E402
+import mvpred  # noqa: E402
+
+IDR_INTERVAL = 10
+
+
+class RecCol(mvpred.ColMvStore):
+    def read(self, n):
+        e = super().read(n)
+        self.log.append(e)
+        return e
+
+
+def p_sequence(kind, r, mbw, mbh, n, qp, kw=None, p=None, with_i=False):
+    """-> list of dict(type="P", src, ref, rec, qp, mbs=[dict(mbx, mby, nbs, col, mvp, skip, dec)])
+    for the P pictures of an n-picture sequence; with_i: also
+    dict(type="I", src, rec, qp, mbw, mbh) for the I pictures, in order."""
+    p = p or me.MeParams()
+    mvctx, colmv = cp.RecMvContext(mbw, mbh), RecCol(mbw * mbh)
+    out, ref = [], None
+    for i, src in enumerate(cp.content(kind, r, mbw, mbh, n, **(kw or {}))):
+        colmv.log = []
+        if i % IDR_INTERVAL == 0:
+            _, ref = me.encode_i_frame(src, qp, mvctx, colmv)
+            if with_i:
+                out.append(dict(type="I", src=src, rec=ref, qp=qp, mbw=mbw, mbh=mbh))
+            continue
+        _, rec, decs = me.encode_p_frame(src, ref, qp, mvctx, colmv, p)
+        mbs = []
+        for k in range(mbw * mbh):
+            mbx, mby = k % mbw, k // mbw
+            d = decs[(mbx, mby)]
+            mbs.append(dict(mbx=mbx, mby=mby, nbs=mvctx.log[k], col=colmv.log[k], mvp=d.mvp, skip=d.skip_mv,
+                            dec=d))
+        out.append(dict(type="P", src=src, ref=ref, rec=rec, qp=qp, mbs=mbs, mbw=mbw, mbh=mbh))
+        ref = rec
+    return out
+
+
+def best_of(evals):
+    """(mv, cost) of the first eval with the minimum cost (strict <)."""
+    best = None
+    for mv, sad, cost in evals:
+        if best is None or cost < best[1]:
+            best = (mv, cost)
+    return best
+
+
+def skip_ok(skq, mbx, mby, mbw, mbh, p=None):
+    p = p or me.MeParams()
+    sk = (skq[0] >> 2, skq[1] >> 2)
+    area = me.search_area(mbx, mby, mbw, mbh, p)
+    return skq[0] % 4 == 0 and skq[1] % 4 == 0 and me.in_area(sk, area) and sk[0] % 2 == 0 and sk[1] % 2 == 0
