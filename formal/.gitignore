@@ -1,2 +1,4 @@
 # sby work directories (<job>_<task>/ next to each .sby file)
 /*/*_*/
+# sby job status database (<job>/status.sqlite, sby v0.71)
+/*/*/status.sqlite
