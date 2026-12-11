@@ -27,6 +27,8 @@ BENCHES = {
     "packer": ("packer_tb", CHECKERS + [RTL / "h264_pack_arb.v", RTL / "h264_packer.v", HERE / "tb/packer_tb.v"],
                "test_packer", {}),
     "s2_xform": ("s2_xform", CHECKERS + sorted((RTL / "s2").glob("s2_*.v")), "test_s2_xform", {}),
+    "s2_ipred": ("ipred_tb", CHECKERS + sorted((RTL / "s2").glob("s2_*.v")) + [HERE / "tb/ipred_tb.v"],
+                 "test_s2_ipred", {}),
 }
 
 
