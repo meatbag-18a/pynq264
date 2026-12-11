@@ -11,7 +11,9 @@ can feed IN over a loopback cable as a known source.
 **Status:** in progress. RTL and cocotb benches done (2026-12-10). The
 Phase 2 DVI re-encode bitstream misses timing since the DRP change and is
 not pursued (user decision); the go/no-go runs on the Phase 3 bitstream,
-which has the same receiver. The hardware run is pending. See
+which has the same receiver. **Go/no-go passed on the board
+(2026-12-11): 1080p60 viable** (0 errors, eyes 6-9 taps; user decision);
+a multi-hour soak is still open. See
 [02-results.md](02-results.md).
 
 ## Steps

@@ -164,5 +164,5 @@ step and names the CEA mode (`= 1080p50 (CEA VIC 31)`).
 Not covered: a multi-hour soak at 1080p60 (the run was ~10 min with mode
 changes); a stated `--rescan` series per lane is summarised as 6-9 taps.
 
-**Decision:** pending (user): 1080p60 passthrough viable, or the fallback
-(PLAN.md §12).
+**Decision (user, 2026-12-11): 1080p60 passthrough is viable**; no
+fallback. Recorded in PLAN.md §13 and §12.

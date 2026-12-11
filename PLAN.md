@@ -458,7 +458,7 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| 1080p60 TMDS input beyond the `-1` I/O spec | No 1080p60 passthrough | Phase 2 go/no-go. Fallback to 1080p30 or 720p60. |
+| 1080p60 TMDS input beyond the `-1` I/O spec | No 1080p60 passthrough | Phase 2 go/no-go: **passed** 2026-12-11 (eyes 6-9 taps, 0 errors). Fallback (1080p30/720p60) not needed. |
 | openXC7 gaps (SERDES/IDELAY/MMCM/PS7, timing) | Toolchain blocker | Phase 0 spike. Vendor-neutral RTL. |
 | hardh264 VHDL through GHDL/Yosys/openXC7 | Synthesis friction | Try early (Phase 6). Port problem parts to Verilog if needed. |
 | hardh264 quality or features weaker than hoped | Lower quality per bit | We have bitrate to spare (≤ 240 Mb/s). Phase 9 improvements. |
@@ -508,5 +508,9 @@ with goal, dependencies, step checklist and exit criteria. Summary:
     note), K = 2, DDR input buffer;
   - deferred as optional: SATD mode decision (Phase 9) and a P_Skip
     bypass of the transform loop (Phase 11 or 9).
+- 1080p60 passthrough (2026-12-11, Phase 2 go/no-go): **viable**, no
+  fallback. On the board: 0 symbol errors, eyes 6-9 taps per lane (78 ps
+  taps, ~8.6-tap UI) at 1080p60/50 from a PC source
+  (docs/phases/02-results.md). A multi-hour soak is still to be run.
 
 No open questions at the moment.
