@@ -206,6 +206,17 @@ game and film/VHS clips.
   HPD pin while the PL is unconfigured (pre-configuration pin state).
   Workaround: press BTN2 once after a cold start.
 
+### Later TODOs (tooling)
+- **nextpnr: count LUT sites, not cells (T1).** The himbaechel xilinx
+  `check_part_limits`/utilisation report counts every SLICE_LUTX cell, but
+  the limit is the 53,200 6-LUT positions, so cells sharing a site (carry
+  DI feed-throughs in the 5LUT half, the second RAMD32 of a LUT-RAM pair)
+  count twice. The H.264 core shows 93 % cells for ~67 % sites
+  (docs/phases/06b-results.md, step 8). Once mode A and the platform are
+  combined the tool would refuse a design that fits in silicon. ~30–50
+  lines in `part_resources.cc` and the report; goes in the nextpnr fork
+  (2026-12-11, user).
+
 ### Later TODOs (quality)
 - **Coarse motion search.** v1's predictive ME only refines ±2 pel
   around its candidates (zero, mvp, A/B/C, co-located), so motion that no
