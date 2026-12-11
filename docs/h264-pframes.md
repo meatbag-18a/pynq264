@@ -414,9 +414,9 @@ process.
   co-located, mvp) already lies within 2 pel of it.
   - A uniform 10 × 6 pel/frame pan at 176×144 codes 99 % intra, and a
     (−4, 2) pan 32 % intra.
-  - Moving content needs an MV seed to start from. Check this on the
-    corpus (next run 3) before choosing a fix, e.g. repeated refinement
-    or a coarse ring.
+  - Moving content needs an MV seed to start from. Decided (user,
+    2026-12-11): ±2 refinement is good enough for Phase 6b; a coarse
+    search is a later TODO in PLAN.md ("Later TODOs (quality)").
 
 ## Open questions
 
@@ -463,7 +463,7 @@ process.
    with streams decoded by ffmpeg and checked against recon.
 2. Done (`check_pframes.py --group rules`): the targeted MV-prediction
    rule streams (P2 step 2) through ffmpeg.
-3. Corpus statistics with `me.py` on a few 1080p frames per clip. Pure
+3. (Not planned for now, user 2026-12-11.) Corpus statistics with `me.py` on a few 1080p frames per clip. Pure
    Python takes minutes per frame. Collect:
    - shares of skip, P16 and intra;
    - P bits/MB;

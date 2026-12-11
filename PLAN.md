@@ -195,6 +195,16 @@ game and film/VHS clips.
   these rest on the cocotb benches with protocol checkers and
   broken-variant tests. Needed for the Phase 6b exit criteria.
 
+### Later TODOs (quality)
+- **Coarse motion search.** v1's predictive ME only refines ±2 pel
+  around its candidates (zero, mvp, A/B/C, co-located), so motion that no
+  candidate already lies near is never found: in the model a uniform 10 × 6
+  pel/frame pan codes 99 % intra, a (−4, 2) pan 32 % (Track P checks,
+  582e892). Accepted as good enough for Phase 6b (user, 2026-12-11). Later:
+  add a coarse search (e.g. a few long-range or global-MV candidates, a
+  coarse ring, or a subsampled pre-search). S1 has room for ~5 more
+  4-cycle candidates before 1080p60 gets tight.
+
 ### Recording on the PC
 Use `mirrorctl` (§4a). The stream is also playable live with
 `vlc udp://@:5004` or mpv, once `mirrorctl start` has asked the board to
