@@ -36,6 +36,21 @@ attributed to meatbag-18a, set in the submodule's local git config.
     flip-flop D bypass and the F7/F8 selects off a claimed pin.
   - No FASM change was needed.
 
+### Unpushed WIP (local to this checkout, not pinned)
+
+- `d66e1c5` xilinx: `-o carry-di-bypass=fit|always` (WIP checkpoint, carry
+  tests not yet run). **Unpushed WIP**: it exists only in
+  `pynq/src/nextpnr` on this machine. The submodule pin,
+  `NEXTPNR_FORK_HASH` and the installed binary are all still `f29e8ae`.
+  - `always` (default) is f29e8ae's behaviour.
+  - `fit` takes the bypass only where the 5LUT cannot hold DI.
+  - Built and pack-tested only (docs/phases/06b-results.md, "Run 3 cluster
+    and congestion").
+  - Before pushing and re-pinning: run `rtl/h264/eval/carry_test/run.sh`
+    (`check_carry_di.py`, bit2fasm round trip) with the default and with
+    `-o carry-di-bypass=fit`. A hardware check is needed only if `fit` is
+    ever used.
+
 ## Status
 
 - Checked without hardware (`rtl/h264/eval/carry_test/`): the test design
