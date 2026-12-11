@@ -396,13 +396,15 @@ fixes in with tests before the rework.
   - P pictures cost the same cycles as I pictures at equal bits/MB.
   - Details: 06b-results.md, "Steps 8–9 (no P&R)".
 - [ ] Fmax sufficient for **1080p60** on the XC7Z020-1 with nextpnr-xilinx
-  (user, 2026-12-11; was "≥ 100 MHz"). Required clock = 489,600 MB/s ×
-  the worst per-frame cycles/MB at 1080p60, 240 Mb/s, IDR 10 (every frame
-  finishes in 1/60 s, one input buffer). With the measured cycles (I
-  frames up to ~2,100 bits/MB ≈ 185 cycles/MB after A2) that is
-  **≈ 91 MHz**; recompute from measured cycles whenever the RTL changes.
-  (Averaging over the GOP via the DDR input buffer would lower it towards
-  ~65 MHz, but that is not assumed.)
+  (user, 2026-12-11; was "≥ 100 MHz"). **Target (user, 2026-12-11):**
+  the **group-average** clock for 1080p60 plus ~10 % margin: 489,600 MB/s ×
+  the average cycles/MB over an IDR group at 240 Mb/s (≈ 63–66 MHz floor
+  with the measured ~129 cycles/MB P and 135–180 I), so **≈ 72 MHz**. The core may average over the group through the DDR input
+  buffers (≥ 2); overruns are handled by a defined frame drop (Phase 7).
+  Recompute from measured cycles whenever the RTL changes. The stricter
+  per-frame target (every frame in 1/60 s: ≈ 91 MHz with I frames at ~185
+  cycles/MB) is the longer-term goal, with the work items on the PLAN.md
+  TODO list ("Later TODOs (timing)").
   (`rtl/h264/eval/pnr.sh` adapted).
   - **Open.** First P&R attempt (2026-12-11): flat synthesis and packing
     done (`TOP=core rtl/h264/eval/pnr.sh`). Placement was stopped by the
@@ -475,8 +477,8 @@ fixes in with tests before the rework.
   list, user 2026-12-11: the ≥ 10⁸-macroblock randomised stress run and the
   formal proofs of the scheduler/arbiters.)
 - Synthesis + place-and-route for the XC7Z020-1 that fits the device and
-  closes timing at a clock sufficient for 1080p60 (step 8: ≈ 91 MHz with
-  today's cycles; the fixed 100 MHz and the "≤ ~50 % of the LUTs" target
+  closes timing at a clock sufficient for 1080p60 (step 8: the
+  group-average target with ~10 % margin, ≈ 72 MHz with today's cycles; the fixed 100 MHz and the "≤ ~50 % of the LUTs" target
   are relaxed, user 2026-12-11).
 - Quality versus x264 Baseline recorded on the corpus.
 

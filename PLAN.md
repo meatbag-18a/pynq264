@@ -82,8 +82,9 @@ Revision history:
   headroom); conformant on the corpus (decoder == reconstruction, every
   frame). yosys after the area pass: ~27.5k logic LUT + ~1.7k LUT-eq
   LUT-RAM, ~21k FF, ~56 BRAM36, 25 DSP. **Timing closure is in progress**;
-  the target is the clock sufficient for 1080p60 (≈ 91 MHz with today's
-  cycles; first P&R: 57.65 MHz after placement, routing congested).
+  the target is the group-average clock for 1080p60 plus ~10 % margin
+  (≈ 72 MHz; per-frame ≈ 91 MHz later). P&R so far: run 2 57.65 MHz
+  after placement, run 4 (fixed RTL, density-limited placement) 69.5 MHz.
 
 ### Pipeline (1080p30)
 1. **Frame-rate selection:** inputs ≤ 30 fps are encoded every frame. 50 or
@@ -222,6 +223,37 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   combined the tool would refuse a design that fits in silicon. ~30–50
   lines in `part_resources.cc` and the report; goes in the nextpnr fork
   (2026-12-11, user).
+
+### Later TODOs (timing: from the ~72 MHz group-average target to 91 MHz per frame)
+Phase 6b closes at the group-average clock (≈ 72 MHz). Reaching the
+per-frame 1080p60 clock (≈ 91 MHz, every frame in 1/60 s) needs both a
+faster clock and a smaller per-frame cycle peak. Candidates, roughly in
+order of expected value (measure each with a P&R A/B, no seed sweeps):
+- **Remaining critical paths in RTL.** Pipeline whatever families run 4+
+  report (the post-placement worst paths at 69.5 MHz are mostly routing
+  delay, ~63 %). Known suspects: the `s2_quant` Qe stage (shift + clamp +
+  negate + nonzero count in one cycle), the S1 decision tree, the `p_s1`
+  /ME cost compare. Pipeline only where cycles/MB stay flat (latency in
+  the I4x4 loop counts: L ≤ 22).
+- **Placement density and routing.** `--placer-heap-beta` tuning (0.5 in
+  run 4), post-placement FF replication (`-o replicate=on`), and RTL
+  fanout trees / register duplication for the high-fanout selects found
+  in the congestion analysis (`u_ip.lseq`, `ly_tag_out`, `u_mc.ca`,
+  `s1_row`, `u_s1.lbeat`, `u_win` selects, `u_ldc.rnd`), plus locality
+  (keep S1/S2/S3 clusters compact; region constraints if nextpnr-xilinx
+  supports them).
+- **Lower the per-frame peak (I frames).** Large I frames are S3-bound
+  (~180 cycles/MB at ~1,750 bits/MB): a faster bitstream path (K = 4 CAVLC,
+  merged header words, or a second CAVLC engine for chroma) would bring
+  I frames near the ~135-cycle pipeline floor, which alone drops the
+  per-frame requirement from ≈ 88 to ≈ 71 MHz. Rate control can help too:
+  a per-frame I-size cap or IDR every 5 (smaller I frames).
+- **Lower the floor (~129 cycles/MB for P).** Raise S2's quantiser-port
+  throughput (0.93 rows/cycle), overlap more across MBs, the P_Skip
+  bypass of S2 (optional list), keep ME at 8 refinement points.
+- **Tooling.** The nextpnr fork's `carry-di-bypass=fit` mode and T1 (site
+  counting) for when mode A joins the platform; timing-driven placement
+  options of nextpnr-xilinx.
 
 ### Later TODOs (quality)
 - **Coarse motion search.** v1's predictive ME only refines ±2 pel
@@ -598,9 +630,12 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   LUTs" limit for the one-core decision above is **relaxed**. It was a
   proxy for "small enough to place and route". The real goal is that the
   core fits and closes timing at **whatever clock is sufficient for
-  1080p60**, not 100 MHz per se: 489,600 MB/s × the worst per-frame
-  cycles/MB at 1080p60 / 240 Mb/s (≈ 185 today, so ≈ 91 MHz; recomputed
-  as the RTL changes).
+  1080p60**, not 100 MHz per se. Refined the same day: the Phase 6b
+  target is the **group-average** clock (cycles/MB averaged over an IDR
+  group through the DDR input buffers) **plus ~10 % margin, ≈ 72 MHz**
+  (floor ≈ 63–66 MHz with today's ~129 cycles/MB P frames); overruns get
+  a defined frame drop (Phase 7). The per-frame target (every frame in
+  1/60 s, ≈ 91 MHz) is the longer-term goal ("Later TODOs (timing)").
 - Mode A + mode B (2026-12-11): **two bitstreams**; mode B (JPEG-LS) is
   parked for now (user).
 - Phase 6b exit (2026-12-11, user): formal proofs of the arbiters and
