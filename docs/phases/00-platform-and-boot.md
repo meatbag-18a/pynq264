@@ -152,7 +152,7 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
     ([sw/pump/README.md](../../sw/pump/README.md), [00-results.md](00-results.md)).
   - [x] On the board (2026-12-10): banner and self-test PASS lines on UART0
     via both loaders; typed characters echo (`rx` count matches).
-- [ ] GEM0 + RTL8211E bring-up over MDIO: link at 1000 Mb/s, RGMII clock
+- [x] GEM0 + RTL8211E bring-up over MDIO: link at 1000 Mb/s, RGMII clock
   delays correct.
   - [x] Code (2026-12-11, `sw/pump/gem.c`, `phy.c`): GEM0 reset, TX clock
     per link speed (125/25/2.5 MHz from the IO PLL), MAC, descriptor rings
@@ -160,17 +160,18 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
     autonegotiation, link polling; RGMII delays selectable at run time
     (`delay strap|none|tx|rx|both`, default both). `make pump` warning-free,
     host tests pass ([00-results.md](00-results.md)).
-  - [ ] **Hardware pending:** link at 1000 Mb/s, a working delay setting
-    (procedure: [sw/pump/README.md](../../sw/pump/README.md), "Networking on
-    the board").
+  - [x] On the board (2026-12-11): PHY at MDIO address 1, link 1000 Mb/s
+    full duplex; RGMII delays **both** (= the board's straps) work, `rx`,
+    `tx` and `none` do not ([00-results.md](00-results.md)). Default stays
+    `both`, matching the DT's `rgmii-id`.
   - [x] GEM0 enabled in `boot/dts/zynq-pynq-z1.dts` (`rgmii-id`, no
     phy-handle: U-Boot scans for the PHY), marked to be confirmed; `make
     uboot` builds.
-- [ ] ARP + ICMP echo at 192.168.1.254 → `ping` from the PC.
+- [x] ARP + ICMP echo at 192.168.1.254 → `ping` from the PC.
   - [x] Code + host tests against reference packets built in Python (ARP
     reply/request, echo reply, padding, drops of bad checksums, fragments,
     other IPs, broadcast pings, other protocols); counters in `net`.
-  - [ ] **Hardware pending:** `ping 192.168.1.254`.
+  - [x] On the board (2026-12-11): 500/500 pings at 1400 B, 2 ms interval.
 - [x] UDP TX from DDR with zero-copy scatter-gather descriptors and checksum
   offload. Measure with a simple receiver: target ≥ 900 Mb/s at 1472-byte
   payloads, and jumbo frames if the PC NIC allows.
@@ -184,13 +185,13 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   - [x] On the board (2026-12-11): **957.0 Mb/s** UDP payload over 10 s at
     1472 B (line rate), 0 bad payloads; 80 of 812,989 datagrams (0.01 %)
     lost, all in the first ~2.5 s, on the PC side ([00-results.md](00-results.md)).
-- [ ] UDP control port 5000 skeleton (`status`, `start`, `stop`,
+- [x] UDP control port 5000 skeleton (`status`, `start`, `stop`,
   keepalive).
   - [x] Code + host tests (`sw/pump/ctrl.c`): `start [port]` streams the
     test datagrams to the requester, keepalive timeout 5 s (clients send one
     per second); `tools/pumpctl.py`; protocol draft in
     [docs/protocol.md](../protocol.md).
-  - [ ] **Hardware pending.**
+  - [x] On the board (2026-12-11): `pumpctl.py` works (user-reported).
 
 ## 6. Done = Phase 0 exit
 - [ ] `make sdimage` (with `pynq/env.sh` sourced) builds everything from a

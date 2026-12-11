@@ -97,5 +97,8 @@ register logic in `rtl/ps7/`.
   delays not yet checked on hardware (Phase 0 §5: `sw/pump` scans MDIO and can switch the
   delays at run time). GEM0 is enabled in the DT as `rgmii-id` without a phy-handle (to be
   confirmed). The Zynq-7000 GEM has no jumbo-frame support.
+- Ethernet, measured 2026-12-11 (bare-metal pump): RTL8211E at MDIO address **1**; RGMII
+  needs **both** PHY-internal delays (TX and RX), which the board's straps already select;
+  `rx`/`tx`/`none` alone fail. Factory MAC 00:18:3e:02:3c:5b in the QSPI (S25FL-S) OTP.
 - HDMI pins: cross-checked against Xilinx/PYNQ `base.xdc` (this project,
   `docs/phases/00-results.md`).

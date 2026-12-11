@@ -328,3 +328,26 @@ expected 812989, lost 80 (0.0098 %), late 0, duplicate 0, bad magic 0, bad paylo
   (no `sysctl` binary on this VM), a bigger NIC RX ring (`ethtool -G`), and
   a native receiver (mirrorctl, Rust, `recvmmsg`). Guaranteed delivery
   needs retransmission: see `05-capture-plumbing.md`, "Loss protection".
+
+## Ethernet on the board: PHY, RGMII delays, MAC (2026-12-11)
+
+From pump's `net` output and a delay sweep run from the dev VM (pump's
+`delay` command typed into the UART console; 500 pings of 1400 B at 2 ms
+from the PC per setting):
+
+- PHY: RTL8211E at **MDIO address 1**; link 1000 Mb/s full duplex.
+- MAC: **00:18:3e:02:3c:5b**, the factory MAC from the QSPI OTP (Digilent
+  OUI), so the board's flash is an S25FL-S with Digilent's MAC at OTP 0x20.
+
+| `delay` | ext page 0xA4 reg 28 | Ping | Board RX FCS / symbol errors |
+|---|---|---|---|
+| `both` (default) | 0x3d77 | 500/500 | 0 |
+| `strap` | (straps) | 500/500 | 0 |
+| `rx` | 0x2d77 | ARP fails | 0 (nothing received) |
+| `tx` | | ARP fails | +3 / +3 |
+| `none` | | ARP fails | +3 / +3 |
+
+So both internal delays are needed, and the board's straps already
+select them. The line-rate UDP run (957 Mb/s, 0 bad payloads) and ping
+and `pumpctl.py` (user-reported) all ran with `both`. The PC side's RX
+error counter did not move during the sweep.
