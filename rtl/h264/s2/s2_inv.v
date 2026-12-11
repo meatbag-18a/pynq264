@@ -20,8 +20,12 @@
 //      trip in the I4x4 loop.
 //   A block starts only if the recon FIFO has room counting all blocks
 //   started and not yet read (reader owns rf_issued, output side ro_rd_cnt).
+//   The candidate set the reader picks from is registered (one cycle old).
 // Then, every arrow a register:
-//   Rb  row 0 lane 0 := dcY/dcC (DC-path blocks); horizontal inverse pass
+//   Ra  store rows: the decision (slot, row) registered; store read and
+//       row 0 lane 0 := dcY/dcC (DC-path blocks). Bypass rows skip Ra.
+//   rv  row register
+//   Rb  horizontal inverse pass
 //   Rc  all four rows present: vertical pass on all 16, (h + 32) >> 6
 //       (the + 32 enters with d00 in Rb)
 //   Rd  recon = Clip1(pred + r) into the recon FIFO; slot freed (free pulse)
@@ -112,6 +116,9 @@ module s2_inv (
     reg [4:0]  rd_blk;
     reg [1:0]  rd_row;
     reg [2:0]  rf_issued;
+    reg        ra_v;                // Ra: a store row is read this cycle
+    reg [4:0]  ra_blk;
+    reg [1:0]  ra_row;
     wire [2:0] rf_occ = rf_issued - ro_rd_cnt;
     wire       credit = rf_occ < RF_DEPTH;
     wire [23:0] complete = w_tog ^ r_tog;
@@ -128,15 +135,43 @@ module s2_inv (
     end
     wire [23:0] cand = complete & (~sdcsep | dcok);
     localparam [23:0] RCOL = 24'haaa0a0;    // blocks 5, 7, 13, 15, 17, 19, 21, 23
-    wire [23:0] cand_r = cand & RCOL;
-    wire [23:0] cand_p = |cand_r ? cand_r : cand;
+    // Timing (Step 8, family 4): the candidate set is registered (cand_q,
+    // one cycle old) and the pick is made from it. A candidate only turns
+    // off when its row 3 is read (or, for a DC wait, after all blocks of
+    // that DC generation were read), so the one stale case is the block
+    // whose row 3 is taken this cycle: it is masked out of cand_q.
+    reg  [23:0] cand_q;
+    reg         cand_rq;                    // |(cand_q & RCOL)
+    wire [23:0] fin_oh = (rd_act && !rd_byp && rd_row == 2'd3) ? (24'd1 << rd_blk) : 24'd0;
+    wire [23:0] cand_n = cand & ~fin_oh;
+    always @(posedge clk)
+        if (rst) begin
+            cand_q  <= 24'd0;
+            cand_rq <= 1'b0;
+        end else begin
+            cand_q  <= cand_n;
+            cand_rq <= |(cand_n & RCOL);
+        end
+    // two-level priority pick: lowest index within each group of 8 in
+    // parallel, then the first non-empty group
+    wire [23:0] cand_p = cand_rq ? (cand_q & RCOL) : cand_q;
+    reg  [2:0]  gpk [0:2];
+    reg  [2:0]  gany;
     reg  [4:0]  pick;
+    integer     ig;
     always @* begin
-        pick = 5'd0;
-        for (ip = 23; ip >= 0; ip = ip - 1)
-            if (cand_p[ip]) pick = ip;
+        for (ig = 0; ig < 3; ig = ig + 1) begin
+            gpk[ig] = 3'd0;
+            for (ip = 7; ip >= 0; ip = ip - 1)
+                if (cand_p[8 * ig + ip]) gpk[ig] = ip;
+            gany[ig] = |cand_p[8 * ig +: 8];
+        end
+        pick = gany[0] ? {2'd0, gpk[0]} : gany[1] ? {2'd1, gpk[1]} : {2'd2, gpk[2]};
     end
-    wire byp_row0 = dq_ac && dq_row == 2'd0 && !dq_tag[1];
+    wire any_cand = |cand_q;
+    // a bypass block may not start right behind a store read still in Ra
+    // (both would load the row register in the same cycle)
+    wire byp_row0 = dq_ac && dq_row == 2'd0 && !dq_tag[1] && !ra_v;
 
     // this cycle's row: take, from which slot/row/source
     reg        take, t_byp;
@@ -147,31 +182,65 @@ module s2_inv (
         if (rd_act) begin
             t_byp = rd_byp;
             take = rd_byp ? dq_ac && dq_blk == rd_blk : 1'b1;
-        end else if (credit && |cand) begin
+        end else if (credit && any_cand) begin
             take = 1'b1; t_blk = pick; t_row = 2'd0;
         end else if (credit && byp_row0) begin
             take = 1'b1; t_byp = 1'b1; t_blk = dq_blk; t_row = 2'd0;
         end
     end
 
-    // row data (24-bit lanes) with the DC substituted
-    wire [63:0] srow = bs[{t_blk, t_row}];
-    wire [3:0]  ypos = {t_blk[3], t_blk[1], t_blk[2], t_blk[0]};
+    // Ra (store rows only): the decision of the previous cycle is
+    // registered (ra_*); the store row is read and its DC substituted here.
+    // A slot read in Ra keeps its contents and sdcsep until it is freed (Rd).
+    wire [63:0] srow = bs[{ra_blk, ra_row}];
+    wire [3:0]  ypos = {ra_blk[3], ra_blk[1], ra_blk[2], ra_blk[0]};
     reg signed [19:0] dcv;
-    reg signed [23:0] rv0, rv1, rv2, rv3;
+    reg signed [19:0] sv0;
     always @* begin
-        dcv = t_blk < 5'd16 ? dcy[20*ypos +: 20] : t_blk < 5'd20 ? dcb[20*t_blk[1:0] +: 20] : dcr[20*t_blk[1:0] +: 20];
-        rv0 = t_byp ? $signed(dq_d[19:0])  : $signed(srow[15:0]);
-        rv1 = t_byp ? $signed(dq_d[39:20]) : $signed(srow[31:16]);
-        rv2 = t_byp ? $signed(dq_d[59:40]) : $signed(srow[47:32]);
-        rv3 = t_byp ? $signed(dq_d[79:60]) : $signed(srow[63:48]);
-        if (!t_byp && sdcsep[t_blk] && t_row == 2'd0)
-            rv0 = dcv;
+        dcv = ra_blk < 5'd16 ? dcy[20*ypos +: 20] : ra_blk < 5'd20 ? dcb[20*ra_blk[1:0] +: 20] : dcr[20*ra_blk[1:0] +: 20];
+        sv0 = (sdcsep[ra_blk] && ra_row == 2'd0) ? dcv : $signed(srow[15:0]);
+    end
+
+    // row register (rv): a store row from Ra, or a bypass row straight from
+    // the dequantiser output (the bypass skips Ra: one cycle less in the
+    // I4x4 loop). Rows enter in decision order (byp_row0 holds off a
+    // bypass start while a store row is in Ra).
+    reg               rv_v;
+    reg [4:0]         rv_blk;
+    reg [1:0]         rv_row;
+    reg signed [19:0] rv0, rv1, rv2, rv3;
+    wire              take_byp = take && t_byp;
+    always @(posedge clk) begin
+        rv_v <= !rst && (ra_v || take_byp);
+        if (ra_v) begin
+            rv_blk <= ra_blk; rv_row <= ra_row;
+            rv0 <= sv0;
+            rv1 <= $signed(srow[31:16]);
+            rv2 <= $signed(srow[47:32]);
+            rv3 <= $signed(srow[63:48]);
+        end else if (take_byp) begin
+            rv_blk <= t_blk; rv_row <= t_row;
+            rv0 <= dq_d[19:0];
+            rv1 <= dq_d[39:20];
+            rv2 <= dq_d[59:40];
+            rv3 <= dq_d[79:60];
+        end
+`ifdef SIM
+        if (!rst && ra_v && take_byp) begin
+            $display("%0t ps: s2_inv: ERROR: store row and bypass row in the same cycle", $time);
+            n_err = n_err + 1;
+        end
+`endif
     end
 
     reg [4:0] ycnt;
     reg [1:0] bcnt, ccnt;
     always @(posedge clk) begin
+        ra_v <= !rst && take && !t_byp;
+        if (take) begin
+            ra_blk <= t_blk;
+            ra_row <= t_row;
+        end
         if (rst) begin
             rd_act <= 1'b0; r_tog <= 24'd0; rf_issued <= 3'd0;
             ycnt <= 5'd0; bcnt <= 2'd0; ccnt <= 2'd0;
@@ -184,13 +253,15 @@ module s2_inv (
             end
             rd_act <= t_row != 2'd3;
             rd_row <= t_row + 1'b1;
-            if (t_row == 2'd3) begin
-                r_tog[t_blk] <= ~r_tog[t_blk];
-                if (!t_byp && sdcsep[t_blk]) begin
-                    if (t_blk < 5'd16) begin
+            // row 3 is always taken by an active block (t_blk = rd_blk,
+            // t_byp = rd_byp): use the registered ones, off the pick path
+            if (rd_act && rd_row == 2'd3) begin
+                r_tog[rd_blk] <= ~r_tog[rd_blk];
+                if (!rd_byp && sdcsep[rd_blk]) begin
+                    if (rd_blk < 5'd16) begin
                         ycnt <= ycnt == 5'd15 ? 5'd0 : ycnt + 1'b1;
                         if (ycnt == 5'd15) dcy_free_tog <= ~dcy_free_tog;
-                    end else if (t_blk < 5'd20) begin
+                    end else if (rd_blk < 5'd20) begin
                         bcnt <= bcnt + 1'b1;
                         if (bcnt == 2'd3) dcb_free_tog <= ~dcb_free_tog;
                     end else begin
@@ -208,19 +279,19 @@ module s2_inv (
     reg [4:0]  rb_blk;
     reg signed [23:0] e0, e1, e2, e3;
     always @(posedge clk) begin
-        rb3 <= !rst && take && t_row == 2'd3;
-        if (take) begin
+        rb3 <= !rst && rv_v && rv_row == 2'd3;
+        if (rv_v) begin
             // the + 32 of (h + 32) >> 6, added once to d00: it reaches
             // all 16 outputs of the (linear) transform unchanged
-            e0 = rv0 + rv2 + (t_row == 2'd0 ? 24'sd32 : 24'sd0);
-            e1 = rv0 - rv2 + (t_row == 2'd0 ? 24'sd32 : 24'sd0);
+            e0 = rv0 + rv2 + (rv_row == 2'd0 ? 24'sd32 : 24'sd0);
+            e1 = rv0 - rv2 + (rv_row == 2'd0 ? 24'sd32 : 24'sd0);
             e2 = (rv1 >>> 1) - rv3;
             e3 = rv1 + (rv3 >>> 1);
-            hr[{t_row, 2'd0}] <= e0 + e3;
-            hr[{t_row, 2'd1}] <= e1 + e2;
-            hr[{t_row, 2'd2}] <= e1 - e2;
-            hr[{t_row, 2'd3}] <= e0 - e3;
-            if (t_row == 2'd3) rb_blk <= t_blk;
+            hr[{rv_row, 2'd0}] <= e0 + e3;
+            hr[{rv_row, 2'd1}] <= e1 + e2;
+            hr[{rv_row, 2'd2}] <= e1 - e2;
+            hr[{rv_row, 2'd3}] <= e0 - e3;
+            if (rv_row == 2'd3) rb_blk <= rv_blk;
         end
     end
 
