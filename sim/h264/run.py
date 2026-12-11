@@ -45,6 +45,8 @@ BENCHES = {
                                   "h264_cavlc.v", "h264_pack_arb.v", "h264_packer.v", "h264_core.v")],
              "test_core", {}),
     "p_mvpred": ("p_mvpred", [RTL / "p/p_mvpred.v"], "test_p_mvpred", {}),
+    "p_refwin": ("refwin_tb", CHECKERS + [RTL / "p/p_refwin.v", RTL / "p/p_recwr.v", HERE / "tb/refwin_tb.v"],
+                 "test_p_refwin", {}),
 }
 
 
