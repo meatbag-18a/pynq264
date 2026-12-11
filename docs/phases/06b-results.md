@@ -1190,8 +1190,115 @@ the same `-qp`, deblocking on.
       every source, so it waits for the corpus tuning that P4 / decision
       4 of docs/h264-pframes.md already plan. A skip bias would also
       work.
+    - **Fixed (2026-12-11):** `SKIP_SAD_THR` = Qstep/6; see "P-mode
+      decision tuning" below.
 - **Not done:**
   - VMAF;
   - more clips or frames (time budget);
   - x264 at other presets;
   - SSIM BD-rate (the SSIM figures are in the tables).
+
+## P-mode decision tuning (2026-12-11)
+
+The P4 decision has two tuning knobs: the forced-skip threshold
+`SKIP_SAD_THR` and an intra-in-P bias. The question was whether
+the source-based intra estimate (D4) makes P pictures waste bits on
+intra. **Answer: no.** The bias does not help; only the skip threshold
+changes, from Qstep/8 to **Qstep/6**. That fixes the static picture at
+no measurable cost elsewhere. Values and rationale:
+[h264-pframes.md](../h264-pframes.md), "Settled here", decision 4.
+Data: [data/p6b-pdec-tune/](data/p6b-pdec-tune/) (`model_sweep.jsonl`:
+the model runs; `eval.jsonl`, `static.jsonl`: the RTL runs).
+
+**Change.** `me.SKIP_SAD_THR` and `p_pdec.v`'s `skip_thr` table:
+int(256 · 0.625 · 2^(QP/6) / 6), 26 at QP 0, 537 at QP 26 (was 403),
+9,654 at QP 51 (the function is now 14 bit wide).
+
+**Selection (model, bit-exact with the RTL).**
+- Content: crowd_run, old_town and minecraft, three 16×10-MB crops each
+  (MB origins (0,28), (50,8), (90,48)), 6 frames (I + 5 P), QP
+  20/26/32/38.
+- Static: two crops of the frozen testsrc2 picture, 4 frames.
+- 15 settings, ~2 min each.
+- BD-rate vs the old setting, mean of the 3 clips: no forced skip +0.2 %,
+  Qstep/16 +0.0 %, Qstep/6 +0.4 %, Qstep/5 +1.3 %, Qstep/4 +2.2 %,
+  Qstep/3 +3.9 %, Qstep/2 +6.7 %.
+- Intra penalties and bonuses, from −0.2 % (+8λ) to +1.6 % (· 0.875):
+  none is worth a change.
+- Qstep/6 is the smallest threshold tried that makes the static crops
+  ≥ 99 % P_Skip.
+
+**RTL check** (`eval_6b.py run`, Verilator `tb_core` built from the
+change, same clips, IDR-10, 10 frames, QP 20/26/32/38; x264 rows reused
+from the steps 8–9 run). 15 min of simulation. Every stream is
+ffmpeg-silent with decode == recon.
+
+BD-rate (PSNR-Y) vs x264 Baseline, IDR-10:
+
+| clip | vs x264 (deblock on), old → new | vs x264 (deblock off), old → new | new core vs old core |
+|---|---:|---:|---:|
+| crowd_run | +105.0 → +105.2 % | +100.7 → +100.9 % | +0.1 % |
+| old_town | +107.7 → +107.9 % | +94.6 → +94.8 % | +0.2 % |
+| minecraft | +91.3 → +92.3 % | +89.0 → +89.9 % | +0.6 % |
+| **mean** | **+101.3 → +101.8 %** | **+94.8 → +95.2 %** | **+0.3 %** |
+
+P-picture mix and bits per P picture (mean of the 9 P pictures):
+
+| clip | QP | Mb/s | PSNR-Y | P kbit | P_Skip | P16 | intra in P |
+|---|---:|---|---|---|---|---|---|
+| crowd_run | 20 | 148.1 → 148.1 | 40.62 → 40.62 | 4,839 → 4,839 | 0.0 → 0.0 % | 64.8 → 64.8 % | 35.2 → 35.2 % |
+| crowd_run | 26 | 74.0 → 74.0 | 35.84 → 35.84 | 2,381 → 2,381 | 6.6 → 6.7 % | 72.3 → 72.4 % | 21.1 → 20.9 % |
+| crowd_run | 32 | 36.1 → 36.1 | 31.70 → 31.69 | 1,137 → 1,137 | 20.8 → 20.7 % | 62.2 → 62.9 % | 17.1 → 16.4 % |
+| crowd_run | 38 | 16.4 → 16.4 | 28.01 → 27.98 | 503 → 501 | 34.6 → 34.2 % | 49.6 → 51.3 % | 15.8 → 14.4 % |
+| old_town | 20 | 124.7 → 124.7 | 40.80 → 40.80 | 4,089 → 4,089 | 0.0 → 0.0 % | 47.6 → 47.6 % | 52.4 → 52.4 % |
+| old_town | 26 | 38.8 → 38.8 | 36.15 → 36.15 | 1,225 → 1,225 | 2.2 → 2.2 % | 64.4 → 64.4 % | 33.4 → 33.4 % |
+| old_town | 32 | 12.3 → 12.3 | 33.34 → 33.33 | 361 → 360 | 44.3 → 44.9 % | 47.9 → 48.5 % | 7.8 → 6.6 % |
+| old_town | 38 | 4.9 → 4.9 | 30.60 → 30.54 | 130 → 131 | 63.5 → 62.5 % | 30.3 → 32.8 % | 6.2 → 4.7 % |
+| minecraft | 20 | 89.1 → 89.2 | 43.77 → 43.76 | 2,901 → 2,903 | 18.8 → 18.8 % | 30.5 → 31.5 % | 50.7 → 49.7 % |
+| minecraft | 26 | 52.3 → 52.3 | 38.60 → 38.59 | 1,695 → 1,696 | 21.9 → 21.9 % | 29.1 → 30.5 % | 49.0 → 47.6 % |
+| minecraft | 32 | 26.2 → 26.2 | 34.05 → 34.03 | 840 → 840 | 26.4 → 26.8 % | 28.7 → 31.2 % | 44.9 → 42.0 % |
+| minecraft | 38 | 11.3 → 11.2 | 30.54 → 30.41 | 357 → 354 | 41.7 → 41.6 % | 22.2 → 27.4 % | 36.0 → 31.0 % |
+
+Static and desktop-like content (10 frames, QP 26, IDR-10):
+
+| source | P bits/MB old → new | P_Skip old → new | intra in P old → new | P16 old → new | largest MB interval (P), cycles, old → new |
+|---|---|---|---|---|---|
+| static | 1.33 → **0.08** | 97.7 → **99.9 %** (≥ 99.88 % in every P picture) | 2.3 → 0.1 % | 0.0 → 0.0 % | 221 → 198 |
+| graphics | 56.2 → 56.1 | 88.1 → 88.6 % | 9.9 → 9.3 % | 2.0 → 2.2 % | 274 → 274 |
+
+A static P picture now costs ~80 bytes instead of 1,339. About 10 MBs
+per picture stay intra.
+
+**Findings:**
+- **The intra bias is not the main gap**, nor a measurable part of it.
+  The new threshold moves 1–5 points of the P MBs from intra to P16 at
+  QP ≥ 32, and almost nothing at QP 20–26. BD-rate vs x264 is unchanged
+  within 1 point (+101.3 → +101.8 %).
+  - In the model, penalising intra hard (old_town QP 20: 44 % → 10 %
+    intra) did not reduce bits. The intra MBs in P pictures are MBs the
+    ±2-pel search cannot predict.
+  - The IDR-10 gap is the search: range, odd and sub-pel MVs, one
+    partition (the step-9 levers).
+- **The static-picture waste is gone.** That was the point of the
+  threshold change, and it costs +0.3 % BD-rate on natural content
+  (+0.4 % in the model; noise level).
+- **Higher thresholds cost bits.** Qstep/4, the what-if in the static
+  trace, gives +2.2 % (model), so it was not taken.
+
+**Conformance after the change** (all on the changed RTL and model):
+- cocotb `run.py core` **8/8**, including the new `t8_static`;
+  `p_s1` **2/2**; `p_me` **3/3**.
+- **`t8_static`** (new): the testsrc2 frame 0 crop at MBs (0..7,
+  28..31), frozen, QP 26, IDR + 3 P, byte-exact as the other tests. It
+  asserts `st_skip_count` ≥ 99 % on P pictures 2 and 3: 32/32 now.
+  With the RTL and model from before this change (a worktree at the
+  previous commit plus the new test file) it fails: 28/32 P_Skip and
+  3 intra in P pictures 1–2.
+- Broken variants still caught: `run_variant.py p_s1` with `DEC_BUG=1`
+  (1/2 tests fail), `DEC_BUG=2` (2/2) and `MC_BUG=1` (2/2).
+- `regress.py --quick --profile new --tb build/h264/vl_core_tune/tb_core`:
+  **54/54**.
+- 300-frame small-size runs (`tune_300f_small`, `tune_300f_small_b`):
+  **4/4**. They cover graphics CIF at QP 42 and 32, and fractal QCIF at
+  QP 22 and 12. The first run also included 2 single-frame 1080p cases,
+  which passed.

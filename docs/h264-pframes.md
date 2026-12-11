@@ -273,8 +273,8 @@ phase):
 
 **Decision** (`decide_p_mb`):
 1. **Forced skip.** If the skip MV is in the search area and
-   SAD(skip) ≤ `SKIP_SAD_THR[QP]` (mean |residual| ≤ Qstep/8; a tuning
-   knob), choose P16 with the skip MV.
+   SAD(skip) ≤ `SKIP_SAD_THR[QP]` (mean |residual| ≤ Qstep/6; tuned
+   2026-12-11, decision 4 below), choose P16 with the skip MV.
 2. Otherwise **intra** if `intra_cost_P < cost_P`, strictly. Here
    `intra_cost_P` is `s1_intra`'s chosen I4x4/I16 cost (unchanged
    module, unchanged decision) plus the extra mb_type bits in a P slice:
@@ -530,8 +530,8 @@ in series; see the Phase 2 SAD decision.
   se(v) = 2·bitlen(|v|) + 1, strict-less compare in evaluation order.
   The SAD unit is outside `p_me` (ports) so S1 can choose to share it.
   The skip MV's SAD is eval 0's whenever `skip_ok`.
-- **p_pdec.** Registered, one cycle; `SKIP_SAD_THR` and `LAMBDA16` as
-  tables. Intra delta bits: I_NxN +4; I_16x16 +2/+4/+2/+2 for m = 0..3.
+- **p_pdec.** Registered, one cycle; `SKIP_SAD_THR` (Qstep/6 since
+  2026-12-11, decision 4) and `LAMBDA16` as tables. Intra delta bits: I_NxN +4; I_16x16 +2/+4/+2/+2 for m = 0..3.
 - **p_mc.** 4 luma + 16 chroma reads issued in 16 cycles on both ports,
   done 24 cycles after `go`. The prediction buffer is 2 slots × 24 rows ×
   128 bit in the S1 source layout (rows 16–23 = {Cr, Cb}), 4 LUT-RAM banks
@@ -742,7 +742,53 @@ All in [06b-results.md](phases/06b-results.md), "Track P":
 3. Out-of-area candidates are clipped into the area; out-of-area
    refinement points are dropped. Even rounding is toward zero.
 4. Skip handling: bits(skip MV) = 1, and the forced-skip threshold is
-   Qstep/8 mean |residual|. Both are to be tuned on the corpus.
+   Qstep/6 mean |residual| (`SKIP_SAD_THR[QP]` =
+   int(256 · 0.625 · 2^(QP/6) / 6), 26 … 9,654, 14 bit in `p_pdec`).
+   No intra-in-P bias.
+
+   **Tuning knobs (orchestrator, tuned 2026-12-11).** The knobs are the
+   forced-skip threshold and an intra-in-P penalty
+   (intra cost · (1 + 2^−s) + c·λ). They were chosen by BD-rate (PSNR-Y)
+   on the bit-exact model: crowd_run, old_town and minecraft, three
+   16×10-MB crops of the 1080p frames each, 6 frames (I + 5 P), QP
+   20/26/32/38. The static picture was measured on two crops (24×24 and
+   30×24 MBs, 4 frames). BD-rate vs the old setting (Qstep/8, no bias),
+   mean of the 3 clips:
+
+   | setting | BD-rate | static P_Skip |
+   |---|---:|---|
+   | threshold 0 (no forced skip) | +0.2 % | |
+   | Qstep/16 | +0.0 % | |
+   | **Qstep/6 (chosen)** | **+0.4 %** | 100 % / 99.7–99.9 % |
+   | Qstep/5 | +1.3 % | 100 % / 99.9 % |
+   | Qstep/4 | +2.2 % | 100 % / 99.9 % |
+   | Qstep/3, Qstep/2 | +3.9 %, +6.7 % | |
+   | intra + 8λ | −0.2 % | |
+   | intra − 4λ (bonus) | +0.2 % | |
+   | intra · 1.25 | +0.5 % | |
+   | intra · 0.875 (bonus) | +1.6 % | |
+   | Qstep/4 with intra · 1.25, · 1.5, + 8λ, + 24λ | +2.2 … +3.5 % | |
+
+   Static P_Skip is the mean over P pictures 1–3. The old setting gave
+   93.6–96.8 % on the static crops at most QPs (100 % at QP 32 on one
+   crop, 99.8 % at QP 38 on the other).
+   - **The intra bias is not the gap.** Every penalty or bonus tried is
+     within ±0.5 %, or worse. Penalising intra cuts the intra share a lot
+     (old_town QP 20: 44 % → 10 % at · 1.25), but the bits do not go
+     down. With the ±2-pel search, the intra MBs in P pictures are
+     mostly MBs the ME cannot predict, so the source-based intra estimate
+     (D4) is optimistic only in the static corner case. The +100 %
+     IDR-10 gap to x264 comes from the search (range, odd and sub-pel
+     MVs, one partition), not from this decision.
+   - **The skip threshold costs bits above ~Qstep/6.** Forcing the skip
+     MV on more MBs blocks better MVs and intra. Qstep/6 is the smallest
+     setting tried that gives ≥ 99 % P_Skip on the frozen picture (the
+     flat ±2 offsets the I picture leaves, zero-MV SAD 409–544 at QP 26,
+     against 537 now and 403 before). Its +0.4 % (+0.1 / +0.3 / +1.0 %)
+     is within crop-sampling noise.
+   - RTL check (`eval_6b.py`, whole 1080p frames): see
+     [06b-results.md](phases/06b-results.md), "P-mode decision tuning".
+   - Not changed: bits(skip MV) = 1 and the luma-only comparison.
 5. Intra-in-P reuses `s1_intra` unchanged plus a P-slice mb_type bit
    delta on its chosen cost. Only the cost export is new.
 6. P vs intra is compared on luma only in v1.
