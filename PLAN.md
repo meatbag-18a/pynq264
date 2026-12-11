@@ -181,6 +181,15 @@ game and film/VHS clips.
   bench passing unchanged plus a cycle-identical A/B trace compare.
   Re-run it on a quiet machine (or with `eqy` per submodule) before
   Phase 7 puts S2 on hardware.
+- **Formal proofs of the arbiters and schedulers** (spec
+  `docs/h264-core.md` §5; tooling pinned, toy proof in `formal/toy/`).
+  Deferred 2026-12-11 (user): the first job, the S2 quantiser arbiter
+  (`formal/s2_arb/`, unfinished), was stopped to keep the shared VM free.
+  To do: grant one-hot, grant only to a requester, grant held for the whole
+  transaction, bounded liveness, for `s2_qarb`, the S3 packer input
+  arbiter, the I4x4 wavefront scheduler and the core scheduler. Until then
+  these rest on the cocotb benches with protocol checkers and
+  broken-variant tests. Needed for the Phase 6b exit criteria.
 
 ### Recording on the PC
 Use `mirrorctl` (§4a). The stream is also playable live with
