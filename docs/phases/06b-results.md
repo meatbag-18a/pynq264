@@ -855,3 +855,303 @@ coded P_L0_16x16; P_Skip MBs are the coded skips.
 - No soak runs, by rule.
 - The 300-frame runs cover synthetic sources only, because the corpus
   clips have 30 frames.
+
+## Steps 8–9 (no P&R): area, throughput, quality vs x264 (2026-12-11)
+
+Everything here is at HEAD 48ab64d (Track P, step 7 ticked). No
+place-and-route and no soak runs, by rule. The raw data, yosys `stat`
+files and the area table are in
+[data/p6b-steps8-9/](data/p6b-steps8-9/). Tools:
+- `sim/h264/tools/r3b/synth.sh`, extended: `RSS_MAX_KB`, `HIER=1` and
+  `LIBS` (black-box submodules);
+- `sim/h264/eval_6b.py`, new: core vs x264 sequences and the BD-rate.
+
+About 32 minutes of simulation in all: the quality runs 19 min, the
+extra throughput and static points 7.5 min, and the Verilator build.
+
+### Step 8: area (yosys `synth_xilinx`, per block)
+
+**Not run: the whole-core flat synthesis.** Its precondition never held.
+The VM had 2.6–2.7 GB available the whole time, against the ≥ 3 GB the
+run needs (no nextpnr was running). Instead, each top-level instance of
+`h264_core` was synthesised on its own (`synth.sh`,
+`synth_xilinx -flatten`, default parameters, which equal the core's),
+and the results were summed. Every block peaked under 300 MB RSS, so
+the flat run probably needs ~1–1.5 GB; re-run it on a quiet VM. The
+core's own glue logic was synthesised with all submodules as black
+boxes (`LIBS=…`).
+
+The sum is slightly pessimistic. No constants propagate across the block
+boundaries, and every block port is kept.
+
+LUT-RAM/SRL is counted in LUT-equivalents: RAM32M/RAM64M = 4,
+RAM128X1S = 2, SRL16E = 1. Depth is `ltp`, the longest LUT/CARRY4/MUXF
+path with FFs and RAMs removed: a proxy, as in R3b.
+
+| block | LUT (logic) | LUT-RAM/SRL (LUT-eq.) | FF | CARRY4 | BRAM36 | DSP48 | depth |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `s2_xform` (fwd, quant, ldc, 2 × cdc, inv, FIFOs, arbiter) | 6,105 | 486 | 3,081 | 791 | 0 | 8 | **48** |
+| `s1_intra` (incl. its `s1_sad64`) | 4,853 | 376 | 4,293 | 743 | 0 | 0 | 21 |
+| `s2_ipred` | 3,332 | 840 | 2,198 | 287 | 0.5 | 0 | 14 |
+| `p_refwin` | 3,164 | 39 | 2,991 | 105 | 36 | 13 | 12 |
+| `h264_cavlc` | 2,532 | 56 | 1,575 | 121 | 0 | 0 | 19 |
+| `p_s1` (mvpred, me, pdec, mc) | 2,155 | 820 | 2,464 | 169 | 4.5 | 2 | 13 |
+| `s1_sad64` (the ME's own) | 1,568 | 8 | 786 | 384 | 0 | 0 | 7 |
+| `h264_mbwriter` | 1,275 | 116 | 771 | 113 | 0 | 0 | 11 |
+| `h264_packer` | 1,044 | 28 | 363 | 41 | 0 | 0 | 21 |
+| `h264_coefbuf` | 1,043 | 52 | 831 | 15 | 1 | 0 | 11 |
+| `h264_core` glue (S1 row FIFO, context store, control) | 369 | 136 | 658 | 71 | 2 | 1 | – |
+| `p_recwr` | 297 | 0 | 544 | 54 | 4 | 1 | 13 |
+| `h264_slicehdr`, `h264_pack_arb`, `h264_coef_feed` | 167 | 55 | 70 | 21 | 0 | 0 | ≤ 9 |
+| **total** | **27,904** | **3,012** | **20,625** | 2,915 | **48** | **25** | |
+
+`s2_xform` by submodule (`HIER=1`):
+
+| `s2_inv` | `s2_ldc` | `s2_quant` | `s2_fwd` | 2 × `s2_cdc` | glue + FIFOs + `s2_qarb` |
+|---:|---:|---:|---:|---:|---:|
+| 1,872 | 1,273 | 954 (8 DSP) | 911 | 524 | 342 |
+
+**Against the targets:**
+
+**Logic LUTs.** 27.9k logic LUTs is **52.5 % of 53,200**, and 30.9k LUT
+with the LUT-RAM is 58 %. Both are over PLAN.md §13's "up to ~50 %"
+(≈ 26k).
+
+**LUT sites.** The limit is measured in nextpnr LUT sites (D9). For the
+old core, sites were ~1.6× logic LUTs (8,453 sites for 4.4k logic +
+0.8k LUT-RAM). If that ratio held here, the core would take ~45–49k
+sites: 85–93 % on its own. That ratio is only a pessimistic bound: it
+may well be lower for a large, register-rich design. Only P&R can
+settle it. Step 8's LUT item stays open until P&R measures it.
+
+**Against the spec §6 estimate** (17.5k nominal, 23k at +30 %): 27.9k
+logic is 21 % over even the pessimistic figure.
+- **The overruns:**
+  - **S2: 9.4k vs 4.1k estimated.** `s2_xform` alone is 6.1k vs 2.4k:
+    the 16-wide inverse transform (1.9k), a fully parallel luma DC
+    Hadamard (1.3k) and two chroma DC units.
+  - **P path: 6.9k vs ~3.0k.** `p_s1` + `p_refwin` + the ME's own SAD
+    unit; that SAD unit (+1.6k) was a later decision (AB16).
+  - **`h264_coefbuf`: 1.0k vs 0.2k.**
+- **Close to the estimate:** S1 intra (4.9k vs 4.6k with the input
+  buffer and mode decision), S3 (5.0k vs 4.2k), and BRAM (48 vs 45). DSP is 25 vs 10:
+  `p_refwin` uses 13, probably for address arithmetic. DSPs are not
+  scarce (220).
+
+**Mode A + mode B in one bitstream (PLAN.md §9): no.**
+- Mode A alone: the core's ~31k LUT-eq + the rest of the design per §9
+  (HDMI RX/TX, audio, colour + raster→MB, DDR/AXI: 9–13k) ≈ 40–44k,
+  75–83 % in yosys LUTs.
+- Mode B (4× JPEG-LS + tiler: 12–25k) on top gives 52–69k, over 53.2k.
+- **The two-bitstream fallback applies.**
+- **Mode A alone needs a P&R check:** at the old 1.6× site ratio it would
+  not fit either.
+
+**Timing flag (D9): `s2_xform` depth 48**, against ≤ 21 for every other
+block. The longest path runs through `s2_quant`'s shift → clamp
+(`s2_quant.v` ~118–129) and carry chains in the same cycle. It is the
+first candidate for a pipeline register when P&R reports Fmax.
+
+**Area options, if P&R confirms the core is too big.** No RTL was
+changed; the user decides. In order of preference, given D9 (timing
+before area) and D10 (60p headroom):
+
+| # | option | saves (est.) | cost |
+|---|---|---:|---|
+| A1 | Move the large LUT-RAM buffers to BRAM with registered outputs: `s2_ipred` (210 RAM32M), `p_s1` (205), `s1_intra` (88), the core's S1 row FIFO (34) | ~2.1k LUT-eq | ~6–10 BRAM36 (48 used, 140 available), +1–2 cycles latency on those reads; helps timing (D9). Needs a check that no buffer relies on async or multi-port LUT-RAM reads |
+| A2 | `s2_ldc`: 4-wide instead of 16-wide luma DC Hadamard | ~0.7k LUT, ~0.5k FF | +~8–12 S2 cycles on I16 MBs only (I16 S2 ≈ 126 → ~136 cycles/MB; within 204) |
+| A3 | One `s2_cdc` shared by Cb and Cr | ~0.26k LUT, 0.25k FF | a few cycles of chroma DC latency per MB; mostly hidden by the MB overlap |
+| A4 | Narrower `s2_inv` (4-wide vertical) | ~0.8–1.0k | raises the I4x4 loop latency L (AB1: L = 18 now; the model keeps I frames < 204 up to L ≈ 22). Risky for 60p |
+| A5 | One SAD unit shared by intra and ME (the spec's original plan) | 1.57k LUT, 0.79k FF | P-frame S1 ≈ 200 cycles/MB: fits 1080p30, **loses the 60p headroom** (D10). Last resort, like the aligner trim in D9 |
+| A6 | CAVLC K = 1 | ~0.3k | bitstream path 241 vs 155 cycles/MB at 1,100 bits/MB (D11): breaks 60p at high rates. Not recommended |
+
+**Recommendation:**
+1. Take the nextpnr LUT-site count first, from the next P&R run done for
+   other reasons.
+2. If mode A + platform is ≤ ~75 % of sites, do nothing.
+3. If it is over, apply A1, then A2/A3 (~3k LUT-eq together, no
+   throughput or 60p cost).
+4. Keep A4/A5 for last.
+5. Mode B uses its own bitstream in any case.
+
+### Step 8: throughput, cycles/MB vs bits/MB (I and P pictures)
+
+All 1080p, `tb_core` whole frames, no gaps or back-pressure, memory
+model at its defaults. The data:
+- R4's 24 I frames;
+- this step's 10-frame quality sequences (crowd_run, old_town,
+  minecraft, QP 20–38; 3-frame all-intra runs);
+- graphics and static, 10 frames at QP 26;
+- the gap fillers for P > 1,100 bits/MB: 2-frame IDR + P runs of all 8
+  regression sources at QP 12 and 20, plus noisy / vhs_old_town /
+  crowd_run at QP 4.
+
+That is 222 frames in all: 77 I and 145 P. cycles/MB = (start → done) / 8160,
+so frame fill and drain are included.
+
+| bits/MB | I frames | I cycles/MB max (mean) | P frames | P cycles/MB max (mean) | largest MB interval |
+|---|---:|---:|---:|---:|---:|
+| 0–250 | 41 | 135.1 (127.6) | 96 | 130.4 (126.5) | 281 |
+| 250–600 | 20 | 127.0 (123.9) | 33 | 129.5 (126.3) | 276 |
+| 600–1,100 | 7 | 131.1 (123.2) | 7 | 127.5 (125.9) | 274 |
+| 1,100–1,600 | 4 | 145.2 (136.5) | 4 | 146.0 (135.5) | 274 |
+| 1,600–2,100 | 3 | 180.0 (173.7) | 3 | 181.0 (173.7) | 250 |
+| 2,100–2,800 | 2 | 205.8 (200.1) | 2 | 206.7 (201.1) | 247 |
+
+High-rate points (frame 1 = P, frame 0 = I, same QP):
+
+| source | QP | I bits/MB | I cycles/MB | P bits/MB | P cycles/MB | P intra MBs |
+|---|---:|---:|---:|---:|---:|---:|
+| crowd_run | 12 | 1,298 | 135.6 | 1,232 | 133.6 | 43 % |
+| old_town | 12 | 1,188 | 135.3 | 1,132 | 132.5 | 52 % |
+| vhs_old_town | 12 | 1,714 | 171.4 | 1,725 | 172.1 | 88 % |
+| noisy | 12 | 1,949 | 180.0 | 1,952 | 181.0 | 100 % |
+| crowd_run | 4 | 1,916 | 169.6 | 1,873 | 168.1 | 47 % |
+| vhs_old_town | 4 | 2,390 | 194.4 | 2,407 | 195.5 | 90 % |
+| noisy | 4 | 2,722 | 205.8 | 2,725 | 206.7 | 100 % |
+
+- **≤ 370 cycles/MB up to 1,100 bits/MB: holds with a wide margin on the
+  whole regression corpus.**
+  - The worst frame at ≤ 1,100 bits/MB is 135.1 cycles/MB (an I frame);
+    the worst P frame is 130.4.
+  - Across all 222 frames the worst is 206.7, at 2,725 bits/MB.
+  - The covered sources are the 4 corpus clips (crowd_run, old_town,
+    minecraft, csgo), the 4 synthetic ones and a static picture, in I and
+    P.
+- **≤ 204 cycles/MB (1080p60): holds up to ~2,400 bits/MB** (vhs QP 4,
+  P: 195.5). Only noisy at QP 4 (2,725 bits/MB, ~670 Mb/s at 30 fps)
+  exceeds it, at 205.8 / 206.7. That is far above 240 Mb/s.
+- **P pictures cost the same cycles as I pictures** at the same bits/MB.
+  Up to ~1,100 bits/MB S2 sets the pace (~125–130); above that, S3. The
+  largest MB-to-MB interval is ≤ 281 cycles.
+- The K = 4 CAVLC item is not needed: CAVLC never limits throughput
+  below 1,100 bits/MB.
+
+### Step 9: quality vs x264 Baseline (PSNR-Y, SSIM-Y, BD-rate)
+
+**Content.** crowd_run, old_town (old_town_cross) and minecraft at 1080p,
+from source frame 0 (corpus clips are 1080p50; consecutive frames).
+- **IDR-10:** 10 frames, 1 I + 9 P.
+- **All-intra:** 3 frames.
+- Core QPs 20/26/32/38. Every core stream is ffmpeg-silent with
+  decode == recon.
+
+**x264 settings.** `libx264 -profile:v baseline -preset medium -tune psnr
+-qp QP`, the same QPs, `keyint=min-keyint=10` (or 1), `scenecut=0`, with
+deblocking on (default) and off (`no-deblock=1`).
+- x264's default ipratio puts its I frames ~3 QP lower; BD-rate is
+  rate-matched, so this does not bias it.
+- PSNR-Y/SSIM-Y are ffmpeg's `psnr`/`ssim` over the whole sequence.
+
+**BD-rate.** The core vs x264 (Bjøntegaard, cubic fit of log rate over
+the overlapping PSNR-Y range; positive = the core needs more bits for
+the same PSNR-Y):
+
+| clip | IDR-10 vs x264 (deblock on) | IDR-10 vs x264 (deblock off) | all-intra vs x264 (on) | all-intra vs x264 (off) |
+|---|---:|---:|---:|---:|
+| crowd_run | +105.0 % | +100.7 % | +12.6 % | +13.1 % |
+| old_town | +107.7 % | +94.6 % | +10.6 % | +13.7 % |
+| minecraft | +91.3 % | +89.0 % | +13.4 % | +14.7 % |
+| **mean** | **+101 %** | **+95 %** | **+12.2 %** | **+13.8 %** |
+
+Rate/quality points (Mb/s at 30 fps):
+
+IDR-10:
+
+| clip | QP | core Mb/s | core PSNR-Y | core SSIM-Y | x264 Mb/s | x264 PSNR-Y | x264 SSIM-Y | x264 no-deblock Mb/s | PSNR-Y |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| crowd_run | 20 | 148.1 | 40.62 | 0.9740 | 105.6 | 41.21 | 0.9734 | 106.2 | 41.26 |
+| crowd_run | 26 | 74.0 | 35.84 | 0.9355 | 43.3 | 36.58 | 0.9411 | 43.5 | 36.54 |
+| crowd_run | 32 | 36.1 | 31.70 | 0.8784 | 19.2 | 32.76 | 0.8986 | 19.4 | 32.67 |
+| crowd_run | 38 | 16.4 | 28.01 | 0.7880 | 8.6 | 29.17 | 0.8242 | 8.7 | 29.02 |
+| old_town | 20 | 124.7 | 40.80 | 0.9648 | 100.2 | 40.95 | 0.9624 | 101.0 | 41.10 |
+| old_town | 26 | 38.8 | 36.15 | 0.8983 | 16.3 | 36.23 | 0.8914 | 17.1 | 36.19 |
+| old_town | 32 | 12.3 | 33.34 | 0.8485 | 4.0 | 34.48 | 0.8661 | 4.0 | 34.39 |
+| old_town | 38 | 4.9 | 30.60 | 0.7866 | 2.0 | 32.51 | 0.8282 | 2.0 | 32.46 |
+| minecraft | 20 | 89.1 | 43.77 | 0.9876 | 63.1 | 44.37 | 0.9888 | 63.1 | 44.43 |
+| minecraft | 26 | 52.3 | 38.60 | 0.9644 | 31.5 | 38.97 | 0.9664 | 31.6 | 38.94 |
+| minecraft | 32 | 26.2 | 34.05 | 0.9104 | 12.9 | 34.52 | 0.9171 | 13.0 | 34.48 |
+| minecraft | 38 | 11.3 | 30.54 | 0.8182 | 5.1 | 31.23 | 0.8422 | 5.3 | 31.21 |
+
+All-intra (3 frames):
+
+| clip | QP | core Mb/s | core PSNR-Y | core SSIM-Y | x264 Mb/s | x264 PSNR-Y | x264 SSIM-Y | x264 no-deblock Mb/s | PSNR-Y |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| crowd_run | 20 | 177.0 | 41.90 | 0.9787 | 216.5 | 44.87 | 0.9879 | 216.5 | 44.94 |
+| crowd_run | 26 | 99.2 | 37.05 | 0.9458 | 123.4 | 39.44 | 0.9611 | 123.4 | 39.55 |
+| crowd_run | 32 | 54.8 | 32.80 | 0.8931 | 66.3 | 35.06 | 0.9213 | 66.3 | 35.09 |
+| crowd_run | 38 | 28.9 | 28.93 | 0.8061 | 35.2 | 31.15 | 0.8568 | 35.2 | 31.03 |
+| old_town | 20 | 143.0 | 41.77 | 0.9687 | 189.9 | 44.69 | 0.9834 | 189.9 | 44.75 |
+| old_town | 26 | 57.1 | 37.03 | 0.9100 | 81.0 | 38.75 | 0.9314 | 81.0 | 38.97 |
+| old_town | 32 | 25.6 | 34.02 | 0.8585 | 31.7 | 35.46 | 0.8781 | 31.7 | 35.46 |
+| old_town | 38 | 13.7 | 31.10 | 0.7956 | 16.2 | 32.91 | 0.8340 | 16.2 | 32.76 |
+| minecraft | 20 | 106.5 | 44.57 | 0.9895 | 124.7 | 47.30 | 0.9941 | 124.7 | 47.73 |
+| minecraft | 26 | 64.7 | 39.28 | 0.9687 | 78.2 | 42.00 | 0.9822 | 78.2 | 42.15 |
+| minecraft | 32 | 34.6 | 34.54 | 0.9166 | 41.6 | 36.79 | 0.9457 | 41.6 | 36.86 |
+| minecraft | 38 | 16.6 | 30.79 | 0.8216 | 19.9 | 32.63 | 0.8691 | 19.9 | 32.65 |
+
+**Bits per frame at fixed QP, I vs P (IDR-10, 1080p).** P = mean of
+the 9 P frames. x264 = mean kbit/frame of its whole IDR-10 sequence at
+the same `-qp`, deblocking on.
+
+| clip | QP | I kbit | P kbit | P/I | I bits/MB | P bits/MB | P_Skip | intra in P | x264 kbit/frame |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| crowd_run | 20 | 5,809 | 4,839 | 0.83 | 712 | 593 | 0.0 % | 35.2 % | 3,520 |
+| crowd_run | 26 | 3,253 | 2,381 | 0.73 | 399 | 292 | 6.6 % | 21.1 % | 1,442 |
+| crowd_run | 32 | 1,799 | 1,137 | 0.63 | 221 | 139 | 20.8 % | 17.1 % | 641 |
+| crowd_run | 38 | 954 | 503 | 0.53 | 117 | 62 | 34.6 % | 15.8 % | 286 |
+| old_town | 20 | 4,754 | 4,089 | 0.86 | 583 | 501 | 0.0 % | 52.4 % | 3,339 |
+| old_town | 26 | 1,897 | 1,225 | 0.65 | 232 | 150 | 2.2 % | 33.4 % | 543 |
+| old_town | 32 | 855 | 361 | 0.42 | 105 | 44 | 44.3 % | 7.8 % | 133 |
+| old_town | 38 | 456 | 130 | 0.29 | 56 | 16 | 63.5 % | 6.2 % | 66 |
+| minecraft | 20 | 3,588 | 2,901 | 0.81 | 440 | 356 | 18.8 % | 50.7 % | 2,102 |
+| minecraft | 26 | 2,173 | 1,695 | 0.78 | 266 | 208 | 21.9 % | 49.0 % | 1,049 |
+| minecraft | 32 | 1,161 | 840 | 0.72 | 142 | 103 | 26.4 % | 44.9 % | 429 |
+| minecraft | 38 | 556 | 357 | 0.64 | 68 | 44 | 41.7 % | 36.0 % | 172 |
+
+**P_Skip on static and desktop-like content** (10 frames, QP 26, IDR-10).
+- **graphics:** the regression's testsrc2, mostly static with moving
+  elements.
+- **static:** its frame 0 frozen (`eval_6b.py` source `static`); a
+  desktop with nothing moving.
+
+| source | I bits/MB | P bits/MB | P_Skip | intra in P | P16 | P cycles/MB max |
+|---|---:|---:|---:|---:|---:|---:|
+| graphics | 65.3 | 56.2 | 88.1 % | 9.9 % | 2.0 % | 126.5 |
+| static | 65.3 | 1.33 | **97.7 %** | 2.3 % | 0.0 % | 127.2 |
+
+**Findings:**
+- **All-intra: the core is ~12–14 % behind x264 Baseline.** That is
+  close, given V/H/DC-only I4x4, SAD decision and no RDO/trellis.
+- **IDR-10: the core needs ~2× x264's rate** (+89 to +108 %). The gap is
+  almost all in P pictures.
+  - P frames cost 65–86 % of an I frame at QP 20–26. x264's whole IDR-10
+    sequence averages less per frame than the core's P frames.
+  - 6–52 % of P MBs fall back to intra (16–52 % at QP ≤ 26).
+  - This matches the Track P note ("the ±2-pel search finds motion only
+    near a predictor"). Even integer MVs only, no sub-pel, and one
+    16×16 partition add to it.
+  - old_town (a slow pan at 50 fps, so sub-pel and odd motion) is the
+    clearest case: 0 % skip and 52 % intra at QP 20.
+  - The planned odd-MV and half/quarter-pel items, and the coarse-search
+    TODO, are the levers. SATD (Phase 9) is a smaller one.
+- **Deblocking on or off in x264 barely matters at these rates.** BD
+  moves by 2–13 points, and x264 without deblocking is the fairer match
+  for the core, which runs with it off. That supports the plan to keep
+  the core's deblocking off.
+- **At 240 Mb/s the gap is less important**, as PLAN.md §3 expects.
+  crowd_run QP 20 needs 148 Mb/s for 40.6 dB.
+- **Static content:**
+  - 97.7 % of the MBs are P_Skip, and a P frame costs ~1.3 kbyte
+    (0.3 Mb/s at 30 fps).
+  - The remaining 2.3 % (~190 MBs) are re-coded as intra in every P
+    frame, with identical bytes each frame. Probably the decision locks
+    onto intra where the IDR's reconstruction error, re-quantised at
+    the skip MV, leaves non-zero coefficients (not traced).
+  - A skip bias or a ≥ λ margin for P_Skip over intra would make it
+    ~100 %. Optional, small.
+- **Not done:**
+  - VMAF;
+  - more clips or frames (time budget);
+  - x264 at other presets;
+  - SSIM BD-rate (the SSIM figures are in the tables).

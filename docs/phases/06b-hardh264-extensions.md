@@ -17,7 +17,11 @@ ffmpeg before Phase 7 puts it on the board.
 **Status:** in progress. Step 2 done (HH-1/2/3/6 fixed, plus HH-7 and
 HH-8 found and fixed; 1080p corpus 40/40 conformant, no hangs). Step 3
 done: [../h264-core.md](../h264-core.md) approved 2026-12-11 (decisions
-in its §8). Next: steps 4–5; R1/R2 in progress. Decided 2026-12-09
+in its §8). Steps 4–7 done (R4 intra core, Track P). Steps 8–9: the
+parts without P&R are done
+([06b-results.md](06b-results.md), "Steps 8–9 (no P&R)"). Open: Fmax and
+LUT sites from P&R (yosys says 27.9k logic LUT, over 50 %), the PLAN.md
+update (proposed to the user), stress, formal proofs and `repro.sh`. Decided 2026-12-09
 (user): extend hardh264, rather than run several slice-parallel
 intra-only cores.
 
@@ -380,24 +384,57 @@ fixes in with tests before the rework.
 - [ ] Stretch: half/quarter-pel luma.
 
 ### 8. Throughput and timing closure (≈ 2–4 weeks)
-- [ ] ≤ 370 cycles/MB worst case up to 1,100 bits/MB on the whole corpus;
+- [x] ≤ 370 cycles/MB worst case up to 1,100 bits/MB on the whole corpus;
   measure cycles/MB vs bits/MB.
+  - 222 frames at 1080p (77 I, 145 P) over the 4 corpus clips, the 4
+    synthetic sources and a static picture.
+  - The worst at ≤ 1,100 bits/MB is 135.1 cycles/MB (P: 130.4). The
+    worst overall is 206.7, at 2,725 bits/MB.
+  - ≤ 204 (60p) holds up to ~2,400 bits/MB.
+  - P pictures cost the same cycles as I pictures at equal bits/MB.
+  - Details: 06b-results.md, "Steps 8–9 (no P&R)".
 - [ ] Fmax ≥ 100 MHz on the XC7Z020-1 with nextpnr-xilinx
   (`rtl/h264/eval/pnr.sh` adapted).
+  - **Open:** P&R not run (by rule); measured when P&R runs for another
+    reason.
+  - yosys depth proxy: `s2_xform` 48 (the `s2_quant` shift/clamp
+    stage), every other block ≤ 21. This is the first place to look.
 - [ ] ≤ ~50 % LUTs (≈ 26k), BRAM and DSP use reported. Note whether
   mode A + mode B still fit together (PLAN.md §9); otherwise the
   two-bitstream fallback applies.
-- [ ] If CAVLC limits throughput: K = 4 levels/cycle (model: 152 vs 155
-  cycles/MB at 1,100 bits/MB, so unlikely to be needed).
+  - **Open, and over the limit in yosys.** Per-block `synth_xilinx`
+    (the whole-core flat run's memory precondition did not hold):
+    - 27,904 logic LUT (52.5 %) + 3,012 LUT-eq of LUT-RAM/SRL;
+    - 20,625 FF, 48 BRAM36, 25 DSP.
+  - nextpnr LUT sites are not measured: no P&R.
+  - **Mode A + B: not in one bitstream, so the two-bitstream fallback
+    applies.**
+  - Area options with their costs are in 06b-results.md; the user
+    decides.
+- [x] If CAVLC limits throughput: K = 4 levels/cycle (model: 152 vs 155
+  cycles/MB at 1,100 bits/MB, so unlikely to be needed). **Not needed:**
+  S2, not CAVLC, sets the pace up to ~1,100 bits/MB (≤ 135 cycles/MB).
 
 ### 9. Evaluation (≈ 1 week)
-- [ ] Re-run the corpus:
+- [x] Re-run the corpus:
   - PSNR/SSIM (and VMAF if added) versus bitrate, against x264 Baseline
     (all-intra and IDR-10);
   - bits per frame at fixed QP for I and P frames;
   - share of P_Skip MBs on static content.
+
+  Done at the reduced size set for this step (user, 2026-12-11):
+  crowd_run, old_town and minecraft at 1080p, QP 20/26/32/38; IDR-10 on
+  10 frames, all-intra on 3; no VMAF. Results:
+  - BD-rate (PSNR-Y) vs x264 Baseline: **IDR-10 +101 %** with x264's
+    deblocking on, +95 % with it off; **all-intra +12 % / +14 %**;
+  - P/I frame size 0.29–0.86;
+  - static picture **97.7 % P_Skip**, desktop-like testsrc2 88 %.
 - [ ] Write `docs/phases/06b-results.md`; update PLAN.md §3 and the Phase 7
   checklist (deblocking off, single core, reference store).
+  - 06b-results.md is written.
+  - The PLAN.md §3 / Phase 7 change is drafted for the user as a
+    proposed diff; PLAN.md changes go through the user. Not applied
+    yet.
 
 ## Exit criteria
 - One core encodes 1080p30 in simulation at ≤ 370 cycles/MB (≥ 100 MHz),
