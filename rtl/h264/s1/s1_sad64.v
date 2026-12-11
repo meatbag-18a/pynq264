@@ -44,7 +44,7 @@ module s1_sad64 #(
         t1 <= in_tag; t2 <= t1; t3 <= t2; out_tag <= t3;
         for (i = 0; i < 64; i = i + 1) begin
             df = {1'b0, in_a[8*i +: 8]} - {1'b0, in_b[8*i +: 8]};
-            d1[8*i +: 8] <= df[8] ? -df[7:0] : df[7:0];
+            d1[8*i +: 8] <= (df[7:0] ^ {8{df[8]}}) + df[8];     // |a - b|
         end
         for (r = 0; r < 4; r = r + 1)
             for (k = 0; k < 4; k = k + 1) begin
