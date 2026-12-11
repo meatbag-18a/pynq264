@@ -135,8 +135,15 @@ hardh264, rather than run several slice-parallel intra-only cores.
   - random input gaps;
   - frame-level watchdog;
   - goal: ≥ 10 million MBs per change.
-- [ ] Protocol checker modules (bound in simulation): valid/ready rules,
+- [x] Protocol checker modules (bound in simulation): valid/ready rules,
   no shared-port collisions.
+  - `rtl/h264/sim/`: `vr_check`, `port_owner_check` (one writer, optional
+    arbiter-grant rules), `liveness_check` (start/done latency ≤ N,
+    progress while busy). Simulation only (`ifdef SIM`); Icarus has no
+    `bind`, so instantiate them under `ifdef SIM`.
+  - Bench `sim/h264/run.py checkers`: 17/17 pass, including 10k-transfer
+    clean runs and a broken producer per rule, each flagged on the
+    exact edge.
 - [ ] cocotb environment for block-level tests (CLAUDE.md: every RTL block
   gets a cocotb testbench). Started: `sim/hardh264/cocotb/run.py` (GHDL,
   cocotb 2.1.0 from `pynq/`), first bench `cavlc`.
