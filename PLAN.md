@@ -176,10 +176,14 @@ game and film/VHS clips.
 ### Later TODOs (verification)
 - **Formal equivalence check of the S2 quantiser-arbiter refactor**
   (`s2_qarb` extracted from `s2_xform`, 0e0a5e5, against 38a1c62). A
-  yosys equivalence run did not converge in ~30 min on the shared dev VM
-  (2 vCPUs, other jobs running), so for now the refactor rests on the S2
-  bench passing unchanged plus a cycle-identical A/B trace compare.
-  Re-run it on a quiet machine (or with `eqy` per submodule) before
+  The full flattened yosys equivalence (`formal/s2_arb/equiv/full.ys`) did
+  not converge in ~30 min on the shared dev VM (2 vCPUs, other jobs
+  running). For now the refactor rests on: the S2 bench passing 6/6 with
+  byte-identical log output (cycle counts, latencies) before and after;
+  the `ARB` broken variant still failing; and a submodule-cut equivalence
+  (`equiv/cut.ys`: glue + arbiter, unchanged submodules cut) proving
+  427/427 `$equiv` cells. No per-cycle trace compare was done. Re-run the
+  full check on a quiet machine (or with `eqy` per submodule) before
   Phase 7 puts S2 on hardware.
 - **Formal proofs of the arbiters and schedulers** (spec
   `docs/h264-core.md` §5; tooling pinned, toy proof in `formal/toy/`).
