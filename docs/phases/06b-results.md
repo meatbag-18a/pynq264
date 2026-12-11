@@ -599,3 +599,7 @@ models as before. Broken variants all fail: `s2_broken.py` 5/5,
 comparison of the old and new S1 matched exactly on 225 MBs
 (random/smooth/flat, QP 0–51, 1×1 to 5×3 pictures, random gaps): every
 record, the three costs and each mode's SAD.
+
+Tools to rerun these measurements are in `sim/h264/tools/r3b/` (see its
+README): `s1_eq.sh` (old-vs-new S1 against git revision 4e22ae0),
+`s1_cyc.sh` (S1 cycles/MB) and `synth.sh` (capped yosys area and depth).
