@@ -162,3 +162,58 @@ pump and bitstream extracted back with `dumpimage -p` and compared byte for byte
 
 Card writing (user only) and the boot test: boot/README.md. **Hardware pending.**
 
+
+## JTAG bring-up from this repo on the board (2026-12-10)
+
+Run by the user with JP4 = JTAG, USB on PROG/UART (H1 of
+`docs/prompts/orchestrate-phases-0-5.md`), using the prebuilt
+`ps7_gate_top.bit`, `memtest.bin` and U-Boot v2026.10:
+
+| Step | Result |
+|---|---|
+| `jtag/bringup.sh scan` | pass (xc7z020 + ARM DAP; user-reported) |
+| `jtag/bringup.sh gate` | GATE PASS (user-reported) |
+| `jtag/bringup.sh ddr 1` | MEMTEST PASS, all 512 MB, one pass (user-reported) |
+| `jtag/bringup.sh spl` | pass: SPL → U-Boot proper → `Zynq>` |
+| `jtag/bringup.sh ddr 20` (soak) | not yet run |
+
+`bringup.sh spl` itself only prints the JTAG side (`SPL loaded, first word
+0xEA00000F`, `CPU0 stopped: pc 0x04000000` = the SPL ran ps7_init and
+reached the parked `b .`, `U-Boot proper started at 0x04000000`); the boot
+shows on UART0. The `Zynq>` prompt appears only after autoboot gives up:
+with no SD card and no Ethernet, `distro_bootcmd` falls through to network
+boot, which takes minutes. Press a key at `Hit any key to stop autoboot`
+(needs an interactive terminal, e.g. `screen /dev/ttyUSB1 115200`;
+`serialsh.py watch` only listens). Console log:
+
+```
+U-Boot SPL 2026.10 (Dec 10 2026 - 22:45:38 -0800)
+Silicon version:        3
+Trying to boot from RAM
+
+U-Boot 2026.10 (Dec 10 2026 - 22:45:38 -0800)
+
+CPU:   Zynq 7z020
+Silicon: v3.1
+Model: Digilent PYNQ-Z1
+DRAM:  ECC disabled 512 MiB
+Core:  20 devices, 15 uclasses, devicetree: board
+Flash: 0 Bytes
+NAND:  0 MiB
+MMC:   mmc@e0100000: 0
+Loading Environment from nowhere... OK
+In:    serial@e0000000
+Out:   serial@e0000000
+Err:   serial@e0000000
+Net:   No ethernet found.
+gpio: pin 46 (gpio 46) value is 0
+gpio: pin 46 (gpio 46) value is 1
+Failed to load 'mirror.bit'
+Hit any key to stop autoboot: 0
+Zynq>
+```
+
+Expected in that log: `No ethernet found` (GEM0 is not enabled in the
+device tree until Phase 0 §5 finds the PHY settings), `Failed to load
+'mirror.bit'` (no SD card; PREBOOT skips it), the MIO 46 USB PHY reset
+pulse from PREBOOT.

@@ -15,7 +15,8 @@ HDMI needs, before any real RTL is written.
 spike's bitstream side is done; board facts, PS7/GP0, DDR and U-Boot over
 JTAG were proven on this board by the sibling project audio-mechanic and
 their files copied here (2026-12-10, [board notes](../board/pynq-z1.md));
-the SD boot image (SPL-only: SPL → PL → `sw/pump`) builds (`make sdimage`)
+this repo's JTAG flow passed on the board on 2026-12-10 (scan, Gate A,
+DDR test, U-Boot v2026.10 to `Zynq>`); the SD boot image (SPL-only: SPL → PL → `sw/pump`) builds (`make sdimage`)
 but has not booted on the board yet; networking is open; the `sw/pump`
 bare-metal skeleton builds but has not run on the board yet. Phases 1-3 load
 bitstreams over JTAG and need no boot chain
@@ -102,8 +103,9 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   - Done with audio-mechanic's device tree (written from the schematic) and
     config fragment instead of the flokli patch set: `make uboot` builds SPL
     (126 KB) + proper from the pinned v2026.10. The same files booted to a
-    `Zynq>` prompt over JTAG with U-Boot 2026.01 there; v2026.10 is not yet
-    run on the board (`jtag/bringup.sh spl`).
+    `Zynq>` prompt over JTAG with U-Boot 2026.01 there. v2026.10 from this
+    repo reached `Zynq>` over JTAG on 2026-12-10 (`jtag/bringup.sh spl`;
+    stop autoboot with a key, [00-results.md](00-results.md)).
 - [x] SD card layout: FAT partition with `boot.bin` (SPL) + `u-boot.img`
   or a FIT image holding the bitstream and the bare-metal ELF.
   - 2026-12-10: `make sdimage` → `build/sdimage/sd.img` (MBR, 64 MiB FAT32)
@@ -121,7 +123,8 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
 - [ ] DDR memtest from U-Boot (`mtest`) across all 512 MB, plus a long soak
   run.
   - [x] All 512 MB, bare metal (`sw/memtest`, `jtag/bringup.sh ddr`): one
-    pass, 0 errors in audio-mechanic on this board (2026-12-09).
+    pass, 0 errors in audio-mechanic on this board (2026-12-09), and
+    `MEMTEST PASS` from this repo (`ddr 1`, 2026-12-10).
   - [ ] Long soak run (`jtag/bringup.sh ddr 20`).
 
 ## 5. Bare-metal networking
