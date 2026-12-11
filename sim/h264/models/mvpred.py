@@ -1,7 +1,8 @@
 """MV prediction for P_L0_16x16 and the P_Skip MV (Phase 6b Track P, P2).
 
-First stab, not yet run against ffmpeg on its own (the same rules in
-bitstream.Picture.mvp/skip_mv already decode pixel-exactly in ffmpeg via
+First stab. Its mvp/skip MV drive the mvd and skip flag of the streams of
+check_pframes.py, which ffmpeg decodes exactly with every rule hit (the
+same rules in bitstream.Picture.mvp/skip_mv are also checked via
 check_streams.py, R1). Written from the standard, for the only partition
 the core emits (one 16x16 partition, one reference, refIdxL0 = 0):
 

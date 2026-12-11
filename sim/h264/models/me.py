@@ -1,8 +1,8 @@
 """Predictive integer motion estimation and P-MB decision model (Phase 6b
 Track P, P3/P4; docs/h264-pframes.md).
 
-First stab, not yet run against ffmpeg or on real sequences: only the
-hand-made self-test below (a few MBs) has run. Not normative: this is what
+First stab. Streams from it decode exactly in ffmpeg on small synthetic
+sequences (check_pframes.py); not yet run on real sequences. Not normative: this is what
 S1 is to implement bit-exactly; the stream is exact whatever it decides,
 because S2 predicts from the reference store and S3 derives the coding.
 

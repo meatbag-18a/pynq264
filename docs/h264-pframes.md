@@ -188,7 +188,8 @@ availability from the picture geometry plus "already decoded".
 ### Test plan
 1. Done: model ≡ `bitstream.Picture` (self-test). R1's ffmpeg checks
    cover `bitstream.Picture`.
-2. Next: hand-built streams that target each rule, using `mvpred` rule
+2. Done (`check_pframes.py --group rules`, see P5 "First model runs"):
+   hand-built streams that target each rule, using `mvpred` rule
    coverage:
    - C→D in the right column;
    - B = C = A on MB row 0;
@@ -357,6 +358,66 @@ Runs: 20 frames at IDR 10 per case, then 300 frames
 (see question U2 for sizes); then `stress.py` with back-pressure on NAL
 out and on both reference-store channels.
 
+### First model runs (2026-12-11, `check_pframes.py`)
+`sim/h264/models/check_pframes.py` writes the P slices as S3 will: the
+mvd and the "MV == skip MV" flag come from S1's record (`mvpred` via
+`PDecision`), not from `bitstream.Picture`. So an `mvpred`/`MvContext` bug
+shows up as a wrong decoded MV, i.e. a pixel mismatch. Every slice is also
+compared with `bitstream.slice_nal`'s bytes, and `recon.py` (own reference
+chain) with the model recon. Tiny sizes only, `nice -n 19`, < 20 s CPU per
+process.
+- **ME streams** (`--group me`): 41 cases, all pass.
+  - Content: static, static + noise, pans by even/odd amounts, fast pans
+    (10, 6), out-of-range pans (36, 0) and (0, 18), moving objects, noise,
+    scene cuts at 4 and 13.
+  - 32×32 … 176×144, cropped sizes included (40×24, 72×40, 100×60,
+    168×136), 1-MB-wide/high pictures, QP 0/12/26/40/51, IDR 10.
+  - Two smoke cases in odd-MV mode (16-point refinement) also pass.
+  - P-picture MBs (12,798): skip 27 %, P16 19 %, intra 54 %. Bits/frame
+    are per case in the output.
+  - About 98 s CPU for the whole group (split it in later runs).
+- **Rule streams** (`--group rules`): 28 cases with forced random
+  decisions, all pass.
+  - Decisions: intra / P16 / zero-residual skip records, MVs in and out of
+    the picture.
+  - Sizes 16×16 … 176×144, ≤ 11 frames each.
+  - Every required label in `REQUIRED` is hit: the 8.4.1.3 branches for
+    coded P16, each 8.4.1.1 zero clause and the mvp path for coded
+    P_Skip, intra A/B/C, C→D with D inter/intra/unavailable, all edge
+    positions, trailing skip runs, all-skip slices, 1-MB-wide/high
+    pictures.
+  - The ME streams alone miss only `SKIP/single-B`.
+- **300 frames**, 64×48, IDR 10 (`--group long`), mixed segments: pans up
+  to 12 px/frame, objects, cuts.
+  - QP 22 and QP 36: both pass (frame count, types, every frame exact).
+  - About 15 s CPU each.
+- **Mutations** (scratchpad copies loaded with `--model-dir`, run on the
+  `rules_80x64` streams). Caught by ffmpeg pixel mismatches:
+  - wrong median;
+  - median tie broken toward C;
+  - single-refIdx rule dropped;
+  - skip MV not zeroed when A has a zero MV;
+  - no C→D;
+  - D re-read from the row store;
+  - intra A treated as unavailable for skip;
+  - wrong chroma MV scale (this one also by recon.py).
+
+  Not caught: dropping B = C = A (8.4.1.3.1). With one reference and one
+  16×16 partition that mutant is equivalent: checked identical on all
+  1,296 neighbour combinations. The RTL may omit the rule.
+- **ME-path streams do not catch mvpred mutants** at these sizes. The
+  synthetic motion is too uniform: on three ME cases the wrong-median
+  mutant differs on 0 of 288 MBs. The forced rule streams are what
+  checks the MV prediction.
+- **Found (quality, not conformance):** the predictive search has no step
+  larger than ±2 pel, so motion is only found if a candidate (neighbour,
+  co-located, mvp) already lies within 2 pel of it.
+  - A uniform 10 × 6 pel/frame pan at 176×144 codes 99 % intra, and a
+    (−4, 2) pan 32 % intra.
+  - Moving content needs an MV seed to start from. Check this on the
+    corpus (next run 3) before choosing a fix, e.g. repeated refinement
+    or a coarse ring.
+
 ## Open questions
 
 ### Decided by the user (2026-12-11)
@@ -397,10 +458,11 @@ out and on both reference-store channels.
       fix if it matters.
 
 ## Next runs (when the VM is quiet)
-1. `me.py` on 20-frame synthetic sequences at several sizes and QPs, with
-   streams decoded by ffmpeg and checked against recon. This needs a
-   small `check_pframes.py` modelled on `check_streams.py`.
-2. The targeted MV-prediction rule streams (P2 step 2) through ffmpeg.
+1. Done (2026-12-11, `check_pframes.py --group me`; results in P5):
+   `me.py` on 20-frame synthetic sequences at several sizes and QPs,
+   with streams decoded by ffmpeg and checked against recon.
+2. Done (`check_pframes.py --group rules`): the targeted MV-prediction
+   rule streams (P2 step 2) through ffmpeg.
 3. Corpus statistics with `me.py` on a few 1080p frames per clip. Pure
    Python takes minutes per frame. Collect:
    - shares of skip, P16 and intra;
