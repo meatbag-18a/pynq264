@@ -1145,11 +1145,51 @@ the same `-qp`, deblocking on.
   - 97.7 % of the MBs are P_Skip, and a P frame costs ~1.3 kbyte
     (0.3 Mb/s at 30 fps).
   - The remaining 2.3 % (~190 MBs) are re-coded as intra in every P
-    frame, with identical bytes each frame. Probably the decision locks
-    onto intra where the IDR's reconstruction error, re-quantised at
-    the skip MV, leaves non-zero coefficients (not traced).
-  - A skip bias or a ≥ λ margin for P_Skip over intra would make it
-    ~100 %. Optional, small.
+    frame, with identical bytes each frame.
+  - **Traced (2026-12-11): not an RTL or model bug.** It is the
+    specified decision rule (P4 with the untuned `SKIP_SAD_THR`).
+    - `me.py` on the whole static picture gives the RTL's counts
+      exactly: 192 intra MBs in P1, then 187 in every later frame.
+      On a 24×8-MB crop (MB columns 0–23, rows 28–35), tb_core and
+      the model both give 7 intra MBs per P frame, at the same
+      positions.
+    - **Positions:** all 187 are I4x4, spread over rows 1–67 (none in
+      row 0). Nearly all sit in four MB columns: 0 (65 MBs, the left
+      picture edge), 20 (61), 80 (28) and 100 (15), plus 8 others.
+      They are flat areas below a vertical chain of intra MBs. The
+      last MB row (padding rows 1080–1087) is not special: 3 MBs.
+    - **Mechanism:** the I frame leaves a flat reconstruction offset
+      in these MBs. For example, MB (0,29) has source 81 everywhere
+      and reconstruction 83. A ±2 DC offset is inside the inter dead
+      zone: at QP 26 a flat offset quantises to zero below ~2.7. P16
+      with the zero MV therefore has CBP 0 and would be P_Skip, with
+      the same reconstruction.
+    - **Why intra wins instead:** S1 estimates intra on *source*
+      neighbours (left and inside the MB; only the top row comes from
+      the reconstruction). Horizontal prediction from the source left
+      column costs SAD 0, so only the top-row blocks see the offset.
+      The intra estimate is therefore low, while the real intra MB
+      predicts from the reconstruction and re-codes the same offset.
+      That gives the same reconstruction, so the same costs every
+      frame: a fixed point, hence identical bytes.
+    - **Numbers for MB (0,29), QP 26, λ16 = 74:**
+      - SAD at the zero/skip MV: 512 (2/pel), above `SKIP_SAD_THR[26]`
+        = 403 (Qstep/8 = 1.57/pel), so there is no forced skip;
+      - cost at the zero MV 16·512 + 74 = 8266, best P cost 7982 (MV
+        (2,0), SAD 448);
+      - intra I4 cost 1770 + 4λ = 2066 (I16: 8414), so intra wins.
+    - **Over all 187 MBs:** zero-MV SAD 409–544 (median 512), median
+      intra cost 2732, median P cost 7982. Each such MB costs ~57 bits,
+      which is nearly all of the 1,339-byte P frame.
+    - **Lever:** with the threshold at Qstep/4 (806 at QP 26), the
+      model gives 100 % P_Skip on frames 1 and 2 (0 intra out of 8160).
+      For a flat offset the dead zone is ~2.7/pel at QP 26
+      (≈ Qstep/4.7), so Qstep/4 (3.15/pel) is slightly looser than it.
+      A forced skip that keeps coefficients is coded as P16, which is
+      harmless (P4). This is a tuning change for
+      every source, so it waits for the corpus tuning that P4 / decision
+      4 of docs/h264-pframes.md already plan. A skip bias would also
+      work.
 - **Not done:**
   - VMAF;
   - more clips or frames (time budget);
