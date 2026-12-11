@@ -123,7 +123,9 @@ module h264_coefbuf (
     wire [3:0]  bseq = (co_blk == 5'd24) ? q16[qr[2:0]] : gen[co_blk];
     wire [3:0]  own = bseq - fcnt;  // < 4: slot owned
     wire        blk_ok = co_blk <= 5'd26 && !(co_blk == 5'd24 && q_empty);
-    assign co_ready = own[3:2] == 2'b00 && blk_ok;
+    // qualified by co_valid: with the FIFO empty, co_blk is stale / undefined
+    // memory (X in simulation) and must not reach ready
+    assign co_ready = co_valid && own[3:2] == 2'b00 && blk_ok;
     wire        co_acc = co_valid && co_ready;
     wire        co_end = co_acc && co_last;
     integer     k;

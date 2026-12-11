@@ -70,7 +70,9 @@ module h264_mbwriter (
     output             d_mblast,
     // arbiter sequencing
     output     [2:0]   allow,
-    input              txn_done
+    input              txn_done,
+    // simulation: total errors of the in-module checkers (0 without SIM)
+    output     [31:0]  sim_n_err
 );
     localparam [1:0] MB_I4 = 2'd0, MB_I16 = 2'd1, MB_P = 2'd2;
 
@@ -459,17 +461,26 @@ module h264_mbwriter (
         end
     end
 `ifdef SIM
+    wire [31:0] e_h, e_d, e_r;
+    reg  [31:0] e_plan;
     always @(posedge clk)
-        if (!rst && d_push && (start_go || (prep_go && !is_skip) || end_go))
+        if (rst)
+            e_plan <= 32'd0;
+        else if (d_push && (start_go || (prep_go && !is_skip) || end_go)) begin
             $display("%0t: h264_mbwriter: ERROR: plan FIFO written twice in a cycle", $time);
+            e_plan <= e_plan + 32'd1;
+        end
     vr_check #(.W(41), .NAME("h264_mbwriter.hdr")) u_chk_h (
         .clk(clk), .rst(rst), .valid(h_valid), .ready(h_ready),
-        .data({h_cmd, h_bits, h_len, h_last}), .error(), .n_err(), .n_xfer());
+        .data({h_cmd, h_bits, h_len, h_last}), .error(), .n_err(e_h), .n_xfer());
     vr_check #(.W(15), .NAME("h264_mbwriter.desc")) u_chk_d (
         .clk(clk), .rst(rst), .valid(d_valid), .ready(d_ready),
-        .data({d_slot, d_id, d_kind, d_nc, d_mblast}), .error(), .n_err(), .n_xfer());
+        .data({d_slot, d_id, d_kind, d_nc, d_mblast}), .error(), .n_err(e_d), .n_xfer());
     vr_check #(.W(1), .NAME("h264_mbwriter.rec")) u_chk_r (
         .clk(clk), .rst(rst), .valid(rec_valid), .ready(rec_ready),
-        .data(1'b0), .error(), .n_err(), .n_xfer());
+        .data(1'b0), .error(), .n_err(e_r), .n_xfer());
+    assign sim_n_err = e_h + e_d + e_r + e_plan;
+`else
+    assign sim_n_err = 32'd0;
 `endif
 endmodule

@@ -35,6 +35,10 @@ BENCHES = {
                  "test_s2_ipred", {}),
     "intra": ("intra_tb", CHECKERS + sorted((RTL / "s1").glob("s1_*.v")) + sorted((RTL / "s2").glob("s2_*.v"))
               + [HERE / "tb/intra_tb.v"], "test_intra", {}),
+    "core": ("h264_core", CHECKERS + sorted((RTL / "s1").glob("s1_*.v")) + sorted((RTL / "s2").glob("s2_*.v"))
+             + [RTL / n for n in ("h264_coefbuf.v", "h264_slicehdr.v", "h264_mbwriter.v", "h264_coef_feed.v",
+                                  "h264_cavlc.v", "h264_pack_arb.v", "h264_packer.v", "h264_core.v")],
+             "test_core", {}),
     "p_mvpred": ("p_mvpred", [RTL / "p/p_mvpred.v"], "test_p_mvpred", {}),
 }
 

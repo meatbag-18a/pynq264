@@ -1,6 +1,6 @@
 // h264_core: top level of the new mode A H.264 core, intra-only version
 // (Phase 6b R4 preparation; docs/h264-core.md sections 1, 2, 4, 5, 8).
-// Not yet built or simulated (written 2026-12-11, parse-checked only).
+// R4: built and conformance-tested (see docs/phases/06b-results.md, R4).
 //
 // Glue only; all work is in the blocks:
 //   S1  s1_intra (+ s1_sad64)        intra analysis / mode decision
@@ -23,12 +23,16 @@
 //   * S1: a small adapter here (s1a_*) packs the beats into s1_intra's 24
 //     x 128-bit rows: luma 4 beats -> 1 row; the 8 Cb rows are held
 //     (8 x 64 bit) until the matching Cr row arrives, then {Cr, Cb} go out
-//     as one chroma row. One output register; s1_intra takes beats only in
-//     its LOAD phase, so the input stalls while S1 works on the MB.
+//     as one chroma row, through a 32-row FIFO (s1f, LUT-RAM): s1_intra
+//     takes rows only in its LOAD phase, and the FIFO lets the next MB
+//     arrive while S1 analyses the current one.
 // Deadlock-free: S1 loads MB n only after S2 took record n - 1 (S1 is
 // MB-serial), and S2 holds at most 3 records (2 issuing contexts + 1 in
-// setup) whose sources it already has, plus MB n arriving = 4 slots. No
-// block of an older MB waits for a newer one.
+// setup) whose sources it already has, plus MB n arriving = 4 slots; S2
+// frees source slots without needing anything from the input or from S1
+// beyond records it can always get. The S1 FIFO only lets the input run
+// further ahead, still bounded by S2's 4 slots. No block of an older MB
+// waits for a newer one.
 //
 // MB record S1 -> S2 is also pushed into h264_coefbuf's record FIFO (the
 // transfer waits for room there). S2's levels (co_*) go into the
@@ -193,38 +197,48 @@ module h264_core #(
 
     // ---------------------------------------------------------------- S1 row adapter
     // beats 0..63 luma (row bt/4, part bt%4), 64..79 Cb (row (bt-64)/2),
-    // 80..95 Cr; bt[3:0] is the beat within the Cb / Cr group
-    reg         s1a_v;
-    reg  [127:0] s1a_data;
+    // 80..95 Cr; bt[3:0] is the beat within the Cb / Cr group. Finished rows
+    // go into a 32-row FIFO (LUT-RAM; more than one MB of 24 rows), so the
+    // input keeps flowing while S1 analyses the previous MB, and S1's LOAD
+    // takes its 24 rows at one per cycle instead of at the input rate of one
+    // row per 4 beats (R4: S1 period ~90 instead of ~96 + 66 cycles/MB).
     reg  [95:0] s1a_lw;
     reg  [31:0] s1a_cbl [0:7], s1a_cbh [0:7];
     reg  [31:0] s1a_crl;
+    reg  [127:0] s1f [0:31];
+    reg  [5:0]  s1f_wp, s1f_rp;
     wire        s1_sp_ready;
     wire        b_luma = bt < 7'd64, b_cb = !b_luma && bt < 7'd80;
     wire        s1a_fin = b_luma ? (bt[1:0] == 2'd3) : (!b_cb && bt[0]);
-    assign s1a_ok = !s1a_fin || !s1a_v || s1_sp_ready;
+    wire [127:0] s1a_row = b_luma ? {pix_data, s1a_lw}
+                                  : {pix_data, s1a_crl, s1a_cbh[bt[3:1]], s1a_cbl[bt[3:1]]};
+    wire        s1a_v = s1f_wp != s1f_rp;
+    wire [127:0] s1a_data = s1f[s1f_rp[4:0]];
+    // once high, stays high until a beat is accepted (only S1 reads change
+    // it otherwise, and those make room), so s2_sp_valid never drops early
+    assign s1a_ok = !s1a_fin || (s1f_wp - s1f_rp) != 6'd32;
     always @(posedge clk) begin
-        if (prst)
-            s1a_v <= 1'b0;
-        else begin
-            if (s1a_v && s1_sp_ready) s1a_v <= 1'b0;
-            if (pix_acc && s1a_fin) s1a_v <= 1'b1;
+        if (prst) begin
+            s1f_wp <= 6'd0;
+            s1f_rp <= 6'd0;
+        end else begin
+            if (pix_acc && s1a_fin) s1f_wp <= s1f_wp + 1'b1;
+            if (s1a_v && s1_sp_ready) s1f_rp <= s1f_rp + 1'b1;
         end
+        if (pix_acc && s1a_fin) s1f[s1f_wp[4:0]] <= s1a_row;
         if (pix_acc) begin
             if (b_luma)
                 case (bt[1:0])
                     2'd0: s1a_lw[31:0] <= pix_data;
                     2'd1: s1a_lw[63:32] <= pix_data;
                     2'd2: s1a_lw[95:64] <= pix_data;
-                    default: s1a_data <= {pix_data, s1a_lw};
+                    default: ;
                 endcase
             else if (b_cb) begin
                 if (bt[0]) s1a_cbh[bt[3:1]] <= pix_data;
                 else s1a_cbl[bt[3:1]] <= pix_data;
             end else if (!bt[0])
                 s1a_crl <= pix_data;
-            else
-                s1a_data <= {pix_data, s1a_crl, s1a_cbh[bt[3:1]], s1a_cbl[bt[3:1]]};
         end
     end
 
@@ -236,6 +250,14 @@ module h264_core #(
     reg  [63:0] cx1 [0:511], cx2 [0:511];
     reg  [63:0] cx1_q0, cx1_q1, cx2_q0, cx2_q1;
     integer     ci;
+    // BRAM init (bitstream): defined contents before the first frame. Later
+    // frames start on the previous frame's last row; S1 / S2 never use the
+    // top row of MB row 0 (availability), which the multi-frame benches check.
+    initial
+        for (ci = 0; ci < 512; ci = ci + 1) begin
+            cx1[ci] = 64'd0;
+            cx2[ci] = 64'd0;
+        end
     always @(posedge clk) begin
         if (cxw_en)
             for (ci = 0; ci < 8; ci = ci + 1)
@@ -341,6 +363,7 @@ module h264_core #(
     wire [1:0]  f_k;
     wire [4:0]  f_nc;
     reg         s3_start;           // go, registered (the fields are latched by then)
+    wire [31:0] e_mbw, e_feed, e_cavlc, e_arb, e_pkr;   // block checker totals (SIM)
 
     h264_slicehdr u_sh (
         .clk(clk), .rst(prst), .start(s3_start), .busy(sh_busy), .idr(r_idr), .slice_p(1'b0),
@@ -355,27 +378,28 @@ module h264_core #(
         .rec_tc(r_tc), .rec_slot(r_slot),
         .h_valid(h_v), .h_ready(h_r), .h_cmd(h_c), .h_bits(h_b), .h_len(h_n), .h_last(h_l),
         .d_valid(d_v), .d_ready(d_r), .d_slot(d_slot), .d_id(d_id), .d_kind(d_kind), .d_nc(d_nc),
-        .d_mblast(d_ml), .allow(allow), .txn_done(pk_valid && pk_ready && pk_last));
+        .d_mblast(d_ml), .allow(allow), .txn_done(pk_valid && pk_ready && pk_last),
+        .sim_n_err(e_mbw));
     h264_coef_feed #(.RD_LAT(2)) u_feed (
         .clk(clk), .rst(prst), .d_valid(d_v), .d_ready(d_r), .d_slot(d_slot), .d_id(d_id),
         .d_kind(d_kind), .d_nc(d_nc), .d_mblast(d_ml), .cb_rd(cb_rd), .cb_addr(cb_raddr),
         .cb_data(cb_rdata), .c_valid(f_v), .c_ready(f_r), .c_data(f_d), .c_kind(f_k), .c_nc(f_nc),
-        .slot_free(slot_free));
+        .slot_free(slot_free), .sim_n_err(e_feed));
     h264_cavlc u_cavlc (
         .clk(clk), .rst(prst), .in_valid(f_v), .in_ready(f_r), .in_data(f_d), .in_kind(f_k),
         .in_nc(f_nc), .out_valid(c_v), .out_ready(c_r), .out_bits(c_b), .out_len(c_n),
-        .out_last(c_l));
+        .out_last(c_l), .sim_n_err(e_cavlc));
     h264_pack_arb #(.N(3)) u_arb (
         .clk(clk), .rst(prst), .allow(allow),
         .s_valid({c_v, h_v, sh_v}), .s_ready({c_r, h_r, sh_r}),
         .s_cmd({2'd0, h_c, sh_c}), .s_bits({c_b, h_b, sh_b}), .s_len({c_n, h_n, sh_n}),
         .s_last({c_l, h_l, sh_l}),
         .m_valid(pk_valid), .m_ready(pk_ready), .m_cmd(pk_cmd), .m_bits(pk_bits), .m_len(pk_len),
-        .m_last(pk_last));
+        .m_last(pk_last), .sim_n_err(e_arb));
     h264_packer u_pk (
         .clk(clk), .rst(prst), .in_valid(pk_valid), .in_ready(pk_ready), .in_cmd(pk_cmd),
         .in_bits(pk_bits), .in_len(pk_len), .nal_valid(nal_valid), .nal_ready(nal_ready),
-        .nal_data(nal_data), .nal_keep(nal_keep), .nal_last(nal_last));
+        .nal_data(nal_data), .nal_keep(nal_keep), .nal_last(nal_last), .sim_n_err(e_pkr));
 
     // ================================================================ frame sequencing, status, watchdog
     wire        nal_xfer = nal_valid && nal_ready;
@@ -509,7 +533,8 @@ module h264_core #(
         end
     assign sim_n_err = e_pix + e_s1sp + e_s2sp + e_mb + e_rec3 + e_d + e_pk + e_nal + e_rec + e_cbw + e_cxw
                        + e_lv_mb + e_lv_s3 + e_lv_prog + e_lv_frm + e_int
-                       + u_s1.sim_n_err + u_ip.sim_n_err + u_x.sim_n_err;
+                       + u_s1.sim_n_err + u_ip.sim_n_err + u_x.sim_n_err
+                       + e_mbw + e_feed + e_cavlc + e_arb + e_pkr;
 `else
     assign sim_n_err = 32'd0;
 `endif

@@ -40,7 +40,9 @@ module h264_packer #(
     input             nal_ready,
     output     [31:0] nal_data,
     output     [3:0]  nal_keep,
-    output            nal_last
+    output            nal_last,
+    // simulation: total errors of the in-module checkers (0 without SIM)
+    output     [31:0] sim_n_err
 );
     localparam [1:0] C_DATA = 2'd0, C_NAL = 2'd1, C_END = 2'd2;
 
@@ -143,9 +145,14 @@ module h264_packer #(
         end
     end
 `ifdef SIM
+    reg  [31:0] e_nal;
     always @(posedge clk)
-        if (!rst && a2_go && a1_cmd == C_NAL && !hdr_pend && nacc != 6'd0)
+        if (rst)
+            e_nal <= 32'd0;
+        else if (a2_go && a1_cmd == C_NAL && !hdr_pend && nacc != 6'd0) begin
             $display("%0t: h264_packer: ERROR: NAL start with %0d RBSP bits pending", $time, nacc);
+            e_nal <= e_nal + 32'd1;
+        end
 `endif
 
     // =====================================================================
@@ -294,16 +301,20 @@ module h264_packer #(
     end
 
 `ifdef SIM
+    wire [31:0] e_in, e_out, e_live;
     vr_check #(.W(40), .NAME("h264_packer.in")) u_chk_in (
         .clk(clk), .rst(rst), .valid(in_valid), .ready(in_ready),
-        .data({in_cmd, in_len, in_bits}), .error(), .n_err(), .n_xfer());
+        .data({in_cmd, in_len, in_bits}), .error(), .n_err(e_in), .n_xfer());
     vr_check #(.W(37), .NAME("h264_packer.nal")) u_chk_out (
         .clk(clk), .rst(rst), .valid(nal_valid), .ready(nal_ready),
-        .data({nal_last, nal_keep, nal_data}), .error(), .n_err(), .n_xfer());
+        .data({nal_last, nal_keep, nal_data}), .error(), .n_err(e_out), .n_xfer());
     liveness_check #(.N(16), .NAME("h264_packer.progress")) u_chk_live (
         .clk(clk), .rst(rst), .start(1'b0), .done(1'b0),
         .busy((a1_valid || g_valid || e1_valid || e2_valid || held >= 4'd4 || fl || nal_valid) && nal_ready),
         .progress(nal_fire || (in_valid && in_ready)),
-        .error(), .n_err(), .outstanding(), .n_done(), .max_lat());
+        .error(), .n_err(e_live), .outstanding(), .n_done(), .max_lat());
+    assign sim_n_err = e_in + e_out + e_live + e_nal;
+`else
+    assign sim_n_err = 32'd0;
 `endif
 endmodule
