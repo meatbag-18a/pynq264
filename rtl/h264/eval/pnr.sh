@@ -13,7 +13,8 @@
 #   REV=<git rev>   synthesise rtl/h264 as of that revision (git archive into
 #                   $B/rev_<REV>/), e.g. REV=HEAD to leave out uncommitted edits.
 #                   The harness and XDC always come from the working tree.
-#   STAGE=synth|pnr|all (default all); OUT=<dir> (default build/h264/pnr_core);
+#   STAGE=synth|pack|pnr|all (default all; pack: nextpnr --pack-only, writes
+#   $B/packed.json and runs lut_sites.py on it); OUT=<dir> (default build/h264/pnr_core);
 #   FREQ (default 100, only for clocks without an XDC constraint), SEED (default 1).
 #   MIN_AVAIL_MB (default 500): kill the step if MemAvailable drops below it.
 # Each TOP=core step runs under nice -n 19 and logs wall time and peak RSS to
@@ -94,7 +95,7 @@ run() {
 	return $st
 }
 
-if [[ ${STAGE:-all} != pnr ]]; then
+if [[ ${STAGE:-all} != pnr && ${STAGE:-all} != pack ]]; then
 	cat >"$B/synth.ys" <<EOT
 read_verilog -I$RTL $FILES
 read_verilog rtl/h264/eval/h264_core_timing_top.v
@@ -106,6 +107,12 @@ tee -o $B/synth.stat stat
 write_json $B/top.json
 EOT
 	run synth yosys -q -l "$B/synth.log" -s "$B/synth.ys"
+fi
+if [[ ${STAGE:-all} == pack ]]; then
+	run pack nextpnr-xilinx --chipdb "$DB" --xdc rtl/h264/eval/pynq_z1_core_timing.xdc \
+		--json "$B/top.json" --pack-only --write "$B/packed.json" >"$B/pack.log" 2>&1
+	nice -n 19 python3 rtl/h264/eval/lut_sites.py "$B/packed.json" | tee "$B/lut_sites.txt"
+	exit 0
 fi
 if [[ ${STAGE:-all} != synth ]]; then
 	run pnr nextpnr-xilinx --chipdb "$DB" --xdc rtl/h264/eval/pynq_z1_core_timing.xdc \
