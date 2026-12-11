@@ -34,7 +34,9 @@ Usage (source pynq/env.sh first, or any python3 >= 3.8):
     sim/h264/cycle_model.py --section sweep    # cycles/MB vs bits/MB
     sim/h264/cycle_model.py --section corpus   # corpus-like profiles
     sim/h264/cycle_model.py --section p60      # 1080p60 GOP check
-    sim/h264/cycle_model.py -K 1               # CAVLC levels per cycle (default 2)
+    sim/h264/cycle_model.py --scheme r1        # S3 words: r1b (default, h264_cavlc.v
+                                               # since R1b), r1 (R1), greedy (A3)
+    sim/h264/cycle_model.py --scheme greedy -K 1   # A3 engine, levels per cycle
     sim/h264/cycle_model.py --rows 0           # whole frames (slower)
     sim/h264/cycle_model.py -L 20 --order zorder   # change a parameter
 
@@ -244,6 +246,57 @@ def tokens_new(blk, levels_per_token=1, maxbits=32):
     return out
 
 
+_MAXC = {"L": 16, "D": 16, "A": 15, "c": 4, "a": 15}
+
+
+def tokens_r1(blk, merged=False):
+    """Words of h264_cavlc.v (K = 2 levels per token). merged = False: R1
+    (78d327d..ddbe9db): coeff_token + T1 signs word, the non-trailing-one
+    levels in pairs (a pair longer than 32 bits is two words), total_zeros
+    + all run_before in one word. merged = True: R1b: max(1, ceil(levels /
+    2)) tokens, coeff_token rides on the first, the run piece on the last;
+    each token's pieces go out greedily in words of <= 32 bits.
+    Returns (word lengths, token count)."""
+    kind, tc, t1, ctl, lv, tzl, rb = blk
+    run = tzl + sum(rb) if tc and tc != _MAXC[kind] else 0
+    pairs = [lv[i:i + 2] for i in range(0, len(lv), 2)]
+    if not merged:
+        out = [ctl + t1]
+        for pr in pairs:
+            out += [sum(pr)] if sum(pr) <= 32 else pr
+        if run:
+            out.append(run)
+        return out, len(pairs) + 1 + (1 if run else 0)
+    toks = [[ctl + t1]] if not pairs else [([ctl + t1] if i == 0 else []) + pr for i, pr in enumerate(pairs)]
+    out = []
+    for i, pieces in enumerate(toks):
+        w = []
+        for x in pieces:                    # greedy grouping of coeff_token / level pieces
+            if w and w[-1] + x <= 32:
+                w[-1] += x
+            else:
+                w.append(x)
+        if run and i == len(toks) - 1:      # run piece appended to the last word if it fits
+            if w[-1] + run <= 32:
+                w[-1] += run
+            else:
+                w.append(run)
+        out += w
+    return out, len(toks)
+
+
+def header_words_r1(t, slice_p, coded):
+    """h264_mbwriter.v: one header syntax element per word (Intra4x4 modes
+    4 blocks per word): mb_skip_run (P slices), mb_type, I4 modes (4),
+    intra chroma mode, mvd x/y (P), coded_block_pattern (not I16),
+    mb_qp_delta (if coded residual or I16)."""
+    if t == "S":
+        return 0
+    n = (1 if slice_p else 0) + 1
+    n += {"I4": 4 + 1 + 1, "I16": 1, "P": 2 + 1}[t]
+    return n + (1 if coded or t == "I16" else 0)
+
+
 def header_tokens(hdr_bits, maxbits=32):
     """MB header (mb_skip_run .. mb_qp_delta) as words of <= maxbits."""
     return [min(maxbits, hdr_bits - i) for i in range(0, hdr_bits, maxbits)] if hdr_bits else []
@@ -419,6 +472,12 @@ NEW = dict(
     packer="token",     # token: 1 token (<= 32 bits)/cycle | tobytes: ceil(VL/4)/token
     engine="new",       # new | h264cavlc | h264cavlc2 (luma/chroma pair)
     cbp_skip=True,      # skip all-zero 8x8 / chroma per CBP (new core codes the real CBP)
+    scheme="r1b",       # word scheme of engine "new": r1b (h264_cavlc.v since R1b), r1 (R1), greedy (A3 assumption)
+    hdr_merge=0,        # MB header words saved by merging (r1/r1b)
+    r1_load=4,          # r1/r1b: cycles per 4x4 block into the CAVLC (feeder: 1 row/cycle; R1's 4-row feed FIFO: ~5)
+    r1_lat=6,           # r1/r1b: CAVLC a2c -> word in its output FIFO (T W U V S)
+    r1_mb_gap=6,        # r1/r1b: CAVLC input bubble per MB (MB-writer/feeder hand-over; fitted to the S3 bench)
+    r1_fifo=9,          # r1/r1b: tokens/words the CAVLC holds past P (T..S registers + 4-word FIFO)
     frame_overhead=2000,
 )
 
@@ -528,7 +587,9 @@ def bitstream_blocks(mb, p):
             # simple: zero chroma blocks still cost their coeff_token word,
             # all-zero luma 8x8s are dropped below
             pass
-        if p["engine"] == "new":
+        if p["engine"] == "new" and p["scheme"] in ("r1", "r1b"):
+            out.append((blk, tokens_r1(blk, p["scheme"] == "r1b")[0]))
+        elif p["engine"] == "new":
             out.append((blk, tokens_new(blk, p["levels_per_token"])))
         else:
             out.append((blk, tokens_old(blk)))
@@ -558,7 +619,8 @@ def new_core(mbs, mbw, types, frame, p, out_rate=None, seed=1):
     loop = Loop(p)
     eng = p["engine"]
     packer_cost = (lambda vl: 1) if p["packer"] == "token" else (lambda vl: math.ceil(vl / 4))
-    pipe = TokenPipe(p["tok_fifo"], pcyc=1)
+    r1s = eng == "new" and p["scheme"] in ("r1", "r1b")
+    pipe = TokenPipe(p["r1_fifo"] if r1s else p["tok_fifo"], pcyc=1)
     a_end = 0
     b_slot_free = []            # time each MB's coefficient slot is released
     loop_first = []
@@ -568,6 +630,7 @@ def new_core(mbs, mbw, types, frame, p, out_rate=None, seed=1):
     tok_end_prev = 0
     load_free = 0
     rng = random.Random(seed)
+    r1 = dict(l_free=0, a_free=0, c_free=0)     # h264_cavlc.v stage state
     # h264cavlc engines: [input port free, bank free times, output end]
     engines = {k: [0, [0] * 3, 0] for k in ("luma", "chroma")}
     for n, mb in enumerate(mbs):
@@ -590,11 +653,39 @@ def new_core(mbs, mbw, types, frame, p, out_rate=None, seed=1):
             b_slot_free.append(tb)
             b_end_l.append(tb)
             continue
-        for vl in header_tokens(mb["hdr"]):
-            tb = pipe.put(tb, packer_cost(vl)) + 1
         blocks = bitstream_blocks(mb, p)
+        if eng == "new" and p["scheme"] in ("r1", "r1b"):
+            hw = header_words_r1(t, frame == "P", bool(blocks)) - p["hdr_merge"]
+            hdr = [32] * max(1, hw)
+        else:
+            hdr = header_tokens(mb["hdr"])
+        for vl in hdr:
+            tb = pipe.put(tb, packer_cost(vl)) + 1
         last_load = tb
-        if eng == "new":
+        if eng == "new" and p["scheme"] in ("r1", "r1b"):
+            # h264_cavlc.v: L loads a block (4 rows, chroma DC 1) -> A
+            # (when A is free) -> C at a2c, which waits for the previous
+            # block's last token and its run walker (2 codes/cycle); P
+            # issues one token per cycle; tokens reach the output FIFO
+            # cav_lat cycles later, one word per cycle out of S
+            r1["l_free"] += p["r1_mb_gap"]
+            for blk, toks in blocks:
+                ntok = len(toks) if p["scheme"] == "r1" else tokens_r1(blk, True)[1]
+                ld = max(coef_done, r1["l_free"])
+                ld_end = ld + (1 if blk[0] == "c" else p["r1_load"])
+                t_la = max(ld_end, r1["a_free"])
+                r1["l_free"] = t_la
+                a2c = max(t_la + 1, r1["c_free"])
+                r1["a_free"] = a2c
+                last_load = ld_end
+                o = max(a2c + p["r1_lat"], tb)
+                for vl in toks:
+                    o = pipe.put(o, packer_cost(vl)) + 1
+                tb = o
+                # next block: after this one's tokens and walker, and no
+                # further ahead than the pipeline holds
+                r1["c_free"] = max(a2c + max(ntok, (len(blk[6]) + 2) // 2), o - p["r1_lat"] - p["r1_fifo"])
+        elif eng == "new":
             # one engine: load (4 coeffs/cycle) the next block while emitting
             # (two block registers: block b loads while b-1 emits)
             emit_start_prev = tb
@@ -872,9 +963,11 @@ def report_sweep(args, p):
     pl = pool(corpus_files(), args.rows or 6)
     print("## Cycles/MB vs bits/MB (I4x4, every MB at that density; steady state)\n")
     cfgs = [
-        ("new: 4-wide CAVLC K=1 + token packer", dict(p, levels_per_token=1)),
-        ("new, K=2 levels/cycle (v1)", dict(p, levels_per_token=2)),
-        ("new, K=4 levels/cycle", dict(p, levels_per_token=4)),
+        ("R1b: h264_cavlc.v words", dict(p, scheme="r1b", r1_load=4)),
+        ("h264_cavlc.v R1 words, R1 feed", dict(p, scheme="r1", r1_load=5)),
+        ("A3: 4-wide CAVLC K=1 + token packer", dict(p, scheme="greedy", levels_per_token=1)),
+        ("A3: K=2 levels/cycle, greedy words", dict(p, scheme="greedy", levels_per_token=2)),
+        ("A3: K=4 levels/cycle", dict(p, scheme="greedy", levels_per_token=4)),
         ("2 x h264cavlc + token packer", dict(p, engine="h264cavlc2")),
         ("1 x h264cavlc + token packer", dict(p, engine="h264cavlc")),
         ("2 x h264cavlc + h264tobytes", dict(p, engine="h264cavlc2", packer="tobytes")),
@@ -1055,13 +1148,17 @@ def main():
     ap.add_argument("--engine", choices=["new", "h264cavlc", "h264cavlc2"])
     ap.add_argument("--packer", choices=["token", "tobytes"])
     ap.add_argument("-K", type=int, help="CAVLC levels per cycle (default 2)")
+    ap.add_argument("--scheme", choices=["r1b", "r1", "greedy"],
+                    help="CAVLC/header word scheme (default r1b = h264_cavlc.v; r1 = R1; greedy = A3)")
     a = ap.parse_args()
     p = dict(NEW)
     if a.L is not None:
         p["L"] = a.L
     if a.K is not None:
         p["levels_per_token"] = a.K
-    for k in ("order", "coef_slots", "engine", "packer"):
+    if a.scheme == "r1":
+        p["r1_load"] = 5            # R1's 4-row feed FIFO
+    for k in ("order", "coef_slots", "engine", "packer", "scheme"):
         if getattr(a, k) is not None:
             p[k] = getattr(a, k)
     if not corpus_files():
