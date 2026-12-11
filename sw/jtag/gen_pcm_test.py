@@ -63,6 +63,7 @@ def main():
     ap.add_argument("--level", type=float, default=-24, help="peak level in dBFS (default -24)")
     ap.add_argument("--out-dir", default=".")
     a = ap.parse_args()
+    Path(a.out_dir).mkdir(parents=True, exist_ok=True)
     for rate in a.rate:
         for bits in (16, 32):
             p = Path(a.out_dir) / f"test{rate // 1000 if rate % 1000 == 0 else rate / 1000}k_s{bits}.wav"
