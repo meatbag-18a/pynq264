@@ -34,10 +34,12 @@ Options:
   smaller of the core count and RAM/3 GB, capped at the number of
   variants;
 - `SKIP_PLACE=1` skips job P (with `FLOW=reload`: reuses `out/P/placed.json`);
-- `FLOW=reload` routes every variant from one placement (see below). A
-  package made with a shipped placement (`make_package.sh PLACED=`) has
-  `FLOW=reload` and `SKIP_PLACE=1` as its defaults (files `FLOW` and
-  `SKIP_PLACE`): it places nothing. The environment still overrides both;
+- `FLOW=reload` (the default) routes every variant from one placement,
+  `FLOW=full` runs the whole flow per variant (see below). A package can set
+  its own default in a `FLOW` file (`make_package.sh FLOW=full`). A package
+  made with a shipped placement (`make_package.sh PLACED=`) has `FLOW=reload`
+  and `SKIP_PLACE=1` (files `FLOW` and `SKIP_PLACE`): it places nothing. The
+  environment still overrides both;
 - `NICE=` sets the nice level (default 10);
 - `STALL_MIN=n` kills a job whose log has not grown for n minutes while it
   packs or places: HeAP legalisation on an over-dense design can sit in one
@@ -49,28 +51,38 @@ Options:
   design is silent until it ends and can take well over 25 minutes.
 
 ## The jobs
-- **Default, `FLOW=full`:** every variant runs the whole flow (pack, place,
-  route) in its own window. Same netlist, seed and binary means the same
+- **Default, `FLOW=reload`:** P places once (or the package ships
+  `out/P/placed.json`), and every variant routes `placed.json` with
+  `--no-pack --no-place`. One placement feeds any number of router variants.
+  - It needs a binary from fork `68242b5` on (vendor/nextpnr.md), which
+    builds the measured delay matrix on a reloaded design. Checked on the
+    host (packages `cp12r` and `cp14r`, `make_cp14r.sh`), overused wires
+    after router iteration 1:
+
+    | design | reloaded | full flow | |
+    |---|---:|---:|---:|
+    | H.264 core alone (run 4 netlist) | 72,066 | 72,014 | +0.1 % |
+    | combined design (CP14, beta 0.45) | 86,367 | 86,849 | −0.6 % |
+
+  - **With an older binary, use `FLOW=full`.** The openXC7 binary (`.orig`)
+    never builds the delay matrix on a reloaded design (it is built before
+    placement), so router2's A* runs on the fallback formula and run 4's
+    netlist starts at 98.7k overused wires instead of 72.0k: no good for
+    convergence comparisons. The fork binaries `f29e8ae` to `9935c3f`
+    refuse a reloaded design outright (carry DI check).
+  - Each router needs ~1.8-2.2 GB.
+- **`FLOW=full`:** every variant runs the whole flow (pack, place, route)
+  in its own window. Same netlist, seed and binary means the same
   placement, as in run 4. `run.log` confirms the placement against
   `EXPECT` (run 4's place-metrics line) for each variant timed at the
-  netlist's clock.
+  netlist's clock. A variant with its own placer arguments (5th column)
+  needs this flow.
   - Window **P** also places once and writes `out/P/placed.json`, which
     `collect.sh` uses for LUT density per bin.
   - Each job needs ~1.1 GB while placing and ~1.8 GB while routing; on a
     4-core, 32 GB host they all run in parallel.
-- **`FLOW=reload`:** P places once (or the package ships `out/P/placed.json`),
-  and every variant routes `placed.json` with `--no-pack --no-place`.
-  - **With a binary older than fork `68242b5`, don't use it**: the openXC7
-    binary never builds the measured delay matrix on a reloaded design (it
-    is built before placement), so router2's A* runs on the fallback
-    formula and run 4's netlist starts at 98.7k overused wires instead of
-    72.0k; the fork binaries `f29e8ae` to `9935c3f` refuse a reloaded
-    design outright (carry DI check).
-  - Fork `68242b5` fixes both (vendor/nextpnr.md). On the carry test design
-    a reloaded placement starts at 2,687 overused wires against the full
-    flow's 2,666. The check on the real designs is packages `cp14r` and
-    `cp12r` (`make_cp14r.sh`); until their figures are in, `FLOW=full`
-    stays the default for packages without a shipped placement.
+- Packages made before the default changed (run4 to cp14) carry their own
+  `run.sh` and behave as before.
 
 `ROUTE_VARIANTS` (tab-separated: name, clock MHz or `-`, stop rule, router
 arguments; optionally placer arguments for this variant, `FLOW=full` only;

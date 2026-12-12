@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Closure plan steps 1 and 2 (docs/phases/06b-results.md, Run 4 diagnosis).
-#   FLOW=full (default): every variant runs the whole flow (pack, place, route)
+#   FLOW=reload (default): place once in window P (or the package ships
+#                      out/P/placed.json), then route every variant from it
+#                      (--no-pack --no-place). Needs a binary from fork 68242b5 on,
+#                      which builds the measured delay matrix on a reloaded design:
+#                      after router iteration 1 the core alone then has 72,066
+#                      overused wires against the full flow's 72,014, the combined
+#                      design 86,367 against 86,849. The openXC7 binary skips the
+#                      matrix (98.7k instead of 72.0k), and the fork binaries before
+#                      68242b5 refuse a reloaded design: use FLOW=full with those.
+#   FLOW=full:         every variant runs the whole flow (pack, place, route)
 #                      in its own window. Same netlist, seed and binary, so the
 #                      same placement (checked against EXPECT per variant). Window
 #                      P also places once and writes placed.json for LUT density.
-#   FLOW=reload:       place once in window P, then route every variant from
-#                      out/P/placed.json (--no-pack --no-place). Faster, but the
-#                      openXC7 binaries skip the measured delay matrix on a
-#                      reloaded design (it is built in prePlace), so router2 runs
-#                      on the fallback formula and converges worse: run 4's
-#                      netlist starts at 98.7k overused wires instead of 72.0k.
-#                      That is fixed in the fork from 68242b5 (the matrix is built in
-#                      preRoute too); packages made with PLACED= use reload.
+#                      Needed for a variant with its own placer args or clock.
 #   A package can set its own defaults: file FLOW (full|reload), file SKIP_PLACE (the
 #   package ships out/P/placed.json, see make_package.sh PLACED=). The environment wins.
+#   Packages made before this default changed carry their own run.sh and are unaffected.
 #   window ctl:        the controller (starts P, then the variants, PARALLEL at a time)
 # Everything runs in a detached GNU screen session named cp-<tag>:
 #   ./run.sh                     start (prints how to attach)
@@ -32,7 +35,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 TAG=$(cat TAG); SES=cp-$TAG; export NICE=${NICE:-10}
-export FLOW=${FLOW:-$(cat FLOW 2>/dev/null || echo full)}
+export FLOW=${FLOW:-$(cat FLOW 2>/dev/null || echo reload)}
 export SKIP_PLACE=${SKIP_PLACE-$(cat SKIP_PLACE 2>/dev/null)}
 export LD_LIBRARY_PATH=$PWD/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 NP=$PWD/bin/nextpnr-himbaechel

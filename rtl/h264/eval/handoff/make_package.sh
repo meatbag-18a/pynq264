@@ -21,6 +21,8 @@
 #      --no-pack --no-place and nothing is placed. Needs a binary that builds the delay
 #      matrix on a reloaded design (fork 68242b5 or later, vendor/nextpnr.md).
 #      PLACED_NOTE: one line for the MANIFEST saying where the placement came from.
+#      FLOW: full|reload, this package's default flow (run.sh's own default is reload;
+#      a package whose variants carry their own placer args or clocks wants full).
 #      README_EXTRA: a markdown file put at the top of the package's README.md.
 #      GATES: a file of "<clock name part> <MHz>" lines: the post-placement Fmax wanted per
 #      clock, printed with PASS/FAIL for every placement-only variant (stop rule "place").
@@ -46,6 +48,7 @@ else cp $H/README.md "$P/"; fi
 if [[ -n ${PLACED:-} ]]; then
 	mkdir -p "$P/out/P"; cp "$PLACED" "$P/out/P/placed.json"
 	echo reload > "$P/FLOW"; echo 1 > "$P/SKIP_PLACE"
+elif [[ -n ${FLOW:-} ]]; then echo "$FLOW" > "$P/FLOW"
 fi
 echo "$TAG" > "$P/TAG"
 echo "${PLACER_ARGS---placer-heap-beta 0.5}" > "$P/PLACER_ARGS"
