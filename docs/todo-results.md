@@ -101,3 +101,34 @@ board test pending.
   - board test: cold power-up with source and TV connected, ≥ 30 s
     unconfigured, load, no BTN2; record `sw/jtag/hdmi_status.py` about
     2 s after the load and after the picture appears.
+
+## F2: formal proofs of the arbiters and schedulers
+
+Status 2026-12-12: harnesses, `.sby` files and a hand-off package
+written (e3870e7). No new runs yet: the shared VM had < 400 MB free, so
+the new wrappers have not been parsed by yosys. The package
+(`build/handoff/formal_f2.tgz`) is preliminary: it is rebuilt after the
+shallow VM runs, and its SHA changes then. Don't ship it before that.
+
+| Target | Job | Properties | Tasks | Result |
+|---|---|---|---|---|
+| S2 quantiser arbiter `s2_qarb` | `formal/s2_arb/` | one-hot; grant only to a requester; held to done; writes only from the owner; bounded response | prove (k-induction, depth 18), cover, prove_broken (`S2_BROKEN_ARB`) | prove PASS (2026-12-11); cover and broken pending |
+| S3 packer input arbiter `h264_pack_arb` | `formal/pack_arb/` | one-hot; transfer only from an allowed source; held for the transaction; master valid/ready; mux; bounded response (sequencer environment). With free `allow`: the safety subset only | prove, prove_any (k-induction, depth 8), cover, cover_any, prove_broken (lock tied to 0) | pending |
+| I4x4 wavefront scheduler (`s2_ipred`, port level) | `formal/ipred_sched/` | rows held; one owner per s2_xform slot; issue only with the source and intra inputs reconstructed; recon MB position; `mb_done` order; liveness (fair environment) | VM: bmc 40, cover 40, prove_broken (`IP_BROKEN_DEP`). Host: prove (abc pdr), bmc_deep/live 200, cover_deep, bmc_broken_ovl | pending |
+| Core scheduler (`h264_core` glue, blocks everted) | `formal/core_sched/` | record join S1/P/S2/S3; pixel broadcast; S1 rows in order; valid/ready into S1/S2; frame done/busy; a normal end has W×H MBs; watchdog bound | VM: bmc 24, cover 24, prove_broken. Host: prove (abc pdr), bmc_deep/cover_deep 160, bmc_broken_fifo | pending |
+
+Interpretations, accepted by the orchestrator:
+- **Core scheduler:** there is no separate scheduler module, so it is the
+  `h264_core` glue with every block everted into an abstract model.
+- **Wavefront "grant":** issuing a block; a "requester" is a block whose
+  inputs are ready.
+- **No k-induction for `ipred_sched` and `core_sched`:** their
+  unbounded task is abc pdr instead, with bmc_deep as the fallback
+  (spec §5 allows this).
+- **`pack_arb` liveness assumes the sequencer's `allow`:** the arbiter
+  picks the lowest index first, so with free `allow` one source can be
+  starved by design.
+
+Pending: the shallow VM runs (after cp14 V5 ends and ≥ 1.5 GB is free),
+the fixes they need, the package rebuild and the timings in its README.
+Then `./run.sh` on the faster host.

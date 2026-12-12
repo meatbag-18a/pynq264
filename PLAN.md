@@ -201,6 +201,10 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   these rest on the cocotb benches with protocol checkers and
   broken-variant tests. **Not a Phase 6b exit criterion** (user,
   2026-12-11).
+  *Status 2026-12-12:* harnesses for all four targets written
+  (`formal/`, e3870e7); shallow VM runs wait for memory; the deep and
+  unbounded tasks go to the hand-off `build/handoff/formal_f2.tgz`. See
+  `docs/todo-results.md` F2.
 - **Long randomised stress of the new core** ("no hang in ≥ 10⁸
   macroblocks"; user, 2026-12-11: TODO list, not a Phase 6b exit
   criterion). `regress.py` /
