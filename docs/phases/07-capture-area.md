@@ -209,6 +209,11 @@ cap_modea_top`; `REV=b610d7d VARIANTS="new=pynq/opt/bin/nextpnr-himbaechel" rtl/
   The frame CRC matched the known-good bitstream's reading of the same source earlier
   (`f9ddd200`), and the NUC had just recovered from an output fault, so the source is the
   suspect. An A/B against the known-good bitstream was in progress.
+- A/B result (user): the eye-map RTL built with the **original** nextpnr (image X,
+  `build/hdmi/pt_X_eyemap_orig/`) looks normal. The old RTL built with the **fork**
+  (image Y) looks fine too, "maybe slightly worse". **The eye map passes.** The bad
+  first impression was the fork-built image and/or the source material. A low-priority
+  "maybe investigate" is at the end of PLAN.md's Later TODOs (quality).
 
 An earlier "nothing works" run turned out to be the NUC not driving its output: RX clock
 0, no EDID read, and the known-good bitstream failed the same way. The `DEBUG=0` and fractional `msys` builds are not board-tested (draft top is

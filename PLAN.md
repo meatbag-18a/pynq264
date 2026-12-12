@@ -269,6 +269,22 @@ order of expected value (measure each with a P&R A/B, no seed sweeps):
   exit criterion, user 2026-12-11). `p_refwin` already has an `EVEN=0`
   general aligner; needs the bilinear chroma interpolation in MC and the
   16-point refinement ring. Then half/quarter-pel luma (stretch).
+- **Maybe: passthrough picture with fork-built bitstreams** (lowest
+  priority; user, 2026-12-11). Board A/B of `hdmi_passthrough_top` on the
+  same 1080p60 RGB source:
+  - the eye-map build with the fork binary (T2 carry DI bypass on, 2,364
+    DIs) looked blurry/mosaic and dropped out at the TV;
+  - the same RTL with the original openXC7 binary looked normal;
+  - the old RTL with the fork (2,383 bypassed DIs) looked fine, "maybe
+    slightly worse".
+
+  The input side was clean in all three (0 symbol errors, identical AVI),
+  apart from 1 framing error in the old-RTL fork build, and the first
+  impression may have been the source material. If it ever comes back,
+  compare the output (TX) path of a fork build and an original build:
+  carry DI on the AX-DX bypass pins, FF D-bypass collisions, and timing
+  on those pins. Images: `build/hdmi/pt_X_eyemap_orig/`,
+  `build/hdmi/pt_Y_prev_fork/`, `build/hdmi/hdmi_passthrough_top_eyemap/`.
 
 ### Recording on the PC
 Use `mirrorctl` (§4a). The stream is also playable live with
