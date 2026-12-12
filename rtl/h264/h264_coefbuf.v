@@ -99,14 +99,20 @@ module h264_coefbuf (
 );
     // ---------------------------------------------------------------- record FIFO
     reg  [3:0]  iw, ir;             // push / pop sequence numbers
+    reg         mi_rdy;             // (iw - ir) != 8, registered (S1's mb_start depends on it)
+    // copies of ir (fanout, closure step 3), counting on their own feedback
+    // so yosys keeps them: ir_f reads the record fields, ir_t the TotalCoeff
+    // store; ir itself the accounting and r_slot
+    reg  [3:0]  ir_f, ir_t;
     reg         f_i16 [0:7];
     reg  [31:0] f_modes [0:7];
     reg  [1:0]  f_i16m [0:7], f_cm [0:7];
     reg         f_inter [0:7], f_skip [0:7];
     reg  [11:0] f_mvdx [0:7], f_mvdy [0:7];
-    assign mi_ready = (iw - ir) != 4'd8;
+    assign mi_ready = mi_rdy;
     wire        push = mi_valid && mi_ready;
     wire        pop = r_valid && r_ready;
+    wire [3:0]  iw_n = iw + {3'd0, push}, ir_n = ir + {3'd0, pop};
     always @(posedge clk) begin
         if (push) begin
             f_i16[iw[2:0]] <= mi_i16;
@@ -121,9 +127,15 @@ module h264_coefbuf (
         if (rst) begin
             iw <= 4'd0;
             ir <= 4'd0;
+            ir_f <= 4'd0;
+            ir_t <= 4'd0;
+            mi_rdy <= 1'b1;
         end else begin
-            if (push) iw <= iw + 1'b1;
-            if (pop) ir <= ir + 1'b1;
+            iw <= iw_n;
+            ir <= ir_n;
+            ir_f <= ir_f + {3'd0, pop};
+            ir_t <= ir_t + {3'd0, pop};
+            mi_rdy <= (iw_n - ir_n) != 4'd8;
         end
     end
 
@@ -190,7 +202,7 @@ module h264_coefbuf (
     reg  [1:0]  dcnz [0:3];         // {Cr, Cb} DC has a level
     wire [1:0]  r_s = ir[1:0];
     wire [6:0]  w_ti = {w_slot, 4'd0} + {1'b0, w_slot, 3'd0} + {2'd0, w_blk};   // slot * 24 + blk
-    wire [6:0]  r_t0 = {r_s, 4'd0} + {1'b0, r_s, 3'd0};
+    wire [6:0]  r_t0 = {ir_t[1:0], 4'd0} + {1'b0, ir_t[1:0], 3'd0};
     always @(posedge clk) begin
         if (w_end && w_blk < 5'd24) tcs[w_ti] <= w_tc;
         if (w_end && w_blk == 5'd25) dcnz[w_slot][0] <= w_tc != 5'd0;
@@ -204,7 +216,7 @@ module h264_coefbuf (
     end
 
     // ---------------------------------------------------------------- record out
-    wire        h_i16 = f_i16[ir[2:0]];
+    wire        h_i16 = f_i16[ir_f[2:0]];
     wire [4:0]  need = h_i16 ? 5'd27 : 5'd26;
     assign r_valid = (iw != ir) && cnt[r_s] == need;
     reg  [119:0] tcv;
@@ -213,20 +225,20 @@ module h264_coefbuf (
     reg          lany, cac;
     always @* begin
         for (k = 0; k < 24; k = k + 1) tcv[5 * k +: 5] = tcs[r_t0 + k];
-        for (k = 0; k < 16; k = k + 1) mv[4 * k +: 4] = {2'b00, f_modes[ir[2:0]][2 * k +: 2]};
+        for (k = 0; k < 16; k = k + 1) mv[4 * k +: 4] = {2'b00, f_modes[ir_f[2:0]][2 * k +: 2]};
         for (k = 0; k < 4; k = k + 1)
             l8[k] = |{tcv[5 * (4 * k) +: 5], tcv[5 * (4 * k + 1) +: 5],
                       tcv[5 * (4 * k + 2) +: 5], tcv[5 * (4 * k + 3) +: 5]};
         lany = |l8;
         cac = |tcv[119:80];
     end
-    assign r_kind = f_inter[ir[2:0]] ? 2'd2 : h_i16 ? 2'd1 : 2'd0;
-    assign r_skip = f_inter[ir[2:0]] && f_skip[ir[2:0]];
-    assign r_mvdx = f_mvdx[ir[2:0]];
-    assign r_mvdy = f_mvdy[ir[2:0]];
+    assign r_kind = f_inter[ir_f[2:0]] ? 2'd2 : h_i16 ? 2'd1 : 2'd0;
+    assign r_skip = f_inter[ir_f[2:0]] && f_skip[ir_f[2:0]];
+    assign r_mvdx = f_mvdx[ir_f[2:0]];
+    assign r_mvdy = f_mvdy[ir_f[2:0]];
     assign r_i4modes = mv;
-    assign r_i16mode = f_i16m[ir[2:0]];
-    assign r_cmode = f_cm[ir[2:0]];
+    assign r_i16mode = f_i16m[ir_f[2:0]];
+    assign r_cmode = f_cm[ir_f[2:0]];
     assign r_cbp = {cac ? 2'd2 : (|dcnz[r_s]) ? 2'd1 : 2'd0, h_i16 ? {4{lany}} : l8};
     assign r_tc = tcv;
     assign r_slot = r_s;

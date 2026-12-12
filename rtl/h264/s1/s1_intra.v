@@ -148,12 +148,11 @@ module s1_intra #(
             rp_v <= {CX_LAT{1'b0}};
         end else begin
             rp_v <= {rp_v[CX_LAT-2:0], cxr_en};
-            if (mb_start) begin
-                rk <= 2'd0;
-                rgot <= 3'd0;
-                xs <= X_WAIT;
-            end else
-                case (xs)
+            // an MB starts only with xs == X_DONE (the context read ended in
+            // LOAD), so the read FSM needs no mb_start gating: top / ctop /
+            // tl load without it (timing, closure step 3: mb_start comes
+            // from the S2 / S3 ready signals)
+            case (xs)
                     X_WAIT:
                         if (!top_av) begin
                             top <= 128'd0; ctop <= 128'd0; tl <= 24'd0;
@@ -173,6 +172,11 @@ module s1_intra #(
                     default: ;
                 endcase
             if (rret) rgot <= rgot + 1'b1;
+            if (mb_start) begin
+                rk <= 2'd0;
+                rgot <= 3'd0;
+                xs <= X_WAIT;
+            end
         end
         rp_k <= {rp_k[2*CX_LAT-3:0], rk};
         if (rret)
@@ -383,16 +387,23 @@ module s1_intra #(
     // column or source column 4k - 1; I16: the left column; chroma: Cb for
     // k < 2, Cr for k >= 2)
     reg  [7:0]  hl [0:15];          // [4r + k]
+    // hl_d: hl as in the passes other than I16 H (loc != 3), the left
+    // samples of the DC units. Their result is used only before an I4x4
+    // DC pass (loc 1), so the DC sums need no loc (timing, closure step 3:
+    // loc -> hl select -> sum -> dc4 -> hd was the worst S1 path of run 4)
+    reg  [7:0]  hl_d [0:15];
     integer r2, k2;
     always @*
         for (r2 = 0; r2 < 4; r2 = r2 + 1)
-            for (k2 = 0; k2 < 4; k2 = k2 + 1)
+            for (k2 = 0; k2 < 4; k2 = k2 + 1) begin
                 if (!luma)
-                    hl[4*r2 + k2] = k2 < 2 ? lcb[r2] : lcr[r2];
-                else if (k2 == 0 || loc == 4'd3)
-                    hl[4*r2 + k2] = lc[r2];
+                    hl_d[4*r2 + k2] = k2 < 2 ? lcb[r2] : lcr[r2];
+                else if (k2 == 0)
+                    hl_d[4*r2 + k2] = lc[r2];
                 else
-                    hl[4*r2 + k2] = sg[128*r2 + 32*k2 - 8 +: 8];
+                    hl_d[4*r2 + k2] = sg[128*r2 + 32*k2 - 8 +: 8];
+                hl[4*r2 + k2] = luma && loc == 4'd3 ? lc[r2] : hl_d[4*r2 + k2];
+            end
     // DC: four dc4 units, block column k (I4x4: top from abv, left from hl;
     // chroma: component k[1], block {group, k[0]}, the 8.3.4.1-3 rules).
     // hd: the H / DC prediction of the next pass, row r, block column k:
@@ -406,7 +417,7 @@ module s1_intra #(
     always @(posedge clk)
         for (k3 = 0; k3 < 4; k3 = k3 + 1) begin
             d_st = px(abv, 4*k3) + px(abv, 4*k3 + 1) + px(abv, 4*k3 + 2) + px(abv, 4*k3 + 3);
-            d_sl = hl[k3] + hl[4 + k3] + hl[8 + k3] + hl[12 + k3];
+            d_sl = hl_d[k3] + hl_d[4 + k3] + hl_d[8 + k3] + hl_d[12 + k3];
             d_b = {win[0], k3[0]};
             if (luma) begin
                 d_t = win != 3'd0 || top_av;
@@ -542,7 +553,8 @@ module s1_intra #(
     // computed one cycle ahead into dbm / dbc, and the block-to-block
     // recurrence is only chm -> neighbour modes -> pm -> select -> chm
     // (timing, D9: no adder or compare in the loop; no cycle added).
-    reg  [4:0]  nb;                 // block whose choices are computed (DEC next / first)
+    reg  [4:0]  nb;                 // block whose choices are computed (DEC next / first):
+                                    // db + 1 in DEC, else 0; a register (set with db below)
     reg  [1:0]  nbx, nby;
     reg         nok0, nok1;
     reg  [16:0] nc1 [0:2], nc4 [0:2];       // SAD_k + lambda1 / + lambda4 (16 SAD + lambda bits <= 65280 + 5340)
@@ -553,7 +565,6 @@ module s1_intra #(
     reg  [16:0] dbc [0:2];
     integer kp, kq;
     always @* begin
-        nb = ms == M_DEC ? db + 1'b1 : 5'd0;
         nbx = bx_of(nb[3:0]); nby = by_of(nb[3:0]);
         nok0 = nby != 2'd0 || top_av;
         nok1 = nbx != 2'd0 || left_av;
@@ -605,7 +616,14 @@ module s1_intra #(
     wire        ac = mk == 2'd0 ? 1'b1 : mk == 2'd1 ? left_av : mk == 2'd2 ? top_av : top_av && left_av;
 
     // ---------------------------------------------------------------- MB FSM
-    assign mb_start = (f_act && ms == M_OUT && mb_valid && mb_ready && !(cx == f_w - 1'b1 && cy == f_h - 1'b1))
+    // cx / cy at the last column / row, registered: they change at the frame
+    // command and at a record transfer, >= 40 cycles before M_OUT uses them
+    reg         x_last, y_last;
+    always @(posedge clk) begin
+        x_last <= cx == f_w - 1'b1;
+        y_last <= cy == f_h - 1'b1;
+    end
+    assign mb_start = (f_act && ms == M_OUT && mb_valid && mb_ready && !(x_last && y_last))
                       || (frm_valid && frm_ready);
     integer r6;
     always @(posedge clk) begin
@@ -616,6 +634,7 @@ module s1_intra #(
             n_g <= 16'd0;
             done_cnt <= 16'd0;
             s_act <= 1'b0;
+            nb <= 5'd0;
         end else begin
             if (s2_mbdone) done_cnt <= done_cnt + 1'b1;
             if (frm_valid && frm_ready) begin
@@ -651,6 +670,7 @@ module s1_intra #(
                         if (nres == 6'd36) begin
                             ms <= M_DEC;
                             db <= 5'd0;
+                            nb <= 5'd1;
                             cost4 <= lam1;
                             cost16 <= {22{1'b1}};
                             costc <= {22{1'b1}};
@@ -668,7 +688,11 @@ module s1_intra #(
                             if (ac && kc <= costc) begin costc <= kc; mc <= mk; end
                         end
                         db <= db + 1'b1;
-                        if (db == 5'd16) ms <= M_FIN;
+                        nb <= db + 5'd2;
+                        if (db == 5'd16) begin
+                            ms <= M_FIN;
+                            nb <= 5'd0;
+                        end
                     end
                     M_FIN: begin
                         mb_valid <= 1'b1;
@@ -685,10 +709,10 @@ module s1_intra #(
                             n_g <= n_g + 1'b1;
                             mctx[cx] <= {!mb_i16 && !mb_inter, mb_i4modes[31:30], mb_i4modes[29:28], mb_i4modes[23:22], mb_i4modes[21:20]};
                             lctx <= {!mb_i16 && !mb_inter, mb_i4modes[31:30], mb_i4modes[27:26], mb_i4modes[15:14], mb_i4modes[11:10]};
-                            if (cx == f_w - 1'b1) begin
+                            if (x_last) begin
                                 cx <= 7'd0;
                                 cy <= cy + 1'b1;
-                                if (cy == f_h - 1'b1) f_act <= 1'b0;
+                                if (y_last) f_act <= 1'b0;
                             end else
                                 cx <= cx + 1'b1;
                         end
