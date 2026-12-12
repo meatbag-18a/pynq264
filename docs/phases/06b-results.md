@@ -1942,6 +1942,43 @@ overuse floor: the candidate-1/2 picture in the diagnosis, now measured.
 The next package (cp13: run 5 netlist, `--placer-heap-beta` 0.5 / 0.45 /
 0.4 crossed with two router settings) tests this directly.
 
+### Hand-off run cp12f (full flow per variant; stopped by the user) (2026-12-11)
+
+Run 4's netlist, the `.orig` binary, `--placer-heap-beta 0.5`, each variant
+running pack, place and route. The user stopped it after about 70 min of
+routing. Logs: `build/handoff/cp13/cp12f_results/`.
+- The placement reproduced run 4's (place-metrics line identical).
+- Variant A reproduced run 4's router curve wire for wire, through
+  iteration 6.
+
+Overused wires per router2 iteration:
+
+| iteration | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A default (= run 4) | 72,014 | 31,878 | 18,936 | 15,097 | **14,302** | 14,885 | | | | | |
+| B cong-mult 0.5, bb-expand-max 3 | 72,014 | 50,100 | 34,623 | 25,367 | 19,200 | 15,415 | 13,613 | 12,185 | **11,663** | 11,778 | |
+| C cong-mult 1.0, bb-expand-max 3 | 72,014 | 40,272 | 25,183 | 17,685 | 14,283 | 13,082 | **12,903** | 13,350 | 13,940 | 14,724 | 16,148 |
+| E cong-mult 0.5, bb-budget | 73,176 | 46,887 | (started late, stopped) | | | | | | | | |
+
+- **Bounded router settings lower the floor but don't converge.** The best
+  was B (cong-mult 0.5): 11,663, 18 % below the default's floor, and
+  flattening at iteration 10. C turned back up after iteration 7, as the
+  default did after 5. A floor of ~12k overused wires on any settings
+  says the placement needs more wires than the region has: the
+  capacity problem of the diagnosis, now confirmed against the router
+  options.
+- **The clock target changes nothing while timing fails.** D (75 MHz)
+  placed and routed wire for wire like B (91 MHz): same post-placement
+  checksums, same router curve, same 69.51 MHz. Only the slack changed
+  (−1.128 against −3.472 ns). With negative slack everywhere, nextpnr's
+  criticality is relative to the worst slack, so a lower target doesn't
+  give the router more freedom. Relaxing the clock would only help once
+  the design meets it.
+- Consequence: closure comes from density (area cuts, placement spread),
+  not from router or clock settings. The next package (cp14) is the
+  combined design after the area cuts, with B's router settings and a
+  `--placer-heap-beta` sweep.
+
 ### Timing fixes for run 5 (closure plan step 3) (2026-12-11)
 
 RTL fixes for the start points and high-fanout nets of run 4 (above), with
