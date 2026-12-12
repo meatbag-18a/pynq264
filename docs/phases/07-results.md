@@ -694,4 +694,22 @@ logic, including the passthrough's own lane logic (`b.rxp`, `b.txp`, `b.core`), 
 at x ≈ 53–81. The capture region for closure plan A2 therefore goes on the right:
 x 128–183, y 0–103 holds 13,600 LUT positions for ~6,800 capture positions.
 
+### A1: a reloaded placement routes like the full flow (fork 878a25e, 68242b5)
+
+`--no-pack --no-place` on a `--write` placement now builds the measured delay matrix
+in `preRoute` (878a25e). No fork binary since f29e8ae could reload a placement at
+all (carry DI check, fixed in 68242b5); the old 98,726 figure came from the openXC7
+binary. Details: `vendor/nextpnr.md`.
+
+| check, overused wires after router iteration 1 | full flow | reload, old | reload, new |
+|---|---:|---:|---:|
+| carry test design (VM) | 2,666 | 3,091 | 2,687 (+0.8 %) |
+| 1: core alone, cp12f placement (host, package `cp12r`) | 72,014 | 98,726 | **72,066 (+0.1 %)** |
+| 2: combined, CP14 beta 0.45 placement (host, package `cp14r`, job A) | 86,849 | – | pending |
+
+- Check 1: 141 s on the host, peak RSS 1,889 MB (`build/handoff/cp12r_results/`).
+- The small residue is not explained (the matrix depends only on the chipdb).
+- `cp14r` also routes the same placement with the bounded-box and box-budget
+  routers (jobs B, E).
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
