@@ -714,4 +714,75 @@ binary. Details: `vendor/nextpnr.md`.
 - `cp14r` also routes the same placement with the bounded-box and box-budget
   routers (jobs B, E).
 
+### A4: core timing margin and fanout (RTL; fec61a0, f6ae6e7, 1466527)
+
+Register copies for the nets at the top of CP14's router overuse list, with no P&R.
+The proxies are per-block yosys (`synth_xilinx -flatten`): `ltp`, LUT / FF, and sinks
+(cell input pins) per net in the synthesised netlist. Copies are FDRE primitives
+(`s2_ldc_rep`, `p_refwin_rep`, `xil_ff_rep`) or registers that count on their own
+value (`win2_k`), because yosys merges identical inferred flip-flops; every copy
+below is present in the per-block netlist.
+
+**Core (bit-exact).** `regress.py --quick --profile new --ab` against the RTL of
+b469315: 54/54, with streams, reconstructions and FRAME lines (bytes, cycles)
+identical.
+
+| net (CP14 name) | sinks before | after | block: `ltp` | LUT | FF |
+|---|---:|---|---|---|---|
+| `u_x.u_ldc.hcol` | 356 | 4 copies, one per matrix row: 86 / 86 / 86 / 67 | `s2_ldc` 11 → **10** | 821 → 792 | 939 → 951 |
+| `u_x.u_ldc.hrow` | 198 | 7 copies: 68 (row 3; rows 0–2 use one LUT each), operands 36 / 32 / 40 | | | |
+| `u_x.u_ldc.rnd` | 127 | 4 copies, one per output: 31 / 31 / 31 / 20 | | | |
+| `u_s1.u_sad.in_tag[5]` (= `s1_intra` `win[2]`) | 244 | 17, plus 4 copies per block column: 35 / 58 / 63 / 67 | `s1_intra` 14 → 14 | 4,855 → 4,882 | 4,695 → 4,699 |
+| `u_win.l4_s[1]` / `[2]` | 896 / 768 | 12 copies of each (row bank × output word): 64 each | `p_refwin` 12 → 12 | 3,178 → 3,049 | 3,384 → 3,408 |
+
+- `s2_ldc`: the matrix update now selects the butterfly output first, by registers
+  only (a first version with the copies alone was `ltp` 12).
+- `p_refwin`: with the shift operator the copies cost +257 LUTs again (as in run 5);
+  written as a flat select per output word the stage is 129 LUTs smaller than before.
+- `s1_intra` is +27 LUTs: the per-column decodes are no longer shared. The three
+  blocks together are −131 LUTs, +40 FFs.
+- Still one net: `s2_ldc`'s set load (`st == S_IDLE && coll_full`, a LUT output with
+  329 sinks; 343 before). It was not in the overuse list.
+- Benches (Icarus, `build/h264/cocotb_a4`): `s2_xform` 6/6, `s2_ipred` 5/5, `intra`
+  4/4, `p_refwin` 2/2, `p_s1` 2/2, `core` 8/8; bench cycles/MB as before (`s2_xform`
+  t6 128.9 / 109.8, `s2_ipred` t5 116.1 / 138.7).
+- Broken copies, all caught: `s2_broken.py LDCREP=0..14` (each `s2_ldc` copy held at
+  0), `ipred_broken.py WIN2_0..3`, `run_variant.py p_refwin BUG=5`.
+
+**Capture side** (not bit-exact: the island decoder is one pixel clock later).
+
+| net | sinks before | after |
+|---|---:|---|
+| `dec.ecc.done` | 292 | 3 (5 with `DEBUG = 1`); the queue loads on `ld_c`, 5 copies of 64–65 |
+| `aud.a.rst_dec` | 227 (275) | 4; inside the decoder `rst_q` 33 (84); the queue rotates on `rc_c`, 5 copies of ≤ 64 |
+| hsr / ssr shift enable (LUT of `isl`, `rst`) | 288 | `se_c`, 5 copies: 32 + 4 × 64 |
+| `hdmi_pkt_parse` load enable (LUT of `pkt_valid`, `busy`, …) | 250 | per subpacket on a copy of `pkt_valid`: 56 flops each |
+
+- `hdmi_island_dec` registers `rst` and `clr` once more and `hdmi_pkt_ecc` the tap:
+  this is the extra tap pipeline stage. With the values one clock ahead, the enables
+  above are registered per group and still equal the old expressions, so the decoder
+  does the same one clock later. The audio latency grows by one pixel clock, ahead
+  of the PTS stamp (unit 1/90000 s).
+- `hdmi_rx_board`: `sys_rst_cnt != 15` is a register set from the next count (the
+  same value in every clock), for `rx_clock_ctrl` and `edid_proxy`.
+- No copies for `parse.ok`, `parse.rq`, `parse.sb` and the tap registers: their
+  fanout is 1–9. Those paths (and the `edid_proxy` ones in the same list) need the
+  capture logic placed together (A2).
+- `hdmi_audio` (`CAPTURE_OUT = 1`): `DEBUG = 0` `ltp` 14 → 14, LUT 1,357 → 1,369, FF
+  1,921 → 1,953; `DEBUG = 1` `ltp` 15 → 15, LUT 3,524 → 3,540, FF 6,408 → 6,444.
+- The passthrough path is not touched. `sim/hdmi/run.py`: all 16 benches pass;
+  `sim/capture` `capture_e2e` 1/1; `island_dec` with `BUG` = 1..4 (one copy's load or
+  rotate dropped) fails. Not run on the board.
+
+**CAVLC V → S: not done.**
+- A register between V and S delays every token by one clock. The frame's last word
+  then leaves at least one clock later, so the regression's cycle counts cannot stay
+  identical; that is outside this step's rule.
+- It would not lower the block's depth alone either. Depth in front of each stage's
+  registers (`h264_cavlc` alone, `ltp` 10): A 10, C 10, W 10, `slreg` (U) 10, S 10,
+  run walker 10, other U 9, V 9. The ready chain from S back to W is 9.
+- The two restructurings of run 5 (length sums in U → V; shift in two steps) are in
+  06b-results. Moving the lengths one stage further up would put them behind the
+  suffixLength chain, which is already at 10.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
