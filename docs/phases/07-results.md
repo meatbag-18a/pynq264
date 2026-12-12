@@ -714,7 +714,7 @@ binary. Details: `vendor/nextpnr.md`.
 - `cp14r` also routes the same placement with the bounded-box and box-budget
   routers (jobs B, E).
 
-### A4: core timing margin and fanout (RTL; fec61a0, f6ae6e7, 1466527)
+### A4: core timing margin and fanout (RTL; fec61a0, f6ae6e7, 1466527, beb2d46)
 
 Register copies for the nets at the top of CP14's router overuse list, with no P&R.
 The proxies are per-block yosys (`synth_xilinx -flatten`): `ltp`, LUT / FF, and sinks
@@ -734,7 +734,17 @@ identical.
 | `u_x.u_ldc.rnd` | 127 | 4 copies, one per output: 31 / 31 / 31 / 20 | | | |
 | `u_s1.u_sad.in_tag[5]` (= `s1_intra` `win[2]`) | 244 | 17, plus 4 copies per block column: 35 / 58 / 63 / 67 | `s1_intra` 14 → 14 | 4,855 → 4,882 | 4,695 → 4,699 |
 | `u_win.l4_s[1]` / `[2]` | 896 / 768 | 12 copies of each (row bank × output word): 64 each | `p_refwin` 12 → 12 | 3,178 → 3,049 | 3,384 → 3,408 |
+| `ly_tag_out[1:0]` (read address of `p_me`'s current-MB store, 88 RAM32M) | 265 pins | 4 copies of each bit, one per bank: 66 pins | `p_s1` 13 → 13 | 2,046 → 2,043 | 2,844 → 2,846 |
+| `s1_row[3:2]` (its write address) | 88 | 4 copies of each bit: 22 | | (RAM32M 117 → 117) | |
+| `u_mc.ca[3]` (= `sl`) | 24 | 2 + one copy per chroma memory: 11 / 11 | | | |
 
+- The last three rows (beb2d46): the current-MB store is four 4-word banks with their
+  own address copies (`ly_tag_rep` from `p_refwin`, `s1_row_rep` in `h264_core`); new
+  ports on `p_refwin`, `p_s1`, `p_me`. `p_refwin` after it: LUT 3,047, FF 3,418. It has
+  its own A/B run (54/54, identical) and `p_me` 3/3; broken copies caught by
+  `run_variant.py p_me BUG=5`, `p_s1 ME_BUG=5`, `p_s1 MC_BUG=2`, `p_s1 WIN_BUG=6`.
+  `s1_row_rep` has no broken variant of its own (the core bench and the regression
+  cover it).
 - `s2_ldc`: the matrix update now selects the butterfly output first, by registers
   only (a first version with the copies alone was `ltp` 12).
 - `p_refwin`: with the shift operator the copies cost +257 LUTs again (as in run 5);
@@ -773,6 +783,10 @@ identical.
 - The passthrough path is not touched. `sim/hdmi/run.py`: all 16 benches pass;
   `sim/capture` `capture_e2e` 1/1; `island_dec` with `BUG` = 1..4 (one copy's load or
   rotate dropped) fails. Not run on the board.
+
+**Whole design:** `rtl/top/area.sh` (pack only) was not rerun: it needs nextpnr and
+2.3 GB of free memory, which the VM did not have. The per-block sums are −136 LUTs,
++52 FFs for the core and +12 LUTs, +32 FFs for the capture side (`DEBUG = 0`).
 
 **CAVLC V → S: not done.**
 - A register between V and S delays every token by one clock. The frame's last word
