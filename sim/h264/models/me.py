@@ -31,6 +31,9 @@ Units: the search works in integer pel; bitstream MVs are quarter-pel
      the new best (two passes; the 1080p60-compatible option, see
      docs/h264-pframes.md P3). Raster order within a ring (dy outer, dx
      inner); points outside the search area are dropped (not clipped).
+     MeParams.pattern names other odd-MV patterns (PATTERNS; task Q2,
+     docs/todo-q2-odd-mv.md); MeParams.cand_even keeps the candidates even
+     while the refinement may go odd.
   6. decision (decide_p_mb): forced skip if the skip MV is in the search
      area and SAD(skip) <= SKIP_SAD_THR[QP] (Qstep/6) -> P16 with the skip
      MV, no intra; else intra (intra.decide_mb unchanged, its chosen cost plus
@@ -82,6 +85,8 @@ class MeParams:
     range_y: int = 16
     use_col: bool = True            # co-located candidate
     forced_skip: bool = True
+    pattern: str = ""               # a PATTERNS name (odd MVs); "" = by refine_pts (today)
+    cand_even: bool = False         # round the candidates to even although even_only is off
 
 
 def to_even(v):
@@ -115,7 +120,7 @@ def candidates(skip, mvp, nbs, col, area, p):
     out = []
     for mv in raw:
         x, y = mv[0] >> 2, mv[1] >> 2           # floor; exact for integer MVs
-        if p.even_only:
+        if p.even_only or p.cand_even:
             x, y = to_even(x), to_even(y)
         x = min(max(x, area[0]), area[1])
         y = min(max(y, area[2]), area[3])
@@ -128,8 +133,36 @@ def ring(step):
     return [(dx, dy) for dy in (-step, 0, step) for dx in (-step, 0, step) if (dx, dy) != (0, 0)]
 
 
+def cross(step):
+    """The 4 axis points at distance step, raster order."""
+    return [(0, -step), (-step, 0), (step, 0), (0, step)]
+
+
+def raster(pts):
+    return sorted(pts, key=lambda d: (d[1], d[0]))
+
+
+# Odd-MV refinement patterns (task Q2): name -> list of passes. Each pass is
+# evaluated around the best MV so far, in raster order (dy outer, dx inner).
+PATTERNS = {
+    "r2r1": [ring(2), ring(1)],                         # = refine_pts 16
+    "full2": [[(dx, dy) for dy in range(-2, 3) for dx in range(-2, 3) if (dx, dy) != (0, 0)]],  # = 24
+    "r2c1": [ring(2), cross(1)],                        # today's ring, then the 4 nearest
+    "c2c1": [cross(2), cross(1)],                       # 4 + 4, two passes
+    "r1": [ring(1)],                                    # 8 points, one pass
+    "c1c2": [raster(cross(1) + cross(2))],              # 8 points, one pass
+    "c1x2": [raster(cross(1) + [(-2, -2), (2, -2), (-2, 2), (2, 2)])],     # 8 points, one pass
+    "r1c2": [raster(ring(1) + cross(2))],               # 12 points, one pass
+    "r1r2": [raster(ring(1) + ring(2))],                # 16 points, one pass
+    "r1r1": [ring(1), ring(1)],                         # 8 + 8, two passes
+}
+
+
 def refine_passes(p):
     """List of passes; each pass is a pattern around the best MV so far."""
+    if p.pattern:
+        assert not p.even_only, "patterns need odd MVs"
+        return PATTERNS[p.pattern]
     if p.refine_pts == 8:
         return [ring(2)]
     assert not p.even_only, "16/24 points need odd MVs"
@@ -374,6 +407,9 @@ def _selftest():
     assert [len(x) for x in refine_passes(p)] == [8]
     assert [len(x) for x in refine_passes(MeParams(False, 16))] == [8, 8]
     assert [len(x) for x in refine_passes(MeParams(False, 24))] == [24]
+    assert refine_passes(MeParams(False, pattern="r2r1")) == refine_passes(MeParams(False, 16))
+    assert refine_passes(MeParams(False, pattern="full2")) == refine_passes(MeParams(False, 24))
+    assert all(len(set(ps)) == len(ps) and (0, 0) not in ps for pt in PATTERNS.values() for ps in pt)
 
     # 3x2 MB sequence: I picture, then two P pictures of moved content
     mbw, mbh, qp = 3, 2, 28
