@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Summarise the jobs and pack results-<tag>.tgz (small). Large routed.json /
-# top.fasm files are only listed; bring top.fasm of any variant that routed.
+# Summarise the jobs and pack results-<tag>.tgz: the ONE file to bring back. It holds the
+# logs and summaries, the placed.json of every placement made here (for reload router
+# runs) and the top.fasm of every variant that routed. routed.json files stay behind.
 set -uo pipefail
 cd "$(dirname "$0")"
 TAG=$(cat TAG); S=summary; mkdir -p $S
@@ -22,7 +23,7 @@ cat $S/table.txt
 # router iteration 1 per job, against the expected figure where the variants file has one
 grep -E ": iteration 1: " run.log > $S/iter1.txt 2>/dev/null && cat $S/iter1.txt
 for d in out/*/; do
-	v=$(basename "$d"); [[ $v == P ]] && continue
+	v=$(basename "$d"); [[ $v == P ]] && continue; [[ -f $d/pnr.log ]] || continue
 	grep -E "iter=|Max frequency|Program finished|ERROR" $d/pnr.log > $S/$v-router.txt 2>/dev/null
 	last=$(ls $d/hm_congestion_by_wiretype_*.csv 2>/dev/null | sed -E 's/.*_([0-9]+)\.csv/\1/' | sort -n | tail -1)
 	for it in 1 5 6 $last; do
@@ -51,13 +52,15 @@ if grep -qP '^[^#\t]+\t[^\t]*\tplace(\t|$)' ROUTE_VARIANTS; then
 	done > $S/place.txt
 	cat $S/place.txt
 fi
-files=(run.log $S $(ls out/*/pnr.log out/*/cmd out/*/peak_rss_mb out/*/place_metrics.txt out/*/place_hops.txt 2>/dev/null))
+files=(run.log $S $(ls out/*/pnr.log out/*/cmd out/*/exit out/*/peak_rss_mb out/*/place_metrics.txt out/*/place_hops.txt 2>/dev/null))
 files+=($(ls out/*/hm_*_{1,5,6}.csv 2>/dev/null))
+# placements made here, and the bitstream source of every variant that routed
+(( ${#placed[@]} )) && files+=("${placed[@]}")
+for f in $(ls out/*/top.fasm 2>/dev/null); do
+	grep -q "Program finished normally" "$(dirname "$f")/pnr.log" && { files+=("$f"); echo "routed: $f (in the tarball)"; }
+done
+rm -f placements-$TAG.tgz
 tar czf results-$TAG.tgz "${files[@]}"
 ls -la results-$TAG.tgz
-if (( ${#placed[@]} )); then
-	tar czf placements-$TAG.tgz "${placed[@]}"; ls -la placements-$TAG.tgz
-	echo "bring placements-$TAG.tgz too: the placed.json of ${placed[*]} (for reload router runs)"
-fi
-ls out/*/top.fasm 2>/dev/null | while read f; do grep -q "Program finished normally" "$(dirname $f)/pnr.log" && echo "routed: bring $f too"; done
+echo "bring back this one file: results-$TAG.tgz"
 exit 0

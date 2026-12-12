@@ -113,8 +113,12 @@ post-placement Fmax, with `PASS`/`FAIL` against the package's `GATES` file
 LUT positions occupied and, with `-o region`, where each region's cells
 ended up. A package with only such variants has no job P. `collect.sh`
 writes `summary/place.txt` (those lines), a LUT density map per placement
-(`summary/<v>-lut-density.txt`) and `placements-<tag>.tgz` with every
-`placed.json`. Example: `make_cp14d.sh`.
+(`summary/<v>-lut-density.txt`) and puts every `placed.json` into
+`results-<tag>.tgz`. Example: `make_cp14d.sh`.
+
+A package can ship several placements (`make_package.sh PLACED="K65=... K50=..."`,
+as `out/<name>/placed.json`); a variant's 7th column names the one it
+routes (default `P`). Example: `make_cp12dr.sh`.
 
 The rule kills a router if:
 - overuse rises 8 iterations in a row;
@@ -129,11 +133,11 @@ Note: with `FLOW=reload`, a variant with its own clock gets its own copy of
 skips packing, which is where the XDC clock reaches the internal clock net.
 
 ## What to bring back
-- `results-<tag>.tgz`: small. It holds `summary/table.txt` (one line per
-  variant: iterations, lowest overuse and where, routed, Fmax), the logs,
-  heatmap summaries, LUT density and LUT sites.
-- For every variant that routed: `out/<v>/top.fasm`.
+One file: `results-<tag>.tgz`. It holds:
+- `summary/table.txt` (one line per variant: iterations, lowest overuse and
+  where, routed, Fmax), the logs, heatmap summaries, LUT density and LUT
+  sites;
+- the `placed.json` of every placement made on the host (a few MB each);
+- `out/<v>/top.fasm` of every variant that routed.
 
-- From a package with placement-only variants: `placements-<tag>.tgz`.
-
-Put them in `build/handoff/<tag>/returned/` on the dev VM.
+Put it in `build/handoff/<tag>_results/` on the dev VM.

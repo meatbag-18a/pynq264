@@ -14,6 +14,8 @@
 #                      same placement (checked against EXPECT per variant). Window
 #                      P also places once and writes placed.json for LUT density.
 #                      Needed for a variant with its own placer args or clock.
+#                      A variant's optional 7th column names the placement it routes
+#                      (out/<name>/placed.json, default P), for packages that ship several.
 #   A package can set its own defaults: file FLOW (full|reload), file SKIP_PLACE (the
 #   package ships out/P/placed.json, see make_package.sh PLACED=). The environment wins.
 #   Packages made before this default changed carry their own run.sh and are unaffected.
@@ -31,7 +33,7 @@
 # place with its own placer args, --no-route, out/<v>/placed.json). When it ends, run.log gets its post-placement
 # Fmax per clock, against the package's GATES file ("<clock name part> <MHz>" per line)
 # where it has one, and the LUT positions occupied. With only such variants there is no job P.
-# When run.log says "all jobs done": ./collect.sh -> results-<tag>.tgz
+# When run.log says "all jobs done": ./collect.sh -> results-<tag>.tgz (the one file to bring back)
 set -uo pipefail
 cd "$(dirname "$0")"
 TAG=$(cat TAG); SES=cp-$TAG; export NICE=${NICE:-10}
@@ -149,7 +151,10 @@ do_route() {
 	[[ -z $placer || $placer == - ]] && placer=$(cat PLACER_ARGS)
 	EXP1=$(cut -s -f6 <<<"$line"); [[ $EXP1 == - ]] && EXP1=""   # optional 6th column: expected overuse after iteration 1
 	mkdir -p out/$v; xdc=inputs/clock.xdc
-	local placed=out/P/placed.json
+	# optional 7th column: the placement this variant routes in the reload flow, a directory
+	# under out/ (default P). A package can ship several (make_package.sh PLACED="A=... B=...").
+	local src; src=$(cut -s -f7 <<<"$line"); [[ -z $src || $src == - ]] && src=P
+	local placed=out/$src/placed.json
 	if [[ $freq != - ]]; then
 		# A reloaded design skips packing, where the XDC clock reaches the clock
 		# net; the router then times against the JSON's target_freq setting.
@@ -157,7 +162,7 @@ do_route() {
 		xdc=out/$v/clock.xdc
 		sed -E "s/-period [0-9.]+/-period $(awk -v f="$freq" 'BEGIN{printf "%.3f", 1000/f}')/" inputs/clock.xdc > "$xdc"
 		placed=out/$v/placed.json
-		[[ $FLOW == full ]] || sed -E "s/\"target_freq\": \"[0-9.]+\"/\"target_freq\": \"$(awk -v f="$freq" 'BEGIN{printf "%.6f", f*1e6}')\"/" out/P/placed.json > "$placed"
+		[[ $FLOW == full ]] || sed -E "s/\"target_freq\": \"[0-9.]+\"/\"target_freq\": \"$(awk -v f="$freq" 'BEGIN{printf "%.6f", f*1e6}')\"/" "out/$src/placed.json" > "$placed"
 	else freq=$FREQ; fi
 	local extra=(--router2-heatmap out/$v/hm)
 	[[ $stop != stop[0-9]* ]] && extra+=(--write out/$v/routed.json -o fasm=out/$v/top.fasm)
@@ -171,7 +176,7 @@ do_route() {
 		place_report out/$v | tee -a run.log
 		return
 	fi
-	[[ $FLOW == full ]] || placer="(reloaded placement)"
+	[[ $FLOW == full ]] || placer="(reloaded placement out/$src)"
 	log "$v start ($FLOW flow): placer '$placer', router '$args', clock $freq MHz, stop rule $stop"
 	if [[ $FLOW == full ]]; then
 		run_np out/$v "$stop" --json inputs/top.json "${DEV[@]}" -o xdc="$xdc" --freq "$freq" $placer \
@@ -198,6 +203,15 @@ start() {
 }
 wait_exit() { while [[ ! -f $1/exit ]]; do sleep 5; done; }
 
+# have_placements <variants...>: every placement the variants route (7th column, default P) exists
+have_placements() {
+	local v src
+	for v in "$@"; do
+		src=$(grep -P "^$v\t" ROUTE_VARIANTS | cut -s -f7); [[ -z $src || $src == - ]] && src=P
+		[[ -f out/$src/placed.json ]] || return 1
+	done
+}
+
 controller() {
 	mapfile -t ALL < <(grep -vE '^\s*(#|$)' ROUTE_VARIANTS | cut -f1)
 	local vs=(${VARIANTS:-${ALL[*]}}) par=${PARALLEL:-}
@@ -214,7 +228,7 @@ controller() {
 	if [[ -n $only_placements ]]; then :
 	elif [[ $FLOW == full ]]; then
 		[[ -n ${SKIP_PLACE:-} ]] || queue+=(P)   # placed.json for LUT density, alongside the variants
-	elif [[ -n ${SKIP_PLACE:-} && -f out/P/placed.json ]]; then log "P: reusing out/P/placed.json"
+	elif [[ -n ${SKIP_PLACE:-} ]] && have_placements "${vs[@]}"; then log "reusing the shipped placement(s): $(ls out/*/placed.json | tr '\n' ' ')"
 	else rm -f out/P/exit; start P _place; wait_exit out/P
 		[[ $(cat out/P/exit) == 0 && -f out/P/placed.json ]] || { log "placement failed, see out/P/pnr.log"; exit 1; }
 	fi

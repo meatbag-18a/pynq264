@@ -20,6 +20,8 @@
 #      package defaults to FLOW=reload with SKIP_PLACE=1: every variant routes it with
 #      --no-pack --no-place and nothing is placed. Needs a binary that builds the delay
 #      matrix on a reloaded design (fork 68242b5 or later, vendor/nextpnr.md).
+#      PLACED may also be several "NAME=path" words: each is shipped as out/NAME/placed.json,
+#      and a variant picks one with its 7th column (default P).
 #      PLACED_NOTE: one line for the MANIFEST saying where the placement came from.
 #      FLOW: full|reload, this package's default flow (run.sh's own default is reload;
 #      a package whose variants carry their own placer args or clocks wants full).
@@ -29,7 +31,8 @@
 #      STALL_MIN: this package's default for run.sh's STALL_MIN (minutes without log output
 #      while packing/placing before a job is killed; run.sh's own default is 25).
 #      Variants file: stop rule stopN stops after iteration N; an optional 6th column
-#      gives the expected overused wires after iteration 1 (run.log prints PASS/DIFFERS).
+#      gives the expected overused wires after iteration 1 (run.log prints PASS/DIFFERS);
+#      an optional 7th column names the shipped placement the variant routes (default P).
 # Writes build/handoff/<tag>/ and build/handoff/<tag>.tgz (+ .sha256).
 # Needs `source pynq/env.sh` (PRJXRAY_DB_DIR) and build/chipdb/.
 set -euo pipefail
@@ -46,7 +49,9 @@ cp $H/run.sh $H/collect.sh "$P/"
 if [[ -n ${README_EXTRA:-} ]]; then { cat "$README_EXTRA"; echo; echo "---"; echo; cat $H/README.md; } > "$P/README.md"
 else cp $H/README.md "$P/"; fi
 if [[ -n ${PLACED:-} ]]; then
-	mkdir -p "$P/out/P"; cp "$PLACED" "$P/out/P/placed.json"
+	if [[ $PLACED == *=* ]]; then
+		for w in $PLACED; do mkdir -p "$P/out/${w%%=*}"; cp "${w#*=}" "$P/out/${w%%=*}/placed.json"; done
+	else mkdir -p "$P/out/P"; cp "$PLACED" "$P/out/P/placed.json"; fi
 	echo reload > "$P/FLOW"; echo 1 > "$P/SKIP_PLACE"
 elif [[ -n ${FLOW:-} ]]; then echo "$FLOW" > "$P/FLOW"
 fi
@@ -61,7 +66,7 @@ cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
 { echo "tag $TAG, made $(date -Is) from $(git rev-parse --short HEAD)"; echo "netlist $JSON"; echo "binary $BIN"
   echo "placer: $(cat "$P/PLACER_ARGS")"; echo "every variant: $(cat "$P/ROUTE_ARGS" 2>/dev/null)"; [[ -f $P/FREQ ]] && echo "--freq $(cat "$P/FREQ")"; [[ -f $P/STALL_MIN ]] && echo "STALL_MIN default $(cat "$P/STALL_MIN") min"; [[ -f $P/GATES ]] && { echo "post-placement gates (MHz):"; cat "$P/GATES"; }; [[ -n ${PLACED:-} ]] && echo "placement shipped (FLOW=reload, SKIP_PLACE=1): $PLACED${PLACED_NOTE:+ ($PLACED_NOTE)}"
   echo "router variants:"; grep -v '^#' "$P/ROUTE_VARIANTS"; } > "$P/MANIFEST"
-(cd "$P" && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json $(ls out/P/placed.json 2>/dev/null) > SHA256SUMS)
+(cd "$P" && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json $(ls out/*/placed.json 2>/dev/null) > SHA256SUMS)
 tar czf "build/handoff/$TAG.tgz" -C build/handoff "$TAG"
 (cd build/handoff && sha256sum "$TAG.tgz" > "$TAG.tgz.sha256")
 ls -la "build/handoff/$TAG.tgz"; cat "build/handoff/$TAG.tgz.sha256"

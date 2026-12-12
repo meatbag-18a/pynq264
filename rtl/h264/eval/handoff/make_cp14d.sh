@@ -97,7 +97,7 @@ positions. `tclk_g` has no gate (374 MHz before).
 (0-9 = 0-100 %). Wanted there: no bin above ~80 % (digit 8), and the right-hand block
 (columns from x = 136, rows 0-103) in use.
 
-**Bring back** `results-cp14d.tgz` and `placements-cp14d.tgz` (every `placed.json`,
+**Bring back** `results-cp14d.tgz` (it includes every `placed.json`,
 ~15 MB each compressed: they feed the router runs that follow), into
 `build/handoff/cp14d/returned/` on the VM.
 EOT
@@ -160,7 +160,7 @@ density target is allowed to cost a little here; K50 is the like-for-like baseli
 one digit per bin, 0-9 = 0-100 %; wanted: no bin above digit 8 with a target, and the
 right-hand block, columns from x = 136, in use).
 
-**Bring back** `results-cp12d.tgz` and `placements-cp12d.tgz`, into
+**Bring back** `results-cp12d.tgz` (it includes every `placed.json`), into
 `build/handoff/cp12d/returned/` on the VM.
 EOT
 PLACER_ARGS="" STALL_MIN=240 VARIANTS_FILE="$T/kvariants" GATES="$T/kgates" README_EXTRA="$T/kreadme.md" \
