@@ -642,7 +642,7 @@ carry-trim. 3,436 CARRY4, 58 RAMB36 + 3 RAMB18, 2 MMCM.
     the combined design yet.
 - **P** (beta 0.45, placement only, 5,914 s): the same placement as V5 on the VM (the
   same Fmax on every clock), so the flow is deterministic across machines.
-- V3 (beta 0.4) ran overnight; its files are not on the VM yet.
+- V3 (beta 0.4) ran overnight: see "V3" below.
 
 **P's placement** (`pnr_index.py` + `lut_density.py`; capture cells are the `b.` names):
 - LUT-position occupancy per 8×8 bin: 90–100 % in the main block (grid x ≈ 48–111,
@@ -661,5 +661,37 @@ carry-trim. 3,436 CARRY4, 58 RAMB36 + 3 RAMB18, 2 MMCM.
 - Neither beta gives a per-bin density target: the placer fills bins to 90–100 % and
   leaves a block of the PL empty.
 - The capture clocks need the capture logic kept together.
+
+### V3 (host, beta 0.4, bounded router; closure plan B0)
+
+Files: `build/handoff/cp14_results2/out/V3/` (not in git). Fork binary, `--freq 100`,
+`-o carry-trim=on`, `--router2-cong-mult 0.5 --router2-bb-expand-max 3`.
+
+| after placement | V1, beta 0.5 | V3, beta 0.4 | P/V5, beta 0.45 |
+|---|---:|---:|---:|
+| `clk_core` (≥ 71.67) | 85.77 | 78.85 | 72.93 |
+| `clk_px` (≥ 148.5) | 144.45 | **117.65** | 131.04 |
+| `clk_sys` (≥ 125) | 80.75 | **119.02** | 112.94 |
+| `clk_rd` (≥ 100) | – | 119.30 | – |
+| LUT positions occupied | 32,669 | 33,398 (62 %) | 32,752 |
+| router iteration 1, overused wires | 97,908 | 87,644 | 86,849 (default router) |
+
+- HeAP took 2,071 s. Peak RSS 2,172 MB.
+- **No router curve again:** this run still had the old 25-minute stall rule and was
+  stopped after iteration 1 (the rule is fixed in `run.sh`, 21e1164, for later
+  packages).
+- Iteration-1 overuse by wire type: LUT inputs and their pin feeds 43 %, DOUBLE 16 %,
+  SINGLE 9.5 %; long wires under 10 %. The pattern is the same as V5's.
+- At beta 0.4 the placer does use the right-hand block (the heatmap shows overuse in
+  grid x ≈ 128–175), but the capture clocks get worse (`clk_px` 117.65 MHz), so the
+  capture logic is spread further. Spreading alone does not help the capture
+  clocks; the core loses less than at 0.45 (78.85 against 72.93 MHz).
+
+**HDMI I/O position** (from P's `placed.json`, `rtl/h264/eval/congestion/hier_labels.py`):
+the HDMI SERDES are at grid x = 185 (TX y 21–30, RX y 82–86) and both MMCMs at
+x = 178, on the right edge beside the block the placer leaves empty. The capture
+logic, including the passthrough's own lane logic (`b.rxp`, `b.txp`, `b.core`), sits
+at x ≈ 53–81. The capture region for closure plan A2 therefore goes on the right:
+x 128–183, y 0–103 holds 13,600 LUT positions for ~6,800 capture positions.
 
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
