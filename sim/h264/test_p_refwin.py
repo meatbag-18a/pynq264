@@ -24,6 +24,9 @@ outstanding, poison). Checked:
     sim/h264/run.py p_refwin
     sim/h264/run_variant.py p_refwin BUG=1      # 1..4 must fail
     RW_ODD=1 sim/h264/run_variant.py p_refwin EVEN=0 --expect-pass   # general aligner
+    RW_ODDX=1 sim/h264/run_variant.py p_refwin ODDX=1 --expect-pass  # task Q2: any x, y, rows in row-bank
+                                                                     # order + ly_rot, 9-sample chroma reads
+    RW_ODDX=1 sim/h264/run_variant.py p_refwin ODDX=1 BUG=7          # must fail (also BUG=3, 5)
 """
 import os
 import random
@@ -42,7 +45,25 @@ from refmem import RefMem  # noqa: E402
 
 SEED = int(os.environ.get("RW_SEED", "1"))
 QUICK = int(os.environ.get("RW_QUICK", "0"))      # 1: a few shapes only (busy VM)
-ODD = int(os.environ.get("RW_ODD", "0"))          # 1: luma reads at any x, y (harness EVEN=0)
+ODDX = int(os.environ.get("RW_ODDX", "0"))        # 1: harness ODDX=1 (rows in row-bank order, 72-bit chroma)
+ODD = int(os.environ.get("RW_ODD", "0")) or ODDX  # 1: luma reads at any x, y (harness EVEN=0 or ODDX=1)
+
+
+def luma_want(ref, x, y):
+    """Expected ly_data (+ ly_rot, ly_rot_rep above bit 512 with ODDX): row
+    j is the line with line mod 4 = j, i.e. block row (j - y) mod 4."""
+    if not ODDX:
+        return sum(ref.y.get(x + i % 16, y + i // 16) << (8 * i) for i in range(64))
+    v = sum(ref.y.get(x + i % 16, y + ((i // 16 - y) & 3)) << (8 * i) for i in range(64))
+    return v | (y & 3) << 512 | sum(((j - y) & 3) << (514 + 2 * j) for j in range(4))
+
+
+def chroma_want(pl, x, y, mbx):
+    """8 samples; with ODDX the 9th too when it is inside the picture and
+    the MB's window (columns mbx - 2 .. mbx + 2), as it is for every MV in
+    the +-32 range (a half-sample position has |MV x| <= 31)."""
+    n = 9 if ODDX and x + 8 < pl.w and x + 8 <= 8 * mbx + 23 else 8
+    return n, sum(pl.get(x + i, y) << (8 * i) for i in range(n))
 
 
 def rand_pic(r, mbw, mbh):
@@ -140,9 +161,14 @@ class Bench:
             await ReadOnly()
             self.cycles += 1
             if int(d.ly_valid.value):
-                self.lres[int(d.ly_tag_out.value)] = int(d.ly_data.value)
+                self.lres[int(d.ly_tag_out.value)] = int(d.ly_data.value) | (
+                    (int(d.ly_rot.value) | int(d.ly_rot_rep.value) << 2) << 512 if ODDX else 0)
             if int(d.c_valid.value):
-                self.cres[int(d.c_tag_out.value)] = int(d.c_data.value)
+                try:
+                    cv = int(d.c_data.value)
+                except ValueError:      # ODDX: the 9th sample of a read at the picture's right edge
+                    cv = int(d.c_data.value[63:0])
+                self.cres[int(d.c_tag_out.value)] = cv
 
     async def rec_writer(self, pic, mbw, mbh):
         d, r = self.dut, self.r
@@ -207,7 +233,7 @@ class Bench:
                     if not ODD or r.random() < 0.4:
                         x, y = x & ~1, y & ~1
                     d.ly_req.value, d.ly_x.value, d.ly_y.value, d.ly_tag.value = 1, x, y, tag
-                    exp_l[tag] = (x, y, sum(ref.y.get(x + i % 16, y + i // 16) << (8 * i) for i in range(64)))
+                    exp_l[tag] = (x, y, luma_want(ref, x, y))
                     self.n_luma += 1
                 else:
                     comp = r.randrange(2)
@@ -215,7 +241,7 @@ class Bench:
                     x = r.randint(max(0, 8 * mbx - 16), min(W // 2 - 8, 8 * mbx + 16))
                     y = r.randint(max(0, 8 * mby - 8), min(H // 2 - 1, 8 * mby + 15))
                     d.c_req.value, d.c_comp.value, d.c_x.value, d.c_y.value, d.c_tag.value = 1, comp, x, y, tag
-                    exp_c[tag] = (comp, x, y, sum(pl.get(x + i, y) << (8 * i) for i in range(8)))
+                    exp_c[tag] = (comp, x, y, chroma_want(pl, x, y, mbx))
                     self.n_chroma += 1
                     # sometimes a luma read in the same cycle (independent ports)
                     if r.random() < 0.3:
@@ -225,7 +251,7 @@ class Bench:
                         if not ODD:
                             x, y = x & ~1, y & ~1
                         d.ly_req.value, d.ly_x.value, d.ly_y.value, d.ly_tag.value = 1, x, y, tag
-                        exp_l[tag] = (x, y, sum(ref.y.get(x + i % 16, y + i // 16) << (8 * i) for i in range(64)))
+                        exp_l[tag] = (x, y, luma_want(ref, x, y))
                         self.n_luma += 1
                 await FallingEdge(d.clk)
                 d.ly_req.value = d.c_req.value = 0
@@ -236,8 +262,8 @@ class Bench:
             for t, (x, y, v) in exp_l.items():
                 if self.lres.pop(t, None) != v:
                     self.fail("luma read (%d, %d) at MB (%d, %d) wrong" % (x, y, mbx, mby))
-            for t, (comp, x, y, v) in exp_c.items():
-                if self.cres.pop(t, None) != v:
+            for t, (comp, x, y, (nv, v)) in exp_c.items():
+                if self.cres.pop(t, -1) & ((1 << 8 * nv) - 1) != v:
                     self.fail("chroma read %d (%d, %d) at MB (%d, %d) wrong" % (comp, x, y, mbx, mby))
             d.s1_done.value = 1
             tr.finished = n

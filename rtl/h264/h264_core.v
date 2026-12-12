@@ -93,13 +93,18 @@
 //
 // ---------------------------------------------------------------- not here yet
 // lambda_sel / me_ref_pts: fixed in v1 (LAMBDA16, 8 refinement points).
+// ODD_MV = 1 (default 0 = v1): any integer MV (p_me ODD / RING, p_mc's
+// bilinear chroma, p_refwin ODDX); streams follow me.MeParams(even_only=
+// False, pattern=...).
 // NAL output FIFO (8 KB): only the packer's 4-word FIFO for now.
 // rec_*: a monitor of S2's recon blocks as they enter p_recwr (no ready).
 // Abort: the reference-store blocks run on rst, not on the pipeline reset;
 // they get `abort`, finish / drain their open transactions and hold `busy`.
 `timescale 1ps / 1ps
 module h264_core #(
-    parameter CX_LAT = 2            // context store read latency (fixed: BRAM + output register)
+    parameter CX_LAT = 2,           // context store read latency (fixed: BRAM + output register)
+    parameter ODD_MV = 0,           // 1: odd integer MVs with bilinear chroma MC (task Q2, docs/todo-q2-odd-mv.md)
+    parameter ME_RING = 1           // ODD_MV: p_me's refinement pattern (1 r1, 2 c1c2, 3 r1c2)
 ) (
     input              clk,
     input              rst,
@@ -346,8 +351,9 @@ module h264_core #(
     reg  [4:0]  s1_row;             // row of the current MB s1_intra takes next
     // s1_row[3:2], four copies: the write address of p_me's four current-MB
     // banks (fanout, closure plan A4)
-    wire [7:0]  s1_row_rep;
-    wire [7:0]  ly_tag_rep;
+    wire [7:0]  s1_row_rep, s1_row_lo_rep;
+    wire [7:0]  ly_tag_rep, ly_rot_rep;
+    wire [1:0]  ly_rot;
     reg         p_go;
     reg  [6:0]  p_mx, p_my;         // MB of the next p_go
     reg         m_valid_q;
@@ -355,6 +361,13 @@ module h264_core #(
     reg         p_fstart;
     wire [4:0]  s1_row_n = (prst || go) ? 5'd0 : !s1_pop ? s1_row : (s1_row == 5'd23) ? 5'd0 : s1_row + 1'b1;
     p_refwin_rep #(.W(2), .N(4)) u_s1rrep (.clk(clk), .d(s1_row_n[3:2]), .q(s1_row_rep));
+    generate
+        if (ODD_MV) begin : orow    // p_me's current-MB memories hold all 16 rows each
+            p_refwin_rep #(.W(2), .N(4)) u_s1lrep (.clk(clk), .d(s1_row_n[1:0]), .q(s1_row_lo_rep));
+        end else begin : erow
+            assign s1_row_lo_rep = 8'd0;
+        end
+    endgenerate
     always @(posedge clk) begin
         p_go <= !prst && s1_pop && s1_row == 5'd15;
         m_valid_q <= !prst && m_valid;
@@ -375,7 +388,7 @@ module h264_core #(
     wire [9:0]  c_x, c_y;
     wire [7:0]  ly_tag, ly_tag_out, c_tag, c_tag_out;
     wire [511:0] ly_data;
-    wire [63:0] c_data;
+    wire [63+8*ODD_MV:0] c_data;
     wire        psad_v, psad_ov;
     wire [511:0] psad_a, psad_b;
     wire [7:0]  psad_t, psad_ot;
@@ -383,9 +396,10 @@ module h264_core #(
     wire        pb_rd, pb_slot, pb_free;
     wire [4:0]  pb_row;
     wire [127:0] pb_data;
-    p_s1 u_p (
+    p_s1 #(.ODD(ODD_MV), .RING(ME_RING)) u_p (
         .clk(clk), .rst(prst), .frm_start(p_fstart), .frm_p(r_p), .mb_width(r_w), .mb_height(r_h), .qp(r_qp),
-        .cur_we(s1_pop && s1_row < 5'd16), .cur_row(s1_row[3:0]), .cur_row_rep(s1_row_rep), .cur_data(s1a_data),
+        .cur_we(s1_pop && s1_row < 5'd16), .cur_row(s1_row[3:0]), .cur_row_rep(s1_row_rep),
+        .cur_row_lo_rep(s1_row_lo_rep), .cur_data(s1a_data),
         .mb_go(p_go), .mb_x(p_mx), .mb_y(p_my), .busy(),
         .ic_valid(ic_valid), .ic_cost4(m_cost4), .ic_cost16(m_cost16), .ic_i16mode(m_i16m),
         .d_valid(p_valid), .d_ready(p_ready), .d_inter(p_inter), .d_forced(p_forced), .d_skip(p_skip),
@@ -393,6 +407,7 @@ module h264_core #(
         .win_ok(win_ok), .s1_done(s1_done),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag),
         .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
+        .ly_rot(ly_rot), .ly_rot_rep(ly_rot_rep),
         .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out),
         .sad_valid(psad_v), .sad_a(psad_a), .sad_b(psad_b), .sad_tag(psad_t),
@@ -402,13 +417,13 @@ module h264_core #(
     s1_sad64 u_psad (
         .clk(clk), .rst(prst), .in_valid(psad_v), .in_a(psad_a), .in_b(psad_b), .in_tag(psad_t),
         .out_valid(psad_ov), .out_grp(), .out_total(psad_tot), .out_tag(psad_ot));
-    p_refwin u_win (
+    p_refwin #(.ODDX(ODD_MV)) u_win (
         .clk(clk), .rst(rst), .start(p_fstart && r_p), .abort(prst_r), .mb_width(r_w), .mb_height(r_h),
         .ref_base(r_ref), .busy(win_busy), .win_ok(win_ok), .s1_done(s1_done),
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
         .rd_req_len(rd_req_len), .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag), .ly_valid(ly_valid), .ly_data(ly_data),
-        .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
+        .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep), .ly_rot(ly_rot), .ly_rot_rep(ly_rot_rep),
         .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out));
 

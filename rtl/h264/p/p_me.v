@@ -30,6 +30,16 @@
 //         in the area), one-cycle `done`.
 // lambda = LAMBDA16[QP] (intra.py; same table as s1_intra).
 //
+// ODD = 1 (task Q2, docs/todo-q2-odd-mv.md): any integer MV
+// (MeParams(even_only=False, pattern=...)): candidates are not rounded,
+// skip_ok does not need an even skip MV, and the refinement is one pass of
+// NR points given by RING: 1 "r1" (the step-1 ring, 8), 2 "c1c2" (the
+// step-1 and step-2 crosses, 8), 3 "r1c2" (step-1 ring and step-2 cross,
+// 12). The window (p_refwin ODDX = 1) then returns its rows in row-bank
+// order, and the current-MB store is read with the matching row order:
+// memory j (16 rows each) at {q, (j - y) mod 4} (ly_rot_rep), so no data
+// is rotated on either side.
+//
 // Monitor outputs ev_* (one pulse per evaluated MV, in evaluation order)
 // for benches; unused in hardware.
 `timescale 1ps / 1ps
@@ -37,7 +47,9 @@ module p_me #(
     parameter MVW = 12,
     parameter RX  = 32,
     parameter RY  = 16,
-    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped, 5: see the current MB
+    parameter ODD = 0,              // 1: odd integer MVs (see above)
+    parameter RING = 0,             // ODD: refinement pattern 1 r1, 2 c1c2, 3 r1c2 (0: the step-2 ring)
+    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped, 5, 6 (ODD): see the current MB
 ) (
     input              clk,
     input              rst,
@@ -48,6 +60,7 @@ module p_me #(
     input              cur_we,
     input      [3:0]   cur_row,
     input      [7:0]   cur_row_rep,     // 4 copies of cur_row[3:2]: copy b at [2b +: 2] (bank b's write address)
+    input      [7:0]   cur_row_lo_rep,  // ODD: 4 copies of cur_row[1:0]
     input      [127:0] cur_data,
     // MB start
     input              go,
@@ -73,6 +86,7 @@ module p_me #(
     input      [511:0] ly_data,
     input      [7:0]   ly_tag_out,
     input      [7:0]   ly_tag_rep,      // 4 copies of ly_tag_out[1:0]: copy b at [2b +: 2] (bank b's read address)
+    input      [7:0]   ly_rot_rep,      // ODD: (j - y) mod 4 of the returned read, for memory j at [2j +: 2]
     // SAD unit
     output reg         sad_valid,
     output reg [511:0] sad_a,
@@ -88,7 +102,7 @@ module p_me #(
     output reg [21:0]  best_cost,
     output reg [15:0]  skip_sad,
     output reg         skip_ok,
-    output reg [3:0]   n_evals,
+    output reg [3+(RING==3):0] n_evals,
     output     [10:0]  lambda,      // LAMBDA16[qp] of the current MB (for p_pdec)
     // monitor
     output reg         ev_valid,
@@ -127,7 +141,7 @@ module p_me #(
         reg   signed [9:0] v;
         begin
             v = q >>> 2;
-            to_even = !v[0] ? v : v[9] ? v + 10'sd1 : v - 10'sd1;
+            to_even = (ODD || !v[0]) ? v : v[9] ? v + 10'sd1 : v - 10'sd1;
         end
     endfunction
     function signed [7:0] clip;
@@ -169,11 +183,21 @@ module p_me #(
     genvar gb;
     generate
         for (gb = 0; gb < 4; gb = gb + 1) begin : cb
-            reg  [127:0] m [0:3];
             wire [1:0] ra = ly_tag_rep[2 * gb +: 2] ^ ((BUG == 5 && gb == 2) ? 2'd1 : 2'd0);
-            always @(posedge clk)
-                if (cur_we && cur_row[1:0] == gb) m[cur_row_rep[2 * gb +: 2]] <= cur_data;
-            assign cur_q[gb] = m[ra];
+            if (ODD) begin : o
+                // memory gb pairs with the window's row bank gb: all 16 rows,
+                // read at {q, (gb - y) mod 4} (the same 22 RAM32M as 4 words)
+                reg  [127:0] m [0:15];
+                wire [1:0] rr = ly_rot_rep[2 * gb +: 2] ^ ((BUG == 6 && gb == 1) ? 2'd2 : 2'd0);
+                always @(posedge clk)
+                    if (cur_we) m[{cur_row_rep[2 * gb +: 2], cur_row_lo_rep[2 * gb +: 2]}] <= cur_data;
+                assign cur_q[gb] = m[{ra, rr}];
+            end else begin : e
+                reg  [127:0] m [0:3];
+                always @(posedge clk)
+                    if (cur_we && cur_row[1:0] == gb) m[cur_row_rep[2 * gb +: 2]] <= cur_data;
+                assign cur_q[gb] = m[ra];
+            end
         end
     endgenerate
 
@@ -191,14 +215,17 @@ module p_me #(
     reg  signed [9:0] ex [0:6], ey [0:6];
     reg  signed [7:0] cx [0:6], cy [0:6];
     reg  [6:0]  todo;               // candidates still to issue (CAND) / ring points (RING)
-    reg  signed [7:0] rx [0:7], ry [0:7];
+    localparam NR = (ODD && RING == 3) ? 12 : 8;    // refinement points
+    localparam EW = (NR > 8) ? 5 : 4;               // eval index (<= 6 candidates + NR)
+    localparam NE = 1 << EW;
+    reg  signed [7:0] rx [0:NR-1], ry [0:NR-1];
     reg  signed [7:0] bmx, bmy;     // best so far (integer)
     reg  [21:0] bcost;
     reg         bvalid;
-    reg  [3:0]  e_iss;              // evals issued
-    reg  [3:0]  e_res;              // evals completed
+    reg  [EW-1:0] e_iss;            // evals issued
+    reg  [EW-1:0] e_res;            // evals completed
     reg  [1:0]  q;
-    reg  [7:0]  todo_r;
+    reg  [NR-1:0] todo_r;
     assign busy = ph != P_IDLE;
     assign lambda = lam;
     integer i, ip;                  // ip: the combinational picker only
@@ -206,16 +233,16 @@ module p_me #(
     wire [6:0]  rem_x = mb_width - 7'd1 - mb_x, rem_y = mb_height - 7'd1 - mb_y;
 
     // next candidate / ring point (lowest set bit)
-    reg  [2:0]  pick;
+    reg  [2+(NR>8):0] pick;
     reg         any;
     always @(*) begin
-        pick = 3'd0;
+        pick = 0;
         any = 1'b0;
-        for (ip = 7; ip >= 0; ip = ip - 1)
+        for (ip = NR - 1; ip >= 0; ip = ip - 1)
             if ((ph == P_RING) ? todo_r[ip] : (ip < 7 && todo[ip])) begin pick = ip; any = 1'b1; end
     end
-    wire signed [7:0] px = (ph == P_RING) ? rx[pick] : cx[pick];
-    wire signed [7:0] py = (ph == P_RING) ? ry[pick] : cy[pick];
+    wire signed [7:0] px = (ph == P_RING) ? rx[pick] : cx[pick[2:0]];
+    wire signed [7:0] py = (ph == P_RING) ? ry[pick] : cy[pick[2:0]];
 
     // issue: per eval 4 reads; the eval's MV goes to the bits pipeline at q = 0
     reg         iss;
@@ -266,7 +293,7 @@ module p_me #(
         end
         P_C3: begin
             todo <= dedup(present);
-            e_iss <= 4'd0;
+            e_iss <= {EW{1'b0}};
             q <= 2'd0;
             ph <= P_CAND;
         end
@@ -275,16 +302,16 @@ module p_me #(
                 ly_req <= 1'b1;
                 ly_x <= {mx, 4'd0} + {{3{px[7]}}, px};
                 ly_y <= {my, 4'd0} + {{3{py[7]}}, py} + {q, 2'd0};
-                ly_tag <= {2'b0, e_iss, q};
+                ly_tag <= {{(6-EW){1'b0}}, e_iss, q};
                 if (q == 2'd0) begin
                     iss <= 1'b1;
                     imx <= px; imy <= py;
                 end
                 q <= q + 2'd1;
                 if (q == 2'd3) begin
-                    e_iss <= e_iss + 4'd1;
+                    e_iss <= e_iss + 1'b1;
                     if (ph == P_RING) todo_r[pick] <= 1'b0;
-                    else todo[pick] <= 1'b0;
+                    else todo[pick[2:0]] <= 1'b0;
                 end
             end else if (e_res == e_iss) begin
                 if (ph == P_CAND) ph <= P_RW;
@@ -292,7 +319,7 @@ module p_me #(
             end
         end
         P_RW: begin                 // ring around the best candidate, dropped outside the area
-            for (i = 0; i < 8; i = i + 1) begin
+            for (i = 0; i < NR; i = i + 1) begin
                 rx[i] <= bmx + ring_dx(i);
                 ry[i] <= bmy + ring_dy(i);
                 todo_r[i] <= in_area(bmx + ring_dx(i), bmy + ring_dy(i));
@@ -326,13 +353,29 @@ module p_me #(
                         if (pr[a] && pr[b] && cx[a] == cx[b] && cy[a] == cy[b]) dedup[a] = 1'b0;
         end
     endfunction
-    function signed [7:0] ring_dx;  // raster order: dy outer, dx inner, centre skipped
+    // raster order: dy outer, dx inner, centre skipped (me.PATTERNS for ODD)
+    function signed [7:0] ring_dx;
         input integer k;
-        ring_dx = (k == 0 || k == 3 || k == 5) ? -8'sd2 : (k == 1 || k == 6) ? 8'sd0 : 8'sd2;
+        if (ODD && RING == 2)       // c1c2: (0,-2) (0,-1) (-2,0) (-1,0) (1,0) (2,0) (0,1) (0,2)
+            ring_dx = (k == 2) ? -8'sd2 : (k == 3) ? -8'sd1 : (k == 4) ? 8'sd1 : (k == 5) ? 8'sd2 : 8'sd0;
+        else if (ODD && RING == 3)  // r1c2: (0,-2) (-1,-1) (0,-1) (1,-1) (-2,0) (-1,0) (1,0) (2,0) (-1,1) (0,1) (1,1) (0,2)
+            ring_dx = (k == 4) ? -8'sd2 : (k == 1 || k == 5 || k == 8) ? -8'sd1
+                      : (k == 3 || k == 6 || k == 10) ? 8'sd1 : (k == 7) ? 8'sd2 : 8'sd0;
+        else if (ODD)               // r1
+            ring_dx = (k == 0 || k == 3 || k == 5) ? -8'sd1 : (k == 1 || k == 6) ? 8'sd0 : 8'sd1;
+        else
+            ring_dx = (k == 0 || k == 3 || k == 5) ? -8'sd2 : (k == 1 || k == 6) ? 8'sd0 : 8'sd2;
     endfunction
     function signed [7:0] ring_dy;
         input integer k;
-        ring_dy = (k < 3) ? -8'sd2 : (k < 5) ? 8'sd0 : 8'sd2;
+        if (ODD && RING == 2)
+            ring_dy = (k == 0) ? -8'sd2 : (k == 1) ? -8'sd1 : (k == 6) ? 8'sd1 : (k == 7) ? 8'sd2 : 8'sd0;
+        else if (ODD && RING == 3)
+            ring_dy = (k == 0) ? -8'sd2 : (k < 4) ? -8'sd1 : (k < 8) ? 8'sd0 : (k < 11) ? 8'sd1 : 8'sd2;
+        else if (ODD)
+            ring_dy = (k < 3) ? -8'sd1 : (k < 5) ? 8'sd0 : 8'sd1;
+        else
+            ring_dy = (k < 3) ? -8'sd2 : (k < 5) ? 8'sd0 : 8'sd2;
     endfunction
     function in_area;
         input signed [7:0] x, y;
@@ -342,14 +385,14 @@ module p_me #(
     // ---------------------------------------------------------------- bits per eval (lambda * bits)
     reg  signed [12:0] b1x, b1y;
     reg         b1s, b2s, b1v, b2v;
-    reg  [3:0]  b1e, b2e, b3e;
+    reg  [EW-1:0] b1e, b2e;
     reg  [5:0]  b2bits;
-    reg  [16:0] lb [0:15];
-    reg  signed [7:0] evx [0:15], evy [0:15];
-    reg  [3:0]  e_bits;             // eval index of the bits pipeline input
+    reg  [16:0] lb [0:NE-1];
+    reg  signed [7:0] evx [0:NE-1], evy [0:NE-1];
+    reg  [EW-1:0] e_bits;           // eval index of the bits pipeline input
     always @(posedge clk) begin
-        if (ph == P_C3) e_bits <= 4'd0;
-        else if (iss) e_bits <= e_bits + 4'd1;
+        if (ph == P_C3) e_bits <= {EW{1'b0}};
+        else if (iss) e_bits <= e_bits + 1'b1;
         // stage 1: mvd (qpel), skip test
         b1v <= iss;
         b1e <= e_bits;
@@ -376,17 +419,17 @@ module p_me #(
     // ---------------------------------------------------------------- results
     reg  [15:0] acc;
     reg         r1v;
-    reg  [3:0]  r1e;
+    reg  [EW-1:0] r1e;
     reg  [15:0] r1sad;
     reg         r2v;
-    reg  [3:0]  r2e;
+    reg  [EW-1:0] r2e;
     reg  [21:0] r2cost;
     reg  [15:0] r2sad;
     wire [15:0] sum4 = acc + sad_total;
     always @(posedge clk) begin
         if (sad_out_valid) acc <= (sad_out_tag[1:0] == 2'd0) ? {2'b0, sad_total} : sum4;
         r1v <= !rst && sad_out_valid && sad_out_tag[1:0] == 2'd3;
-        r1e <= sad_out_tag[5:2];
+        r1e <= sad_out_tag[2 +: EW];
         r1sad <= sum4;
         r2v <= !rst && r1v;
         r2e <= r1e;
@@ -398,20 +441,20 @@ module p_me #(
         ev_sad <= r2sad;
         ev_cost <= r2cost;
         if (ph == P_C3) begin
-            e_res <= 4'd0;
+            e_res <= {EW{1'b0}};
             bvalid <= 1'b0;
-            skip_ok <= skx[1:0] == 2'b00 && skx[2] == 1'b0 && sky[1:0] == 2'b00 && sky[2] == 1'b0
+            skip_ok <= skx[1:0] == 2'b00 && (ODD || skx[2] == 1'b0) && sky[1:0] == 2'b00 && (ODD || sky[2] == 1'b0)
                        && in_area(skx[9:2], sky[9:2]) && skx[MVW-1:9] == {(MVW-9){skx[8]}}
                        && sky[MVW-1:9] == {(MVW-9){sky[8]}};
         end else if (r2v) begin
-            e_res <= e_res + 4'd1;
+            e_res <= e_res + 1'b1;
             if (!bvalid || r2cost < bcost || (BUG == 1 && r2cost == bcost)) begin
                 bvalid <= 1'b1;
                 bcost <= r2cost;
                 bmx <= evx[r2e];
                 bmy <= evy[r2e];
             end
-            if (r2e == 4'd0) skip_sad <= r2sad;
+            if (r2e == {EW{1'b0}}) skip_sad <= r2sad;
         end
     end
 endmodule

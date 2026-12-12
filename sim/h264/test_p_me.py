@@ -13,6 +13,14 @@ sketch's ~68 (30 + 38) for the ME phases, and evaluations per MB.
 
     sim/h264/run.py p_me
     sim/h264/run_variant.py p_me BUG=1      # 1..3 must fail
+
+Odd integer MVs (task Q2, docs/todo-q2-odd-mv.md): ME_ODD=<pattern> with the
+harness at ODD=1 RING=<1 r1, 2 c1c2, 3 r1c2>; the model runs
+MeParams(even_only=False, pattern=...), and the bench returns the window
+rows in row-bank order with ly_rot, as p_refwin with ODDX = 1 does.
+
+    ME_ODD=r1 sim/h264/run_variant.py p_me ODD=1 RING=1 --expect-pass
+    ME_ODD=r1 sim/h264/run_variant.py p_me ODD=1 RING=1 BUG=6    # 1..3, 5, 6 must fail
 """
 import os
 import random
@@ -27,6 +35,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "models"))
 import pseq  # noqa: E402
 
 SEED = int(os.environ.get("ME_SEED", "1"))
+ODD = os.environ.get("ME_ODD", "")          # "" (v1) or a me.PATTERNS name the harness's RING implements
+import me  # noqa: E402
+MEP = me.MeParams(even_only=False, pattern=ODD) if ODD else me.MeParams()
 LAT = 7
 M12 = (1 << 12) - 1
 
@@ -65,8 +76,8 @@ class Window:
             await FallingEdge(d.clk)
             self.cyc += 1
             if self.q and self.q[0][0] == self.cyc:
-                _, data, t = self.q.pop(0)
-                d.ly_valid.value, d.ly_data.value, d.ly_tag_out.value = 1, data, t
+                _, data, t, rot = self.q.pop(0)
+                d.ly_valid.value, d.ly_data.value, d.ly_tag_out.value, d.ly_rot.value = 1, data, t, rot
             else:
                 d.ly_valid.value = 0
             await ReadOnly()
@@ -77,8 +88,10 @@ class Window:
                     self.b.fail("window read outside the picture: (%d, %d)" % (x, y))
                     data = 0
                 else:
-                    data = sum(pl.get(x + i % 16, y + i // 16) << (8 * i) for i in range(64))
-                self.q.append((self.cyc + LAT, data, t))
+                    # ODD: row j is the line with line mod 4 = j (block row (j - y) mod 4)
+                    data = sum(pl.get(x + i % 16, y + (((i // 16 - y) & 3) if ODD else i // 16)) << (8 * i)
+                               for i in range(64))
+                self.q.append((self.cyc + LAT, data, t, y & 3))
                 self.reads += 1
 
 
@@ -100,7 +113,7 @@ class Bench:
         cocotb.start_soon(Clock(d.clk, 10, unit="ns").start())
         for x in (d.cur_we, d.cur_row, d.cur_data, d.go, d.mb_x, d.mb_y, d.mvp_x, d.mvp_y, d.skip_x, d.skip_y,
                   d.nb_inter, d.nb_mvx, d.nb_mvy, d.col_inter, d.col_mvx, d.col_mvy, d.qp, d.mb_width,
-                  d.mb_height, d.ly_data, d.ly_tag_out):
+                  d.mb_height, d.ly_data, d.ly_tag_out, d.ly_rot):
             x.value = 0
         d.rst.value = 1
         self.win = Window(d, self)
@@ -158,7 +171,7 @@ class Bench:
             got = ((s(d.best_mvx.value, 12), s(d.best_mvy.value, 12)), int(d.best_cost.value))
             if got != ((4 * bmv[0], 4 * bmv[1]), bcost) or bcost != dec.cost_p:
                 self.fail("MB (%d, %d): best %s, want %s" % (mbx, mby, got, (bmv, bcost)))
-            sok = pseq.skip_ok(dec.skip_mv, mbx, mby, pic["mbw"], pic["mbh"])
+            sok = pseq.skip_ok(dec.skip_mv, mbx, mby, pic["mbw"], pic["mbh"], MEP)
             if int(d.skip_ok.value) != int(sok) or (sok and int(d.skip_sad.value) != dec.evals[0][1]):
                 self.fail("MB (%d, %d): skip_ok %d sad %d, want %d %s" % (
                     mbx, mby, int(d.skip_ok.value), int(d.skip_sad.value), sok, dec.evals[0]))
@@ -200,7 +213,7 @@ async def t1_sequences(dut):
     b = Bench(dut, r)
     await b.reset()
     for kind, kw, mbw, mbh, n, qp in CASES:
-        for pic in pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), mbw, mbh, n, qp, kw):
+        for pic in pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), mbw, mbh, n, qp, kw, MEP):
             await b.picture(pic)
     b.report("sequences")
 
@@ -211,8 +224,8 @@ async def t2_qcif(dut):
     r = random.Random(SEED + 1)
     b = Bench(dut, r)
     await b.reset()
-    for kind, kw in (("pan", {"v": (2, 2)}), ("object", {"objects": 3})):
-        for pic in pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), 11, 9, 3, 28, kw):
+    for kind, kw in (("pan", {"v": (3, 1) if ODD else (2, 2)}), ("object", {"objects": 3})):
+        for pic in pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), 11, 9, 3, 28, kw, MEP):
             await b.picture(pic)
     b.report("qcif")
 
@@ -272,7 +285,7 @@ async def t3_ties(dut):
             mvp = skip = (4 * (a_mv[0] > 0) - 4 * (a_mv[0] < 0), 4 * (a_mv[1] > 0) - 4 * (a_mv[1] < 0))
             nbs = (A, mvpred.NA, mvpred.NA)
             qp = 26
-            evals = search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, None)
+            evals = search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, None, MEP)
             dec = type("D", (), {})()
             dec.evals, dec.skip_mv = evals, skip
             dec.cost_p = pseq.best_of(evals)[1]
@@ -280,5 +293,11 @@ async def t3_ties(dut):
                        mbs=[dict(mbx=mbx, mby=mby, nbs=(A, mvpred.NA, mvpred.NA, mvpred.NA), col=(False, (0, 0)),
                                  mvp=mvp, skip=skip, dec=dec)])
             await b.picture(pic)
-            assert len({c for _, _, c in evals[:2]}) == 1, ("no tie constructed", evals[:3])
+            # ODD: nothing is rounded, so the candidates are (1, 0), (0, 0), (3, 0): (1, 0) and
+            # (3, 0) have the same SAD (the period is 2) but not the same bits; the tie is in the ring
+            if not ODD:
+                assert len({c for _, _, c in evals[:2]}) == 1, ("no tie constructed", evals[:3])
+            else:
+                cs = [c for _, _, c in evals]
+                assert len(set(cs)) < len(cs), ("no tie constructed", evals)
     b.report("ties")

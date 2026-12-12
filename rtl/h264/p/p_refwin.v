@@ -42,12 +42,23 @@
 //          Pipeline: in reg -> divmod3 / slot -> bank addresses -> BRAM ->
 //          BRAM out reg -> per-bank circular byte rotation by x mod 8 ->
 //          row select and whole-word rotation by the column bank.
-//   chroma 8 px of one line of one component at integer (c_x, c_y).
+//          With ODDX = 1 (odd integer MVs, task Q2; docs/todo-q2-odd-mv.md)
+//          x and y are any integer and the rows come out in row-bank
+//          order: output row j is the picture line with line mod 4 = j,
+//          i.e. block row (j - y) mod 4; ly_rot = y mod 4 and ly_rot_rep
+//          (per j, (j - y) mod 4) go out with the data, so the users
+//          rotate by address (p_me's current-MB store, p_mc's buffer
+//          write) and the aligner needs no row rotation. Stage 6's row
+//          select bit becomes x mod 2 instead: the same 6-way select per
+//          output word as with EVEN = 1 (the general EVEN = 0 aligner is
+//          +2,400 LUTs).
+//   chroma 8 px of one line of one component at integer (c_x, c_y); with
+//          ODDX = 1 a 9th sample (c_data[71:64]) for the bilinear filter.
 //
 // BUG (broken variants for the bench self-test): 1 no overwrite rule,
 // 2 win_ok while the tile whose first user is the next MB is missing, 3 word rotation wrong when word mod 3 = 2,
 // 4 tile valid at its first beat, 5 one fanout copy of the byte rotation (row bank 2, word 1) wrong,
-// 6 one copy of ly_tag_out[1:0] in ly_tag_rep wrong.
+// 6 one copy of ly_tag_out[1:0] in ly_tag_rep wrong, 7 (ODDX) one copy in ly_rot_rep wrong.
 `timescale 1ps / 1ps
 module p_refwin #(
     parameter TW      = 8,
@@ -55,6 +66,7 @@ module p_refwin #(
     parameter CDEPTH  = 1536,
     parameter MAX_OUT = 4,
     parameter EVEN    = 1,          // luma reads at even x and y only (v1); 0: any integer
+    parameter ODDX    = 0,          // 1: any integer x and y, rows in row-bank order (overrides EVEN)
     parameter BUG     = 0
 ) (
     input              clk,
@@ -87,6 +99,8 @@ module p_refwin #(
     output reg [511:0] ly_data,        // sample 16 r + c at [8 (16 r + c) +: 8]
     output reg [TW-1:0] ly_tag_out,
     output     [7:0]   ly_tag_rep,      // 4 copies of ly_tag_out[1:0] (fanout: p_me's current-MB banks)
+    output     [1:0]   ly_rot,          // ODDX: y mod 4 of the read (output row j = block row (j - y) mod 4)
+    output     [7:0]   ly_rot_rep,      // ODDX: (j - y) mod 4 for row bank j at [2j +: 2]
     // chroma read: 8 px of one line
     input              c_req,
     input              c_comp,         // 0 Cb, 1 Cr
@@ -94,7 +108,7 @@ module p_refwin #(
     input      [9:0]   c_y,
     input      [TW-1:0] c_tag,
     output reg         c_valid,
-    output reg [63:0]  c_data,         // leftmost sample in bits 7:0
+    output reg [63+8*ODDX:0] c_data,   // leftmost sample in bits 7:0
     output reg [TW-1:0] c_tag_out
 );
     // q = v / 3 for v < 512, as (v * 171) >> 9
@@ -395,13 +409,14 @@ module p_refwin #(
     // of stage 3's value (closure plan A4: one l4_x had ~900 LUT inputs and
     // was in the CP14 router overuse list; letting yosys duplicate it in
     // run 5 cost ~255 LUTs and was left out then).
-    localparam SW = EVEN ? 2 : 3;
+    localparam E5 = EVEN || ODDX;       // stage 5 rotates by even s only (ODDX: x mod 2 is stage 6's)
+    localparam SW = E5 ? 2 : 3;
     wire [12*SW-1:0] l4_sc;
     reg  [SW-1:0] l4_si;
     reg  [2:0]  l4_s;
     reg  [191:0] l5_n;
     integer u5, q5;
-    localparam YW = EVEN ? 1 : 2;
+    localparam YW = E5 ? 1 : 2;
     wire [4*(2+YW)-1:0] l5_c;
     reg  [2+YW-1:0] l5_ci;
     reg  [383:0] v2;
@@ -411,7 +426,7 @@ module p_refwin #(
             for (u5 = 0; u5 < 3; u5 = u5 + 1) begin
                 l4_si = l4_sc[SW * (3 * i5 + u5) +: SW];
                 if (BUG == 5 && i5 == 2 && u5 == 1) l4_si = l4_si ^ 1'b1;
-                l4_s = EVEN ? {l4_si, 1'b0} : l4_si;
+                l4_s = E5 ? {l4_si, 1'b0} : l4_si;
                 // v2 >> 8 s, as one flat select per word
                 l5_n[64 * u5 +: 64] = v2[64 * u5 +: 64];
                 for (q5 = 1; q5 < 8; q5 = q5 + 1)
@@ -420,22 +435,30 @@ module p_refwin #(
             l5_r[i5] <= l5_n;
         end
     p_refwin_rep #(.W(SW), .N(12)) u_l4rep (.clk(clk), .d(l3_x[2 -: SW]), .q(l4_sc));
-    p_refwin_rep #(.W(2 + YW), .N(4)) u_l5rep (.clk(clk), .d({l4_m, l4_y2[1 -: YW]}), .q(l5_c));
+    reg         l4_x0;
+    always @(posedge clk) l4_x0 <= l3_x[0];
+    wire [2+YW-1:0] l5_d = ODDX ? {l4_m, l4_x0} : {l4_m, l4_y2[1 -: YW]};
+    p_refwin_rep #(.W(2 + YW), .N(4)) u_l5rep (.clk(clk), .d(l5_d), .q(l5_c));
     // stage 6: row i from bank (y + i) mod 4, output word u = R word (m + u) mod 3
     reg  [TW-1:0] lt [1:6];
     reg  [6:1]  lv;
     reg  [191:0] rj;
     reg  [1:0]  wu, l5_m, l5_y2;
+    reg  [383:0] rj2;
     always @(posedge clk) begin
         for (i6 = 0; i6 < 4; i6 = i6 + 1) begin
             l5_ci = l5_c[(2 + YW) * i6 +: 2 + YW];
             l5_m = l5_ci[YW +: 2];
             l5_y2 = EVEN ? {l5_ci[0], 1'b0} : l5_ci[1:0];
-            rj = l5_r[(l5_y2 + i6) & 3];
+            rj = l5_r[ODDX ? i6 : (l5_y2 + i6) & 3];
+            rj2 = {rj, rj};
             for (k6 = 0; k6 < 2; k6 = k6 + 1) begin
                 wu = (l5_m + k6) % 3;
                 if (BUG == 3 && l5_m == 2'd2) wu = k6;
-                ly_data[128 * i6 + 64 * k6 +: 64] <= rj[64 * wu +: 64];
+                if (ODDX)       // l5_ci[0] = x mod 2: one more byte of the circular 24
+                    ly_data[128 * i6 + 64 * k6 +: 64] <= l5_ci[0] ? rj2[64 * wu + 8 +: 64] : rj2[64 * wu +: 64];
+                else
+                    ly_data[128 * i6 + 64 * k6 +: 64] <= rj[64 * wu +: 64];
             end
         end
         lv <= rst ? 6'd0 : {lv[5:1], l0_v};
@@ -447,6 +470,24 @@ module p_refwin #(
     wire [7:0]  ly_tag_rep_i;
     p_refwin_rep #(.W(2), .N(4)) u_ltrep (.clk(clk), .d(lt[5][1:0]), .q(ly_tag_rep_i));
     assign ly_tag_rep = ly_tag_rep_i ^ ((BUG == 6) ? 8'h04 : 8'h00);
+    generate
+        if (ODDX) begin : rot
+            // y mod 4 beside the data: l4_y2 is stage 5's input, so one more
+            // register reaches stage 6's input and the copies its output
+            reg  [1:0] l5_y2r;
+            always @(posedge clk) l5_y2r <= l4_y2;
+            wire [7:0] rd = {2'd3 - l5_y2r, 2'd2 - l5_y2r, 2'd1 - l5_y2r, 2'd0 - l5_y2r};
+            wire [7:0] rq;
+            wire [1:0] yq;
+            p_refwin_rep #(.W(8), .N(1)) u_rotrep (.clk(clk), .d(rd), .q(rq));
+            p_refwin_rep #(.W(2), .N(1)) u_rot (.clk(clk), .d(l5_y2r), .q(yq));
+            assign ly_rot_rep = rq ^ ((BUG == 7) ? 8'h10 : 8'h00);
+            assign ly_rot = yq;
+        end else begin : norot
+            assign ly_rot_rep = 8'b11100100;
+            assign ly_rot = 2'd0;
+        end
+    endgenerate
 
     // ================================================================ chroma read
     reg         c0_v, c0_cr;
@@ -489,7 +530,7 @@ module p_refwin #(
     reg  [TW-1:0] ct [1:6];
     reg  [6:1]  cv;
     always @(posedge clk) begin
-        c_data <= c5_r >> {c5_x, 3'd0};
+        c_data <= c5_r >> {c5_x, 3'd0};     // ODDX: 72 bits (x mod 8 + 9 <= 16 samples)
         cv <= rst ? 6'd0 : {cv[5:1], c0_v};
         ct[1] <= c0_t;
         for (i7 = 2; i7 <= 6; i7 = i7 + 1) ct[i7] <= ct[i7 - 1];
@@ -504,7 +545,7 @@ module p_refwin #(
             $display("%0t ps: p_refwin: ERROR: start while the refill is busy", $time);
             n_err = n_err + 1;
         end
-        if (EVEN && ly_req && (ly_x[0] || ly_y[0])) begin
+        if (EVEN && !ODDX && ly_req && (ly_x[0] || ly_y[0])) begin
             $display("%0t ps: p_refwin: ERROR: odd luma read (%0d, %0d) with EVEN = 1", $time, ly_x, ly_y);
             n_err = n_err + 1;
         end

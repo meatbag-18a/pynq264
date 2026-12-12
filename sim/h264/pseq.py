@@ -64,4 +64,5 @@ def skip_ok(skq, mbx, mby, mbw, mbh, p=None):
     p = p or me.MeParams()
     sk = (skq[0] >> 2, skq[1] >> 2)
     area = me.search_area(mbx, mby, mbw, mbh, p)
-    return skq[0] % 4 == 0 and skq[1] % 4 == 0 and me.in_area(sk, area) and sk[0] % 2 == 0 and sk[1] % 2 == 0
+    return skq[0] % 4 == 0 and skq[1] % 4 == 0 and me.in_area(sk, area) and \
+        (not p.even_only or (sk[0] % 2 == 0 and sk[1] % 2 == 0))

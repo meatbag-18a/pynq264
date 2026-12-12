@@ -29,6 +29,8 @@
 module p_s1 #(
     parameter MVW = 12,
     parameter NCOL = 8192,
+    parameter ODD = 0,              // 1: odd integer MVs (p_me, p_mc; p_refwin with ODDX = 1), task Q2
+    parameter RING = 0,             // ODD: p_me's refinement pattern
     parameter MVP_BUG = 0,
     parameter ME_BUG = 0,
     parameter DEC_BUG = 0,
@@ -46,6 +48,7 @@ module p_s1 #(
     input              cur_we,
     input      [3:0]   cur_row,
     input      [7:0]   cur_row_rep,     // 4 copies of cur_row[3:2] (p_me's current-MB banks)
+    input      [7:0]   cur_row_lo_rep,  // ODD: 4 copies of cur_row[1:0]
     input      [127:0] cur_data,
     // MB
     input              mb_go,
@@ -79,13 +82,15 @@ module p_s1 #(
     input      [511:0] ly_data,
     input      [7:0]   ly_tag_out,
     input      [7:0]   ly_tag_rep,      // 4 copies of ly_tag_out[1:0] (p_me's current-MB banks)
+    input      [1:0]   ly_rot,          // ODD: p_refwin's row order (y mod 4), for p_mc
+    input      [7:0]   ly_rot_rep,      // ODD: per row bank (j - y) mod 4, for p_me
     output             c_req,
     output             c_comp,
     output     [9:0]   c_x,
     output     [9:0]   c_y,
     output     [7:0]   c_tag,
     input              c_valid,
-    input      [63:0]  c_data,
+    input      [63+8*ODD:0] c_data,
     input      [7:0]   c_tag_out,
     // SAD unit
     output             sad_valid,
@@ -137,14 +142,16 @@ module p_s1 #(
     wire [10:0] me_ly_x, me_ly_y, mc_ly_x, mc_ly_y;
     wire [7:0]  me_ly_tag, mc_ly_tag;
     reg         mc_ph;              // luma port owned by the MC
-    p_me #(.MVW(MVW), .BUG(ME_BUG)) u_me (
+    p_me #(.MVW(MVW), .ODD(ODD), .RING(RING), .BUG(ME_BUG)) u_me (
         .clk(clk), .rst(rst), .mb_width(mb_width), .mb_height(mb_height), .qp(fqp),
-        .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep(cur_row_rep), .cur_data(cur_data),
+        .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep(cur_row_rep),
+        .cur_row_lo_rep(cur_row_lo_rep), .cur_data(cur_data),
         .go(me_go), .busy(), .mb_x(cx), .mb_y(cy), .mvp_x(mvp_x), .mvp_y(mvp_y), .skip_x(skip_x),
         .skip_y(skip_y), .nb_inter(nb_inter), .nb_mvx(nb_mvx), .nb_mvy(nb_mvy),
         .col_inter(col_inter), .col_mvx(col_mvx), .col_mvy(col_mvy),
         .ly_req(me_ly_req), .ly_x(me_ly_x), .ly_y(me_ly_y), .ly_tag(me_ly_tag),
         .ly_valid(ly_valid && !mc_ph), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
+        .ly_rot_rep(ly_rot_rep),
         .sad_valid(sad_valid), .sad_a(sad_a), .sad_b(sad_b), .sad_tag(sad_tag),
         .sad_out_valid(sad_out_valid), .sad_total(sad_total), .sad_out_tag(sad_out_tag),
         .done(me_done), .best_mvx(best_mvx), .best_mvy(best_mvy), .best_cost(best_cost),
@@ -180,11 +187,11 @@ module p_s1 #(
     wire        mc_done;
     reg         slot_nx;            // next slot to fill
     reg  [1:0]  slots_used;
-    p_mc #(.MVW(MVW), .BUG(MC_BUG)) u_mc (
+    p_mc #(.MVW(MVW), .ODD(ODD), .BUG(MC_BUG)) u_mc (
         .clk(clk), .rst(rst), .go(mc_go), .busy(), .done(mc_done), .mb_x(cx), .mb_y(cy),
         .mvx(d_mvx), .mvy(d_mvy), .slot(slot_nx),
         .ly_req(mc_ly_req), .ly_x(mc_ly_x), .ly_y(mc_ly_y), .ly_tag(mc_ly_tag),
-        .ly_valid(ly_valid && mc_ph), .ly_data(ly_data), .ly_tag_out(ly_tag_out),
+        .ly_valid(ly_valid && mc_ph), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_rot(ly_rot),
         .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out),
         .pb_rd(pb_rd), .pb_slot(pb_slot), .pb_row(pb_row), .pb_data(pb_data));
