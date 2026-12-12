@@ -45,8 +45,12 @@ host.
 
 ## H: cold-start HPD
 
-Status 2026-12-12: candidate fix simulated (4f5b274); bitstream build and
-board test pending.
+Status 2026-12-12: **not reproducible; closed for now (user).** A cold
+start with the existing passthrough bitstream got a picture without BTN2
+(board check below). The autokick fix stays in the RTL, switched off
+(`HPD_AUTOKICK = 0` everywhere, including `hdmi_passthrough_top`), with
+its bench. If the issue comes back: set `HPD_AUTOKICK(1)` in the top,
+build, and run the board test under "Pending" below.
 
 - **Diagnosis.** Every configuration starts the FPGA in the same state:
   registers from their init values, 1 s HPD low, `edid_hold` until the
@@ -109,7 +113,7 @@ board test pending.
     unconfigured, or the NUC's state (desktop up vs booting or display
     asleep). Repeat runs varying one of these before building the
     autokick fix.
-- **Pending:**
+- **If the issue comes back** (not scheduled):
   - build `nice -n 19 rtl/hdmi/build.sh hdmi_passthrough_top` (runs
     nextpnr: needs the user's go-ahead, no other nextpnr running, and
     ≥ 1.5 GB free);

@@ -220,10 +220,12 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   or repeated HPD pulse after configuration, an HPD drop once the RX first
   locks or once the proxy has served its first EDID, or a pull-down on the
   HPD pin while the PL is unconfigured (pre-configuration pin state).
-  *Status 2026-12-12:* candidate fix `HPD_AUTOKICK` (automatic 200 ms
-  drop 4 s after HPD high) simulated, in `hdmi_passthrough_top` only
-  (4f5b274); a pre-configuration pull-down is not settable from the XDC.
-  Build and board test pending. See `docs/todo-results.md` H.
+  *Status 2026-12-12:* not reproducible (a cold start with the existing
+  passthrough bitstream got a picture without BTN2); closed for now
+  (user). A fix candidate is in the RTL, off by default: `HPD_AUTOKICK`
+  in `hdmi_rx_board` (one automatic 200 ms drop 4 s after HPD high;
+  4f5b274, bench `sim/hdmi/run.py hpd_seq`). A pre-configuration
+  pull-down cannot be set from the XDC. See `docs/todo-results.md` H.
   Workaround: press BTN2 once after a cold start.
 
 ### Later TODOs (tooling)

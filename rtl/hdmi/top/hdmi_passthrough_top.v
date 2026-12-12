@@ -8,8 +8,9 @@ module hdmi_passthrough_top (
 	output wire hdmi_out_clk_p, hdmi_out_clk_n, output wire [2:0] hdmi_out_data_p, hdmi_out_data_n,
 	input wire [3:0] btn, output wire [3:0] led, output wire [5:0] rgb
 );
-	// HPD_AUTOKICK: one automatic 200 ms source-HPD drop 4 s after the source HPD first
-	// goes high (cold power-up fix candidate, docs/todo-results.md "H")
-	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .HPD_AUTOKICK(1)) b (.*,
+	// HPD_AUTOKICK (default 0, off): set to 1 for one automatic 200 ms source-HPD drop
+	// 4 s after the source HPD first goes high. Cold power-up fix candidate, unused
+	// while the cold-start issue does not reproduce (docs/todo-results.md "H").
+	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1)) b (.*,
 		.clk_core(), .clk_core_locked(), .vid_clk(), .vid_rst(), .vid_tap(), .vid_mode());
 endmodule
