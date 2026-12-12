@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Area of the mode A draft top (mode_a_draft_top.v: hdmi_capture_top + h264_core on its own
+# 71.67 MHz MMCM clock): yosys, then nextpnr --pack-only (no placement) with one or more
+# nextpnr binaries, and rtl/h264/eval/lut_sites.py on each packed netlist.
+#
+#   rtl/top/area.sh                  synth + pack with the variants below -> build/mode_a_draft/
+#   STAGE=synth|pack                 only one of the two (default both)
+#   REV=<git rev>                    rtl/h264 as of that revision (default HEAD: git archive, so
+#                                    uncommitted core edits stay out); rtl/hdmi, rtl/ps7 and
+#                                    rtl/top from the working tree
+#   VARIANTS="name=binary[:nextpnr args] ..."  default:
+#     orig=pynq/opt/bin/nextpnr-himbaechel.orig  (openXC7 12b4fb4)
+#     new=pynq/opt/bin/nextpnr-himbaechel        (the fork, vendor/nextpnr.md)
+#     fit=pynq/opt/bin/nextpnr-himbaechel:-o carry-di-bypass=fit
+#   OUT=<dir>                        default build/mode_a_draft
+# Needs `source pynq/env.sh` and build/chipdb/chipdb-xc7z020clg400-1.bin (rtl/h264/eval/pnr.sh).
+# Everything runs under nice -n 19; one nextpnr at a time; each heavy step waits for 1.5 GB of
+# MemAvailable (yosys peaks at ~1.3 GB, nextpnr pack ~1 GB, lut_sites.py ~1.5 GB).
+# Results: $B/summary.txt (per variant: the utilisation, nextpnr's LUT position line, lut_sites.py).
+# yosys's abc9 and gcc's LTO use $TMPDIR (default /tmp, a 1 GB tmpfs on the dev VM).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+R=$PWD
+B=${OUT:-build/mode_a_draft}
+DB=$R/build/chipdb/chipdb-xc7z020clg400-1.bin
+mkdir -p "$B"
+
+wait_mem() {
+	local av
+	while av=$(free -m | awk '/Mem:/{print $7}'); ((av < 1500)); do
+		echo "waiting: MemAvailable $av MB" >&2; sleep 30
+	done
+}
+
+if [[ ${STAGE:-all} != pack ]]; then
+	REV=$(git rev-parse --short "${REV:-HEAD}")
+	H=$B/rev_$REV/rtl/h264
+	if [[ ! -d $H ]]; then
+		mkdir -p "$B/rev_$REV"
+		git archive "$REV" rtl/h264 | tar -x -C "$B/rev_$REV"
+	fi
+	H=$(readlink -f "$H")
+	HF=""
+	for f in s1/s1_sad64.v s1/s1_intra.v \
+		s2/s2_fifo.v s2/s2_qarb.v s2/s2_fwd.v s2/s2_quant.v s2/s2_ldc.v s2/s2_cdc.v s2/s2_inv.v \
+		s2/s2_xform.v s2/s2_ipred.v \
+		p/p_mvpred.v p/p_me.v p/p_pdec.v p/p_mc.v p/p_s1.v p/p_refwin.v p/p_recwr.v \
+		h264_coefbuf.v h264_slicehdr.v h264_mbwriter.v h264_coef_feed.v h264_cavlc.v \
+		h264_pack_arb.v h264_packer.v h264_core.v; do HF="$HF $H/$f"; done
+	CF=""
+	for f in rtl/hdmi/*.v rtl/hdmi/xil/*.v rtl/ps7/*.v rtl/hdmi/top/hdmi_rx_board.v; do CF="$CF $R/$f"; done
+	cp rtl/hdmi/*.hex "$B/"	# $readmemh paths are relative to yosys' cwd
+	cat >"$B/synth.ys" <<EOT
+read_verilog -sv -I$R/rtl/hdmi $CF
+read_verilog -I$H $HF
+read_verilog -sv $R/rtl/top/mode_a_draft_top.v
+hierarchy -top mode_a_draft_top
+delete t:\$assert
+synth_xilinx -flatten -abc9 -arch xc7 -top mode_a_draft_top
+check
+tee -o synth.stat stat
+write_json top.json
+EOT
+	echo "rtl/h264 from $REV" >"$B/synth.rev"
+	wait_mem
+	t0=$(date +%s)
+	(cd "$B" && nice -n 19 yosys -q -l synth.log -s synth.ys)
+	echo "$(date -Is) synth (rtl/h264 $REV): wall $(($(date +%s) - t0)) s" | tee -a "$B/runs.txt"
+fi
+[[ ${STAGE:-all} == synth ]] && exit 0
+
+cat constraints/pynq_z1_hdmi.xdc rtl/top/pynq_z1_mode_a_draft.xdc >"$B/top.xdc"
+VARIANTS=${VARIANTS:-"orig=pynq/opt/bin/nextpnr-himbaechel.orig new=pynq/opt/bin/nextpnr-himbaechel fit=pynq/opt/bin/nextpnr-himbaechel:-o carry-di-bypass=fit"}
+# split on the spaces between variants only: "name=bin:args" may hold spaces in args
+IFS=$'\n' read -r -d '' -a VS < <(sed -E 's/ ([A-Za-z0-9_]+=)/\n\1/g' <<<"$VARIANTS" && printf '\0')
+: >"$B/summary.txt"
+for v in "${VS[@]}"; do
+	name=${v%%=*}; rest=${v#*=}; bin=${rest%%:*}; args=""
+	[[ $rest == *:* ]] && args=${rest#*:}
+	bin=$(readlink -f "$bin")
+	while ps -eo comm= | grep -q '^nextpnr'; do echo "waiting: another nextpnr runs" >&2; sleep 30; done
+	wait_mem
+	t0=$(date +%s)
+	st=0
+	# shellcheck disable=SC2086
+	NEXTPNR_HIMBAECHEL_BIN=$bin nice -n 19 nextpnr-xilinx --chipdb "$DB" --xdc "$B/top.xdc" \
+		--json "$B/top.json" --pack-only --write "$B/packed_$name.json" $args >"$B/pack_$name.log" 2>&1 || st=$?
+	echo "$(date -Is) pack $name ($bin sha256 $(sha256sum "$bin" | cut -c1-16)…, args '$args'): exit $st, wall $(($(date +%s) - t0)) s" |
+		tee -a "$B/runs.txt"
+	wait_mem
+	nice -n 19 python3 rtl/h264/eval/lut_sites.py "$B/packed_$name.json" >"$B/lut_sites_$name.txt" || true
+	{
+		echo "== $name: $bin $args (exit $st)"
+		grep -E "LUT positions|Fed .* bypass|ERROR" "$B/pack_$name.log" || true
+		grep -A80 "Device utilisation" "$B/pack_$name.log" | grep -E "^Info:\s+(SLICE_LUTX|SLICE_FFX|CARRY4|RAMB..E1|DSP48E1|MMCME2_ADV|BUFGCTRL|PS7):" || true
+		grep -iE "sites|bound" "$B/lut_sites_$name.txt" || true
+	} | tee -a "$B/summary.txt"
+	rm -f "$B/packed_$name.json"	# ~100 MB each; rerun with STAGE=pack to remake
+done

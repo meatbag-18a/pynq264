@@ -223,3 +223,60 @@ it would hook in.
   PTS registers (pump locks to audio blocks today).
 - Scene-cut guard prior at low bitrates (old_town 82–96 % at 20 Mb/s with the default
   delay); `qp_min` default 10 (at 240 Mb/s easy content pads at QP 10).
+
+## Area: combined design (closure plan step 4)
+
+`rtl/top/mode_a_draft_top.v`: everything `hdmi_capture_top` has (passthrough,
+audio, EDID proxy, PS7 capture), unchanged, plus `h264_core` (rtl/h264 at
+`b610d7d`) driven like `h264_core_timing_top.v` (LFSR inputs, outputs
+XOR-reduced to two PMOD pins) on its own clock: a third MMCM from sysclk,
+71.67 MHz, reset synchroniser on its lock. For area only: synth
+(`synth_xilinx -flatten -abc9`) and nextpnr `--pack-only`, no placement.
+Rerun: `rtl/top/area.sh` (rtl/top/README.md).
+
+nextpnr variants: `.orig` = openXC7 12b4fb4; fork = `dce200b` (T2 carry DI
+bypass + T1 position count, vendor/nextpnr.md); `fit` = fork with
+`-o carry-di-bypass=fit`. Device xc7z020: 53,200 LUT positions.
+
+| | `.orig` | fork | fork, `fit` |
+|---|---|---|---|
+| SLICE_LUTX cells (utilisation line) | 64,737 (121 %) | 49,968 (93 %) | 62,445 (117 %) |
+| T1 lower bound on LUT positions | (not reported) | 28,199 (53 %): 6,429 whole + 43,539 pairable | 34,437 (64 %): 6,429 whole + 56,016 pairable |
+| `lut_sites.py` upper bound | 47,944 (90.1 %) | 46,719 (87.8 %) | 46,719 (87.8 %) |
+| Carry DIs on the bypass pin | 0 | 13,544 | 1,067 |
+| FF | 34,839 (33 %) | same | same |
+| CARRY4 | 4,008 (30 %) | same | same |
+| BRAM | 58 RAMB36 + 6 RAMB18 = 61 of 140 (44 %) | same | same |
+| DSP48E1 | 25 of 220 (11 %) | same | same |
+| MMCME2_ADV | 3 of 4 | same | same |
+| BUFGCTRL | 9 of 32 | same | same |
+
+- `fit` keeps the DI feed-throughs as LUT cells in the 5LUT of the carry's
+  own position: more cells, the same number of positions.
+- The lower bound is loose: most LUT2–5 count as pairable, but a pair must
+  read ≤ 5 distinct nets. On the core alone the bound is 36 % against ~60 %
+  placed (run 2: 32,214 positions, upper bound then 34,491).
+  `lut_sites.py`'s upper bound has tracked placement closely (93 % of it in
+  run 2), so the combined design should place at **~80–88 % of the LUT
+  positions**.
+
+Where the area goes (fork binary, upper bound):
+
+| | SLICE_LUTX cells | LUT positions (upper bound) | FF | CARRY4 | BRAM36 eq. | DSP |
+|---|---|---|---|---|---|---|
+| `hdmi_capture_top` alone | 14,439 (`.orig`: 17,553) | 13,774 (25.9 %) | 12,907 | 1,003 | 4.5 | 0 |
+| core + harness (difference) | ~35,500 | ~32,900 (~62 %) | ~21,900 | 3,005 | 56.5 | 25 |
+| combined | 49,968 | 46,719 (87.8 %) | 34,839 | 4,008 | 61 | 25 |
+
+The core (run 4 netlist alone: 34,936 cells, upper bound 32,388) is about
+70 % of the LUT area. Neither half was changed for this measurement.
+
+Notes:
+- With `.orig` (and the fork before T1) nextpnr does **not** refuse this
+  design: on an xc7z020, which has the whole die, `check_part_limits` had
+  no LUT check at all (`part_limits` is set only for parts on a bigger die).
+  The 121 % was the utilisation line only. Since `dce200b` the check runs
+  on every part, on the lower bound.
+- The two sysclk MMCMs (`msys` and the core's `mcore`) share the sysclk
+  pin; the packer put them at X178Y147 and X178Y43. Not checked through
+  placement.

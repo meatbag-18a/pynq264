@@ -1888,6 +1888,13 @@ Iterations took ~5–10 min each on the loaded VM.
   - T1 (site counting) is therefore a prerequisite for Phase 7, and the
     combined design is denser than the core alone. Closure has to be
     shown on the combined design, not only on the core.
+  - Update (closure plan step 4, 2026-12-11): T1 is done (fork
+    `dce200b`). The stock tool did not in fact refuse by count on an
+    xc7z020: it has no LUT check for a whole-die part, the >100 % was the
+    utilisation line only. Measured on a combined draft top (pack only):
+    49,968 cells with the fork, LUT positions between 28,199 (53 %, lower
+    bound) and 46,719 (87.8 %, `lut_sites.py`), the core ~70 % of it.
+    Details: docs/phases/07-results.md, "Area: combined design".
 
 ### Open
 

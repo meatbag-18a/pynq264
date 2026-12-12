@@ -214,15 +214,15 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   Workaround: press BTN2 once after a cold start.
 
 ### Later TODOs (tooling)
-- **nextpnr: count LUT sites, not cells (T1).** The himbaechel xilinx
-  `check_part_limits`/utilisation report counts every SLICE_LUTX cell, but
-  the limit is the 53,200 6-LUT positions, so cells sharing a site (carry
-  DI feed-throughs in the 5LUT half, the second RAMD32 of a LUT-RAM pair)
-  count twice. The H.264 core shows 93 % cells for ~67 % sites
-  (docs/phases/06b-results.md, step 8). Once mode A and the platform are
-  combined the tool would refuse a design that fits in silicon. ~30–50
-  lines in `part_resources.cc` and the report; goes in the nextpnr fork
-  (2026-12-11, user).
+- **nextpnr: count LUT sites, not cells (T1). Done** (fork commit
+  `dce200b`, pinned; vendor/nextpnr.md). `check_part_limits` now refuses
+  only when a lower bound on LUT positions (cells that need a whole
+  position + half the pairable ones) exceeds the part; after packing and
+  after placement the log prints the position counts. Finding: for the
+  xc7z020 (whole die) the old code has no LUT check at all (from the
+  source; not run through placement); the >100 % figure was the
+  utilisation line only. Combined-design numbers:
+  docs/phases/07-results.md, "Area: combined design".
 
 ### Later TODOs (timing: from the ~72 MHz group-average target to 91 MHz per frame)
 Phase 6b closes at the group-average clock (≈ 72 MHz). Reaching the
