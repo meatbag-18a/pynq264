@@ -46,7 +46,8 @@
 //
 // BUG (broken variants for the bench self-test): 1 no overwrite rule,
 // 2 win_ok while the tile whose first user is the next MB is missing, 3 word rotation wrong when word mod 3 = 2,
-// 4 tile valid at its first beat, 5 one fanout copy of the byte rotation (row bank 2, word 1) wrong.
+// 4 tile valid at its first beat, 5 one fanout copy of the byte rotation (row bank 2, word 1) wrong,
+// 6 one copy of ly_tag_out[1:0] in ly_tag_rep wrong.
 `timescale 1ps / 1ps
 module p_refwin #(
     parameter TW      = 8,
@@ -85,6 +86,7 @@ module p_refwin #(
     output reg         ly_valid,
     output reg [511:0] ly_data,        // sample 16 r + c at [8 (16 r + c) +: 8]
     output reg [TW-1:0] ly_tag_out,
+    output     [7:0]   ly_tag_rep,      // 4 copies of ly_tag_out[1:0] (fanout: p_me's current-MB banks)
     // chroma read: 8 px of one line
     input              c_req,
     input              c_comp,         // 0 Cb, 1 Cr
@@ -442,6 +444,9 @@ module p_refwin #(
         ly_valid <= !rst && lv[5];
         ly_tag_out <= lt[5];
     end
+    wire [7:0]  ly_tag_rep_i;
+    p_refwin_rep #(.W(2), .N(4)) u_ltrep (.clk(clk), .d(lt[5][1:0]), .q(ly_tag_rep_i));
+    assign ly_tag_rep = ly_tag_rep_i ^ ((BUG == 6) ? 8'h04 : 8'h00);
 
     // ================================================================ chroma read
     reg         c0_v, c0_cr;

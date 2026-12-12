@@ -61,7 +61,7 @@ module p_s1_tb #(
     wire         ly_req, ly_valid, c_req, c_comp, c_valid;
     wire [10:0]  ly_x, ly_y;
     wire [9:0]   c_x, c_y;
-    wire [7:0]   ly_tag, ly_tag_out, c_tag, c_tag_out;
+    wire [7:0]   ly_tag, ly_tag_out, ly_tag_rep, c_tag, c_tag_out;
     wire [511:0] ly_data;
     wire [63:0]  c_data;
     wire         sv, sov;
@@ -72,14 +72,14 @@ module p_s1_tb #(
 
     p_s1 #(.NCOL(256), .MVP_BUG(MVP_BUG), .ME_BUG(ME_BUG), .DEC_BUG(DEC_BUG), .MC_BUG(MC_BUG)) u_s1 (
         .clk(clk), .rst(rst), .frm_start(frm_start), .frm_p(frm_p), .mb_width(mb_width), .mb_height(mb_height),
-        .qp(qp), .cur_we(cur_we), .cur_row(cur_row), .cur_data(cur_data),
+        .qp(qp), .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep({4{cur_row[3:2]}}), .cur_data(cur_data),
         .mb_go(mb_go), .mb_x(mb_x), .mb_y(mb_y), .busy(busy),
         .ic_valid(ic_valid), .ic_cost4(ic_cost4), .ic_cost16(ic_cost16), .ic_i16mode(ic_i16mode),
         .d_valid(d_valid), .d_ready(d_ready), .d_inter(d_inter), .d_forced(d_forced), .d_skip(d_skip),
         .d_mvx(d_mvx), .d_mvy(d_mvy), .d_mvdx(d_mvdx), .d_mvdy(d_mvdy), .d_slot(d_slot),
         .win_ok(win_ok), .s1_done(s1_done),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag),
-        .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out),
+        .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
         .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out),
         .sad_valid(sv), .sad_a(sa), .sad_b(sb), .sad_tag(st),
@@ -92,7 +92,8 @@ module p_s1_tb #(
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
         .rd_req_len(rd_req_len), .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag), .ly_valid(ly_valid), .ly_data(ly_data),
-        .ly_tag_out(ly_tag_out), .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
+        .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
+        .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out));
 
     s1_sad64 u_sad (

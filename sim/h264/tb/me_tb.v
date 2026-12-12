@@ -56,12 +56,12 @@ module me_tb #(
 
     p_me #(.BUG(BUG)) u_me (
         .clk(clk), .rst(rst), .mb_width(mb_width), .mb_height(mb_height), .qp(qp),
-        .cur_we(cur_we), .cur_row(cur_row), .cur_data(cur_data),
+        .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep({4{cur_row[3:2]}}), .cur_data(cur_data),
         .go(go), .busy(busy), .mb_x(mb_x), .mb_y(mb_y), .mvp_x(mvp_x), .mvp_y(mvp_y),
         .skip_x(skip_x), .skip_y(skip_y), .nb_inter(nb_inter), .nb_mvx(nb_mvx), .nb_mvy(nb_mvy),
         .col_inter(col_inter), .col_mvx(col_mvx), .col_mvy(col_mvy),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag),
-        .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out),
+        .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep({4{ly_tag_out[1:0]}}),
         .sad_valid(sv), .sad_a(sa), .sad_b(sb), .sad_tag(st),
         .sad_out_valid(sov), .sad_total(stot), .sad_out_tag(sot),
         .done(done), .best_mvx(best_mvx), .best_mvy(best_mvy), .best_cost(best_cost),

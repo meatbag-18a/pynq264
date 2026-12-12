@@ -25,7 +25,7 @@
 `timescale 1ps / 1ps
 module p_mc #(
     parameter MVW = 12,
-    parameter BUG = 0               // 1: chroma MV not halved (luma scale)
+    parameter BUG = 0               // 1: chroma MV not halved (luma scale), 2: see sl_c
 ) (
     input              clk,
     input              rst,
@@ -132,7 +132,22 @@ module p_mc #(
     reg  [127:0] lq, cq;
     reg         psel;               // pb_data: luma (lq) / chroma (cq)
     assign pb_data = psel ? lq : cq;
-    wire [3:0]  ca = {sl, c_tag_out[2:0]};
+    // sl for the chroma write address, one copy per memory (Cb, Cr): FDRE
+    // copies in synthesis (yosys merges identical inferred flops), loaded
+    // with sl (closure plan A4). BUG 2 (bench self-test): the Cr copy is
+    // inverted.
+    wire        sl_ld = !rst && !act && go;
+    wire [1:0]  sl_c;               // [0] Cb, [1] Cr
+`ifdef SYNTHESIS
+    FDRE #(.INIT(1'b0)) u_slb (.C(clk), .CE(sl_ld), .R(1'b0), .D(slot), .Q(sl_c[0]));
+    FDRE #(.INIT(1'b0)) u_slr (.C(clk), .CE(sl_ld), .R(1'b0), .D(slot), .Q(sl_c[1]));
+`else
+    reg  [1:0]  sl_r;
+    always @(posedge clk) if (sl_ld) sl_r <= {2{slot}};
+    assign sl_c = sl_r ^ ((BUG == 2) ? 2'b10 : 2'b00);
+`endif
+    wire [3:0]  ca_b = {sl_c[0], c_tag_out[2:0]};
+    wire [3:0]  ca_r = {sl_c[1], c_tag_out[2:0]};
     wire [3:0]  cra = {pb_slot, pb_row[2:0]};
     reg  [63:0] mcb [0:15], mcr [0:15];
     always @(posedge clk) begin
@@ -143,8 +158,8 @@ module p_mc #(
         end
         if (rst) lw_r <= 2'd0;
         else if (lw_en) lw_r <= lw_rn + 2'd1;
-        if (c_valid && !c_tag_out[3]) mcb[ca] <= c_data;
-        if (c_valid && c_tag_out[3]) mcr[ca] <= c_data;
+        if (c_valid && !c_tag_out[3]) mcb[ca_b] <= c_data;
+        if (c_valid && c_tag_out[3]) mcr[ca_r] <= c_data;
     end
     always @(posedge clk) begin
         if (pb_rd) begin

@@ -344,20 +344,25 @@ module h264_core #(
     wire [11:0] p_mvx, p_mvy, p_mvdx, p_mvdy;
     wire        s1_pop = s1a_v && s1_sp_ready;
     reg  [4:0]  s1_row;             // row of the current MB s1_intra takes next
+    // s1_row[3:2], four copies: the write address of p_me's four current-MB
+    // banks (fanout, closure plan A4)
+    wire [7:0]  s1_row_rep;
+    wire [7:0]  ly_tag_rep;
     reg         p_go;
     reg  [6:0]  p_mx, p_my;         // MB of the next p_go
     reg         m_valid_q;
     wire        ic_valid = m_valid && !m_valid_q;   // s1_intra's record (and costs) just came out
     reg         p_fstart;
+    wire [4:0]  s1_row_n = (prst || go) ? 5'd0 : !s1_pop ? s1_row : (s1_row == 5'd23) ? 5'd0 : s1_row + 1'b1;
+    p_refwin_rep #(.W(2), .N(4)) u_s1rrep (.clk(clk), .d(s1_row_n[3:2]), .q(s1_row_rep));
     always @(posedge clk) begin
         p_go <= !prst && s1_pop && s1_row == 5'd15;
         m_valid_q <= !prst && m_valid;
         p_fstart <= s3_start;
+        s1_row <= s1_row_n;
         if (prst || go) begin
-            s1_row <= 5'd0;
             p_mx <= 7'd0; p_my <= 7'd0;
         end else begin
-            if (s1_pop) s1_row <= (s1_row == 5'd23) ? 5'd0 : s1_row + 1'b1;
             if (p_go) begin
                 p_mx <= (p_mx == r_w - 1'b1) ? 7'd0 : p_mx + 1'b1;
                 if (p_mx == r_w - 1'b1) p_my <= p_my + 1'b1;
@@ -380,14 +385,14 @@ module h264_core #(
     wire [127:0] pb_data;
     p_s1 u_p (
         .clk(clk), .rst(prst), .frm_start(p_fstart), .frm_p(r_p), .mb_width(r_w), .mb_height(r_h), .qp(r_qp),
-        .cur_we(s1_pop && s1_row < 5'd16), .cur_row(s1_row[3:0]), .cur_data(s1a_data),
+        .cur_we(s1_pop && s1_row < 5'd16), .cur_row(s1_row[3:0]), .cur_row_rep(s1_row_rep), .cur_data(s1a_data),
         .mb_go(p_go), .mb_x(p_mx), .mb_y(p_my), .busy(),
         .ic_valid(ic_valid), .ic_cost4(m_cost4), .ic_cost16(m_cost16), .ic_i16mode(m_i16m),
         .d_valid(p_valid), .d_ready(p_ready), .d_inter(p_inter), .d_forced(p_forced), .d_skip(p_skip),
         .d_mvx(p_mvx), .d_mvy(p_mvy), .d_mvdx(p_mvdx), .d_mvdy(p_mvdy), .d_slot(p_slot),
         .win_ok(win_ok), .s1_done(s1_done),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag),
-        .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out),
+        .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
         .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out),
         .sad_valid(psad_v), .sad_a(psad_a), .sad_b(psad_b), .sad_tag(psad_t),
@@ -403,7 +408,8 @@ module h264_core #(
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
         .rd_req_len(rd_req_len), .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag), .ly_valid(ly_valid), .ly_data(ly_data),
-        .ly_tag_out(ly_tag_out), .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
+        .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
+        .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out));
 
     // record S1 -> S2, pushed into the S3 record FIFO in the same transfer;

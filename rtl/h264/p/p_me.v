@@ -37,7 +37,7 @@ module p_me #(
     parameter MVW = 12,
     parameter RX  = 32,
     parameter RY  = 16,
-    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped
+    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped, 5: see the current MB
 ) (
     input              clk,
     input              rst,
@@ -47,6 +47,7 @@ module p_me #(
     // current MB luma, row r (sample x at [8x +: 8])
     input              cur_we,
     input      [3:0]   cur_row,
+    input      [7:0]   cur_row_rep,     // 4 copies of cur_row[3:2]: copy b at [2b +: 2] (bank b's write address)
     input      [127:0] cur_data,
     // MB start
     input              go,
@@ -71,6 +72,7 @@ module p_me #(
     input              ly_valid,
     input      [511:0] ly_data,
     input      [7:0]   ly_tag_out,
+    input      [7:0]   ly_tag_rep,      // 4 copies of ly_tag_out[1:0]: copy b at [2b +: 2] (bank b's read address)
     // SAD unit
     output reg         sad_valid,
     output reg [511:0] sad_a,
@@ -158,8 +160,22 @@ module p_me #(
     endfunction
 
     // ---------------------------------------------------------------- current MB
-    reg  [127:0] cur [0:15];
-    always @(posedge clk) if (cur_we) cur[cur_row] <= cur_data;
+    // Rows 4g + b in bank b (4 words x 128 bit, LUT-RAM), word g: a window
+    // reads word g = ly_tag_out[1:0] of every bank. Each bank has its own
+    // copy of both addresses (closure plan A4: as one 16-word memory with
+    // four read ports, cur_row and ly_tag_out[1:0] went to all 88 RAM32M).
+    // BUG 5 (bench self-test): bank 2 is read with the wrong address copy.
+    wire [127:0] cur_q [0:3];
+    genvar gb;
+    generate
+        for (gb = 0; gb < 4; gb = gb + 1) begin : cb
+            reg  [127:0] m [0:3];
+            wire [1:0] ra = ly_tag_rep[2 * gb +: 2] ^ ((BUG == 5 && gb == 2) ? 2'd1 : 2'd0);
+            always @(posedge clk)
+                if (cur_we && cur_row[1:0] == gb) m[cur_row_rep[2 * gb +: 2]] <= cur_data;
+            assign cur_q[gb] = m[ra];
+        end
+    endgenerate
 
     // ---------------------------------------------------------------- MB registers
     localparam P_IDLE = 3'd0, P_C1 = 3'd1, P_C2 = 3'd2, P_C3 = 3'd3, P_CAND = 3'd4, P_RW = 3'd5,
@@ -354,8 +370,7 @@ module p_me #(
         sad_valid <= !rst && ly_valid;
         sad_b <= ly_data;
         sad_tag <= ly_tag_out;
-        sad_a <= {cur[{ly_tag_out[1:0], 2'd3}], cur[{ly_tag_out[1:0], 2'd2}],
-                  cur[{ly_tag_out[1:0], 2'd1}], cur[{ly_tag_out[1:0], 2'd0}]};
+        sad_a <= {cur_q[3], cur_q[2], cur_q[1], cur_q[0]};
     end
 
     // ---------------------------------------------------------------- results

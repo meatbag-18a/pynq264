@@ -45,6 +45,7 @@ module p_s1 #(
     // current MB luma
     input              cur_we,
     input      [3:0]   cur_row,
+    input      [7:0]   cur_row_rep,     // 4 copies of cur_row[3:2] (p_me's current-MB banks)
     input      [127:0] cur_data,
     // MB
     input              mb_go,
@@ -77,6 +78,7 @@ module p_s1 #(
     input              ly_valid,
     input      [511:0] ly_data,
     input      [7:0]   ly_tag_out,
+    input      [7:0]   ly_tag_rep,      // 4 copies of ly_tag_out[1:0] (p_me's current-MB banks)
     output             c_req,
     output             c_comp,
     output     [9:0]   c_x,
@@ -137,12 +139,12 @@ module p_s1 #(
     reg         mc_ph;              // luma port owned by the MC
     p_me #(.MVW(MVW), .BUG(ME_BUG)) u_me (
         .clk(clk), .rst(rst), .mb_width(mb_width), .mb_height(mb_height), .qp(fqp),
-        .cur_we(cur_we), .cur_row(cur_row), .cur_data(cur_data),
+        .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep(cur_row_rep), .cur_data(cur_data),
         .go(me_go), .busy(), .mb_x(cx), .mb_y(cy), .mvp_x(mvp_x), .mvp_y(mvp_y), .skip_x(skip_x),
         .skip_y(skip_y), .nb_inter(nb_inter), .nb_mvx(nb_mvx), .nb_mvy(nb_mvy),
         .col_inter(col_inter), .col_mvx(col_mvx), .col_mvy(col_mvy),
         .ly_req(me_ly_req), .ly_x(me_ly_x), .ly_y(me_ly_y), .ly_tag(me_ly_tag),
-        .ly_valid(ly_valid && !mc_ph), .ly_data(ly_data), .ly_tag_out(ly_tag_out),
+        .ly_valid(ly_valid && !mc_ph), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
         .sad_valid(sad_valid), .sad_a(sad_a), .sad_b(sad_b), .sad_tag(sad_tag),
         .sad_out_valid(sad_out_valid), .sad_total(sad_total), .sad_out_tag(sad_out_tag),
         .done(me_done), .best_mvx(best_mvx), .best_mvy(best_mvy), .best_cost(best_cost),
