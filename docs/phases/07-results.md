@@ -298,3 +298,183 @@ Notes:
 - The two sysclk MMCMs (`msys` and the core's `mcore`) share the sysclk
   pin; the packer put them at X178Y147 and X178Y43. Not checked through
   placement.
+
+## Carry chains (closure plan step 4)
+
+Goal: fewer LUT positions taken by carry chains, without changing function.
+Netlists:
+- the combined mode A netlist `build/mode_a_draft/top.json` (rtl/h264
+  `b610d7d` + capture HEAD);
+- for the core alone, `build/handoff/run4/inputs/top.json`.
+
+Tools are in `rtl/h264/eval/carry/` (README); outputs are in `build/carry/`.
+
+### Where the carry chains come from
+
+`carry_map.py` on the yosys netlist finds 3,818 CARRY4s in 1,382 chains, which
+is 15,272 positions. nextpnr makes 4,008 CARRY4s of them; the extra ones come
+from feed-out positions and from chains split at a mid-chain CO.
+
+| positions | count | |
+|---|---:|---|
+| live | 13,405 | an O or CO is read, here or higher up the chain |
+| **dead** | **1,867** | above the last read output; 1,805 of them have S = DI = 0, from yosys padding every `$alu` to a multiple of 4 |
+| live S: real logic (LUT2–6) | 8,722 | |
+| live S: from a flip-flop | 3,064 | operand bit constant: counters, `x + k` |
+| live S: constant | 501 | mostly the top bit of `{0,a} + {0,b}`, i.e. O = the carry-out |
+| live S: inverter / other chain / DSP | 792 / 218 / 109 | |
+| feed-out positions added by nextpnr | 60 | a compare's CO leaves through a `$feed$zero` XORCY; 57 of them add a whole CARRY4 |
+
+Before this work, nextpnr gave every dead position a GND feed-through LUT1 on
+S. Those 1,867 positions are about a quarter of the 6,878 "LUT1 on S" cells.
+
+By domain and kind (positions, incl. dead and feed-out). `k` means one
+operand is constant. maccmap chains (multi-operand sums, no `src`) are named
+after a net they drive.
+
+| | chains | positions | dead |
+|---|---:|---:|---:|
+| core add | 834 | 9,728 | 1,293 |
+| core addk / cmp | 165 / 39 | 1,332 / 223 | 247 |
+| capture addk (counters) | 194 | 2,309 | 150 |
+| capture add / cmp | 92 | 1,048 | 84 |
+| unattributed maccmap | 58 | 692 | 93 |
+
+Top files:
+
+| file | positions |
+|---|---:|
+| `s1_sad64.v` (×2 instances, `u_s1.u_sad`, `u_psad`) | 2,816 (+384 maccmap) |
+| `s2_inv.v` | 1,328 |
+| `s1_intra.v` | 1,003 |
+| `s2_ipred.v` | 948 |
+| `cap_audio.v` | 680 |
+| `s2_fwd.v` | 680 |
+| `p_me.v` | 500 |
+| `rx_lane_align.v` | 480 |
+
+Top lines:
+
+| line | positions | note |
+|---|---:|---|
+| `s1_sad64.v:46` `df = {0,a} - {0,b}` | 1,536 | 128 × 9 bits, 384 dead |
+| `s1_sad64.v:47` `(df ^ {8{s}}) + s` | 1,024 | the conditional negate of \|a−b\| |
+| `s2_inv.v:329` `pred + rr` | 320 | |
+| `s2_fwd.v:135` | 256 | |
+| `s1_intra.v:453` `pacc` | 256 | |
+| `rx_lane_align.v:86` `tok + 1` | 240 | 30 × 8-bit counters |
+
+Short chains are common: 284 chains have a live width ≤ 4, and 487 ≤ 8.
+
+### Change 1: nextpnr `-o carry-trim=on` (fork `9935c3f`, off by default)
+
+The packer drops the positions above the last read output of each chain. The
+CARRY4 keeps its bel. The dropped S/DI pins stay unconnected, so the LUTs of
+those positions are free; the O6 there still drives the unused S. The 7–12
+LUTs that fed only dropped pins are removed too. No FASM change was needed.
+Function is unchanged by construction: nothing reads the dropped outputs.
+
+| `--pack-only` | fork default | `carry-trim=on` | Δ |
+|---|---:|---:|---:|
+| combined: `lut_sites.py` upper bound | 46,719 (87.8 %) | **44,861 (84.3 %)** | −1,858 |
+| combined: T1 lower bound | 28,199 (53 %) | 27,269 (51 %) | −930 |
+| combined: carry positions / CARRY4 | 15,462 / 4,008 | 13,600 / 3,986 | −1,862 / −22 |
+| combined: SLICE_LUTX cells | 49,968 | 48,109 | −1,859 |
+| core alone (run 4): upper bound | 32,388 (60.9 %) | 30,877 (58.0 %) | −1,511 |
+| core alone: T1 lower bound | 19,643 | 18,887 | −756 |
+
+Timing: no path changes. The dropped positions are above every read output,
+and the yosys netlist is the same.
+
+Verification:
+- `rtl/h264/eval/carry_test/run.sh` with `NEXTPNR_ARGS="-o carry-trim=on"`,
+  on the test design with a new `nar` unit (six 5-bit adders, 3 dead
+  positions each):
+  - 19 positions dropped;
+  - `check_carry_di.py` OK (it now accepts unconnected S/DI on dead
+    positions only);
+  - bit2fasm round trip identical (carry mux features and whole frames);
+  - the iverilog bench passes.
+- `freed_luts.py`: 21 of the 22 unconnected positions hold other logic in
+  their 6LUT and/or 5LUT after placement. The board test therefore covers
+  the real case.
+- **Board check pending** (user):
+  `build/carry/carry_test_trim/carry_test_top.bit`. Same procedure as T2
+  (docs/phases/06b-results.md step 8):
+  - LD1 stays on and LD2 off;
+  - holding BTN0 lights LD2;
+  - BTN1 clears it.
+
+  After it passes, make `on` the default or pass it in the P&R scripts.
+
+### Placement: not measured
+
+One placement-only run of the combined design was tried. It used fork
+`9935c3f` with default options (carry-trim off), `--no-route --freq 71.67
+--seed 1 --placer-heap-beta 0.5`, and `build/mode_a_draft/top.xdc`.
+- It did **not get through HeAP's first main iteration in 45 min**: 91 % CPU,
+  1.1 GB, no log line after "Running main analytical placer, max placement
+  attempts per cell = 996454082".
+- For comparison, run 4's first iteration on the core alone took 2–4 min.
+- It was killed. The combined design is not placed again on the VM, so the
+  saving above is pack-only.
+- The upper bound has tracked placement within ~7 % on the core (run 2).
+
+### Rejected: yosys mapping of small `$alu` to LUTs
+
+`small_alu_map.v` is a techmap rule run before `synth_xilinx`'s `fine` step.
+`equiv_opt -assert` passed on `small_alu_eq.v` (add, sub, signed and unsigned
+compares, constants, carry-in).
+
+Cost per module, as CARRY4 × 4 + LUT cells:
+
+| | `rx_lane_align` | `p_recwr` | `h264_mbwriter` |
+|---|---:|---:|---:|
+| as is | 1,168 | 513 | 1,727 |
+| const-only, ≤ 4 bits | 1,169 | – | 1,727 |
+| const-only, ≤ 6 bits | 1,196 | 463 | 1,697 |
+| const-only, ≤ 8 bits | 1,263 | – | – |
+| any, ≤ 4 bits | – | – | 1,684 |
+| any, ≤ 8 bits | 1,946 cells, 5 CARRY4 | – | – |
+
+- abc9's LUT counters and adders cost about as many LUTs as the carry
+  positions they replace.
+- Once carry-trim removes the dead positions, the remaining gain is ≈ 0.
+- Compares with constants already go to LUTs (`cmp2lut`): only 2 such chains
+  are left.
+- No full synth was run.
+
+### Packer ideas, not implemented
+
+- **Absorbing S logic.** Little is left to absorb. abc9 already folds the
+  operand XOR into the S LUT. The remaining LUT1s on S are flip-flop outputs
+  (3,064), inverters (792, which are the S LUT themselves), constants and
+  other chains' outputs.
+- **The free O5 half.** The slice check (`xilinx_place.cc`) already lets an
+  unrelated ≤ 5-input LUT into a carry position's 5LUT when DI does not use
+  it and the OUTMUX is free. The placer does this: see the carry test.
+  Nothing to add.
+- **CO straight out via `[A-D]OUTMUX.CY`**, instead of a `$feed$zero` position
+  or an O = CO bit (S = 0).
+  - It would save up to ~60 feed-out positions and 57 CARRY4s, plus ≤ 501
+    top-bit positions and the chain re-roots at 130 mid-chain COs.
+  - The slice check already models CO claims on the OUTMUX. But a CO shares
+    that mux with the position's O, so it is only safe where O is unread.
+  - That is a new routing path: it needs its own board test.
+  - Estimate: 100–600 positions.
+
+### RTL candidates (not edited: rtl/h264, rtl/hdmi and rtl/ps7 are being changed by others)
+
+| candidate | estimated saving (positions) |
+|---|---:|
+| `s1_sad64.v:47` (both SAD instances): drop the `+ df[8]` adder. Feed `df ^ sign` into the `qs` adders (the XOR folds into their S LUTs) and add the 64 sign bits once, as a popcount, at the end of the SAD tree. Same result. | ~950 |
+| `s1_sad64.v:46`: the 9th bit is only the borrow. With a CO-out packer it would be free; in RTL, `a < b` shares the chain anyway. | 128 |
+| `rx_lane_align.v:86`: 30 × 8-bit `tok` counters (one per tap offset?). Share one counter if they always count together. | ~200 |
+| `hdmi_rx_core.v:82,84`: six 32-bit error counters. 16-bit saturating counters would do. | ~96 |
+| `hdmi_pkt_parse.v:84`, `hdmi_pkt_ecc.v:73`: 16-bit saturating counters. Narrower ones, if the PS reads them often enough. | ~100 |
+| `p_me.v:134` clip (24 chains + 24 feed-outs) and `s2_inv.v:330` clip to 0..255: the bounds are sign/range tests, which can be written as bit tests | ~150 |
+| `h264_mbwriter.v:134` `{0,a}+{0,b}+1`, 24 × 6 bits: only the carry-out is used? Check, then a compare instead | ≤ 144 |
+
+Together with carry-trim, these would bring the upper bound to about
+80–81 % of the LUT positions. That is still dense for router2, so the
+capture-side area audit and core restructuring are still needed.
