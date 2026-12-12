@@ -799,4 +799,90 @@ identical.
   06b-results. Moving the lengths one stage further up would put them behind the
   suffixLength chain, which is already at 10.
 
+### A2/A3: soft placement regions and a LUT density target (fork 0a56d91, 95024cd)
+
+Options, method and per-commit checks: `vendor/nextpnr.md`. Scratch files:
+`build/tmp_a23/` (not in git).
+
+**A2, `-o region=<prefix>:x0,y0,x1,y1`** (repeatable; `<prefix>:none` exempts; the
+longest prefix wins). The prefix's CLB, BRAM and DSP cells get a `Region` constraint;
+nothing is exclusive.
+
+- **Matching on the combined CP14 netlist** (`-o region=b.:128,0,183,103
+  -o region=b.aud.cap.:none`, stopped before placing; `region_check.py` against
+  `hier_labels.py` on CP14's placement):
+  - 72,441 of 72,477 cells labelled: 7,757 by name, 26,980 by a net they drive,
+    37,703 by their neighbours (4 rounds);
+  - 14,481 cells are `b.` in both labellings, 11 only in the reference, 5 only in the
+    fork. LUT positions of the `b.` cells in CP14's placement: fork 6,502, reference
+    6,504;
+  - `b.` without `b.aud.cap`: 11,751 cells, 11,658 constrained (6,703 LUT cells, 4,388
+    flip-flops, 496 CARRY4, 68 muxes, 3 block RAMs), 63 already placed, 30 pads left
+    free; they need 3,941 to 6,703 LUT positions and the rectangle has 13,600;
+  - `b.aud.cap`: 2,735 cells, 1,189 LUT positions. All its flip-flops are on `clk_rd`
+    (FCLK0), and it holds the PS7.
+- **Capture alone** (`cap_modea_top`, `build/cap_cut/area/final_cap_modea_top/flat.json`,
+  `--freq 100`, placement only, seed 1; 8,294 LUT cells):
+
+  | after placement | no region | `b.` in x 128–183, y 0–103 | the same, `b.aud.cap.:none` | region + `-o lut-density=0.70` |
+  |---|---:|---:|---:|---:|
+  | `clk_px` (148.5) | 149.12 | 183.99 | 166.50 | 198.65 |
+  | `clk_sys` (125) | 154.61 | 141.94 | 137.97 | 162.87 |
+  | `clk_rd` (100) | 137.21 | 132.87 | 128.39 | 134.25 |
+  | `tclk_g` (148.5) | 469.70 | 529.66 | 473.93 | 590.32 |
+  | LUT positions | 6,854 | 6,708 | 6,842 | 6,971 |
+  | HeAP time on the VM | 142 s | 584 s | 215 s | 147 s |
+
+  - With the region, all 14,537 constrained cells are inside the rectangle (the log's
+    own count and `region_check.py` on the placed JSON agree); the 100 others are
+    pads and cells that already had a bel.
+  - The region alone lifts `clk_px` by 23 % and costs `clk_sys` 8 % and `clk_rd` 3 %;
+    all stay above their targets. "No worse than without the region" therefore holds
+    for `clk_px` only, unless the density target is on as well (last column: better
+    than no region on every clock but `clk_rd`, −2 %).
+  - Exempting `b.aud.cap` was worse on every clock than keeping it in the region.
+    So the host package keeps all of `b.` in the region, and one extra job (D70X)
+    tries the exemption on the combined design.
+  - The 158.8 / 129.0 MHz in the plan are routed figures of another top
+    (`hdmi_capture_top`); these runs were not routed.
+
+**A3, `-o lut-density=F`**: the spreader fills at most the fraction F of the LUT
+positions of a tile (see `vendor/nextpnr.md` for how cells are turned into positions).
+
+- **Capture alone in its region**, LUT occupancy of the 8×8-tile bins that are at
+  least 25 % full:
+
+  | | bins | mean | median | above 80 % | above 90 % | max |
+  |---|---:|---:|---:|---:|---:|---:|
+  | region only | 54 | 79 % | 91 % | 33 | 27 | 100 % |
+  | region + `-o lut-density=0.70` | 68 | 67 % | 65 % | 16 | 4 | 97 % |
+
+  - The target holds on average, not per bin: it steers the spreader, and the
+    legaliser and carry chains (whose LUTs move with their CARRY4) still make dense
+    spots. "No bin above ~80 %" is **not** met on this design.
+  - The refinement (SA) does not undo the spreading: a run without it gave nearly the
+    same map (a first version; 17 against 15 bins above 90 %).
+  - A first version scaled only the capacity left after the carry LUTs of a tile; it
+    left 15 bins above 90 %. The committed one subtracts them from the tile's target.
+- **Core alone on the VM: no result.** A run of Run 4's netlist at 0.72 (first
+  version of the capacity) was stopped after 13 HeAP iterations and 40 minutes, at
+  the user's decision to keep long placements off the VM. What its log shows:
+  - iterations took 44–377 s (the first 604 s), against 97–485 s for the fork binary
+    without the option on the VM (`build/h264/pnr_core_t2/pnr.log`): the option does
+    not slow an iteration;
+  - legal wirelength was still falling: 1.56M at iteration 13, against the 0.5
+    baseline's best of 1.76M (iteration 6 of 11, `cp12f`). HeAP stops after five
+    iterations without a better legal placement, so with the option it runs more
+    iterations. Expect longer placements, not stalls;
+  - LUT cells per position settled at 1.20–1.24.
+- **Default unchanged:** without the options the carry test design gives frames
+  identical to `68242b5`, and with `-o carry-trim=on` identical to the
+  hardware-checked build, for both commits.
+
+**On the host** (`rtl/h264/eval/handoff/make_cp14d.sh`): package `cp14d` places the
+combined design at 0.75 / 0.70 / 0.65 with the capture region, at 0.70 without, and at
+0.70 with `b.aud.cap` exempt; package `cp12d` places the core alone without a target
+(the fork binary's own baseline) and at 0.72 / 0.65 / 0.78. Gates after placement:
+`clk_px` ≥ 155, `clk_sys` ≥ 130, `clk_core` ≥ 82, `clk_rd` ≥ 100 MHz.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).

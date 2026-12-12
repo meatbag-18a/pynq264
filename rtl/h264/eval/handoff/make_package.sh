@@ -22,6 +22,10 @@
 #      matrix on a reloaded design (fork 68242b5 or later, vendor/nextpnr.md).
 #      PLACED_NOTE: one line for the MANIFEST saying where the placement came from.
 #      README_EXTRA: a markdown file put at the top of the package's README.md.
+#      GATES: a file of "<clock name part> <MHz>" lines: the post-placement Fmax wanted per
+#      clock, printed with PASS/FAIL for every placement-only variant (stop rule "place").
+#      STALL_MIN: this package's default for run.sh's STALL_MIN (minutes without log output
+#      while packing/placing before a job is killed; run.sh's own default is 25).
 #      Variants file: stop rule stopN stops after iteration N; an optional 6th column
 #      gives the expected overused wires after iteration 1 (run.log prints PASS/DIFFERS).
 # Writes build/handoff/<tag>/ and build/handoff/<tag>.tgz (+ .sha256).
@@ -48,9 +52,11 @@ echo "${PLACER_ARGS---placer-heap-beta 0.5}" > "$P/PLACER_ARGS"
 cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
 [[ -n ${EXPECT:-} ]] && echo "$EXPECT" > "$P/EXPECT"
 [[ -n ${FREQ:-} ]] && echo "$FREQ" > "$P/FREQ"
+[[ -n ${GATES:-} ]] && cp "$GATES" "$P/GATES"
+[[ -n ${STALL_MIN:-} ]] && echo "$STALL_MIN" > "$P/STALL_MIN"
 [[ -n ${ROUTE_ARGS:-} ]] && echo "$ROUTE_ARGS" > "$P/ROUTE_ARGS"   # extra args on every variant (e.g. -o carry-trim=on)   # --freq for designs with several XDC clocks
 { echo "tag $TAG, made $(date -Is) from $(git rev-parse --short HEAD)"; echo "netlist $JSON"; echo "binary $BIN"
-  echo "placer: $(cat "$P/PLACER_ARGS")"; echo "every variant: $(cat "$P/ROUTE_ARGS" 2>/dev/null)"; [[ -f $P/FREQ ]] && echo "--freq $(cat "$P/FREQ")"; [[ -n ${PLACED:-} ]] && echo "placement shipped (FLOW=reload, SKIP_PLACE=1): $PLACED${PLACED_NOTE:+ ($PLACED_NOTE)}"
+  echo "placer: $(cat "$P/PLACER_ARGS")"; echo "every variant: $(cat "$P/ROUTE_ARGS" 2>/dev/null)"; [[ -f $P/FREQ ]] && echo "--freq $(cat "$P/FREQ")"; [[ -f $P/STALL_MIN ]] && echo "STALL_MIN default $(cat "$P/STALL_MIN") min"; [[ -f $P/GATES ]] && { echo "post-placement gates (MHz):"; cat "$P/GATES"; }; [[ -n ${PLACED:-} ]] && echo "placement shipped (FLOW=reload, SKIP_PLACE=1): $PLACED${PLACED_NOTE:+ ($PLACED_NOTE)}"
   echo "router variants:"; grep -v '^#' "$P/ROUTE_VARIANTS"; } > "$P/MANIFEST"
 (cd "$P" && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json $(ls out/P/placed.json 2>/dev/null) > SHA256SUMS)
 tar czf "build/handoff/$TAG.tgz" -C build/handoff "$TAG"

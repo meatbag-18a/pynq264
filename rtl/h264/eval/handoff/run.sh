@@ -21,8 +21,13 @@
 #   VARIANTS="A B" ./run.sh      a subset;  PARALLEL=n concurrent routers
 #   SKIP_PLACE=1 ./run.sh        reuse an existing out/P/placed.json
 #   NO_SCREEN=1 ./run.sh         no screen: everything in the background, logs only
-#   STALL_MIN=n                  kill a job whose log has not grown for n minutes (default 25)
-#                                while packing/placing; STALL_ROUTE_MIN (default 180) once routing
+#   STALL_MIN=n                  kill a job whose log has not grown for n minutes while packing/placing
+#                                (default: the package's STALL_MIN file, else 25);
+#                                STALL_ROUTE_MIN (default 180) once routing
+# A variant with stop rule "place" is a placement-only job whatever FLOW says (pack and
+# place with its own placer args, --no-route, out/<v>/placed.json). When it ends, run.log gets its post-placement
+# Fmax per clock, against the package's GATES file ("<clock name part> <MHz>" per line)
+# where it has one, and the LUT positions occupied. With only such variants there is no job P.
 # When run.log says "all jobs done": ./collect.sh -> results-<tag>.tgz
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -68,7 +73,7 @@ run_np() {
 		else
 			# a router iteration on a dense design can run silent for a long time: once the
 			# router has started, the limit is STALL_ROUTE_MIN (default 180), not STALL_MIN
-			local lim=${STALL_MIN:-25}
+			local lim=${STALL_MIN:-$(cat STALL_MIN 2>/dev/null || echo 25)}
 			grep -aq 'Running main router loop' "$O/pnr.log" && lim=${STALL_ROUTE_MIN:-180}
 			if (( SECONDS - last_change > lim * 60 )); then
 			log "$(basename "$O"): stop: no log output for $lim min (stalled: $(tail -1 "$O/pnr.log" | cut -c1-80))"
@@ -96,8 +101,27 @@ run_np() {
 	# a short job can end between two polls
 	[[ $rule != none && -z $it1_done ]] && grep -aq "iter=1 wires=" "$O/pnr.log" && it1_report "$O"
 	log "$(basename "$O") end: exit $st, $((SECONDS - t0)) s, peak RSS $(cat "$O/peak_rss_mb" 2>/dev/null) MB"
-	grep -E "Max frequency" "$O/pnr.log" | tail -1 | sed "s/^/  $(basename "$O"): /" | tee -a run.log
+	# (a placement-only variant gets every clock from place_report instead)
+	[[ -n ${NO_FMAX_LINE:-} ]] || grep -E "Max frequency" "$O/pnr.log" | tail -1 | sed "s/^/  $(basename "$O"): /" | tee -a run.log
 	echo "$st" > "$O/exit"
+}
+
+# place_report <dir>: what a placement ended with, one line each: Fmax of every clock (the
+# last "Max frequency" block of the log) with PASS/FAIL against GATES, LUT positions,
+# soft regions, HeAP and SA time.
+place_report() {
+	local O=$1 v; v=$(basename "$1")
+	[[ -f $O/pnr.log ]] || return 0
+	grep -a "Max frequency for clock" "$O/pnr.log" | awk -v v="$v" -v gates="$([[ -f GATES ]] && cat GATES)" '
+		BEGIN { n = split(gates, g, "\n"); for (i = 1; i <= n; i++) { split(g[i], f, " "); if (f[1] != "") want[f[1]] = f[2] } }
+		{ match($0, /\047[^\047]+\047/); c = substr($0, RSTART + 1, RLENGTH - 2); match($0, /: [0-9.]+ MHz/); m = substr($0, RSTART + 2, RLENGTH - 6)
+		  if (c in seen) { delete seen; k = 0 }   # a later block replaces the earlier one
+		  seen[c] = 1; name[++k] = c; mhz[k] = m }
+		END { for (i = 1; i <= k; i++) { gate = ""
+			for (w in want) if (index(name[i], w)) gate = sprintf(" (gate %s): %s", want[w], (mhz[i] + 0 >= want[w] + 0) ? "PASS" : "FAIL")
+			printf "  %s: after placement %-18s %8.2f MHz%s\n", v, name[i], mhz[i], gate } }'
+	grep -aE "LUT positions after placement|Soft region .* after placement|constrained cells were placed outside|HeAP Placer Time|SA placement time" "$O/pnr.log" |
+		sed -E "s/^(Info|Warning): /  $v: /"
 }
 
 do_place() {
@@ -118,7 +142,7 @@ do_route() {
 	line=$(grep -P "^$v\t" ROUTE_VARIANTS); freq=$(cut -f2 <<<"$line"); stop=$(cut -f3 <<<"$line"); args=$(cut -f4 <<<"$line")
 	[[ $args == - ]] && args=""
 	local placer; placer=$(cut -s -f5 <<<"$line")   # optional 5th column: placer args instead of PLACER_ARGS
-	[[ $FLOW != full && -n $placer && $placer != - ]] && log "$v: WARNING: placer args '$placer' ignored, the $FLOW flow routes out/P/placed.json"
+	[[ $FLOW != full && $stop != place && -n $placer && $placer != - ]] && log "$v: WARNING: placer args '$placer' ignored, the $FLOW flow routes out/P/placed.json"
 	[[ -z $placer || $placer == - ]] && placer=$(cat PLACER_ARGS)
 	EXP1=$(cut -s -f6 <<<"$line"); [[ $EXP1 == - ]] && EXP1=""   # optional 6th column: expected overuse after iteration 1
 	mkdir -p out/$v; xdc=inputs/clock.xdc
@@ -134,6 +158,16 @@ do_route() {
 	else freq=$FREQ; fi
 	local extra=(--router2-heatmap out/$v/hm)
 	[[ $stop != stop[0-9]* ]] && extra+=(--write out/$v/routed.json -o fasm=out/$v/top.fasm)
+	if [[ $stop == place ]]; then
+		log "$v start (placement only): placer '$placer', clock $freq MHz"
+		NO_FMAX_LINE=1 run_np out/$v none --json inputs/top.json "${DEV[@]}" -o xdc="$xdc" --freq "$freq" $placer \
+			$(cat ROUTE_ARGS 2>/dev/null) \
+			-o place-metrics=out/$v/place_metrics.txt -o place-metrics-paths=200 \
+			-o place-metrics-hops=out/$v/place_hops.txt -o place-metrics-hops-paths=40 \
+			--no-route --write out/$v/placed.json
+		place_report out/$v | tee -a run.log
+		return
+	fi
 	[[ $FLOW == full ]] || placer="(reloaded placement)"
 	log "$v start ($FLOW flow): placer '$placer', router '$args', clock $freq MHz, stop rule $stop"
 	if [[ $FLOW == full ]]; then
@@ -171,7 +205,11 @@ controller() {
 	log "tag $TAG, netlist clock ${FREQ} MHz, variants: ${vs[*]}, $par at a time, $(use_screen && echo "screen session $SES" || echo "no screen")"
 	mkdir -p out
 	local queue=("${vs[@]}") active=() v
-	if [[ $FLOW == full ]]; then
+	# no job P if every variant is a placement itself (stop rule "place")
+	local only_placements=1
+	for v in "${vs[@]}"; do [[ $(grep -P "^$v\t" ROUTE_VARIANTS | cut -f3) == place ]] || only_placements=""; done
+	if [[ -n $only_placements ]]; then :
+	elif [[ $FLOW == full ]]; then
 		[[ -n ${SKIP_PLACE:-} ]] || queue+=(P)   # placed.json for LUT density, alongside the variants
 	elif [[ -n ${SKIP_PLACE:-} && -f out/P/placed.json ]]; then log "P: reusing out/P/placed.json"
 	else rm -f out/P/exit; start P _place; wait_exit out/P
@@ -192,6 +230,7 @@ case ${1:-} in
 	_place) do_place ;;
 	_route) do_route "$2" ;;
 	_ctl) controller ;;
+	_report) place_report "$2" ;;
 	*)
 		sha256sum -c --quiet SHA256SUMS || { echo "checksum mismatch: package damaged" >&2; exit 1; }
 		"$NP" --version >/dev/null 2>&1 || { echo "the binary does not start (glibc too old? see README)" >&2; exit 1; }

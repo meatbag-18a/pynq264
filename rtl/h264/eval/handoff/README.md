@@ -40,8 +40,11 @@ Options:
   `SKIP_PLACE`): it places nothing. The environment still overrides both;
 - `NICE=` sets the nice level (default 10);
 - `STALL_MIN=n` kills a job whose log has not grown for n minutes while it
-  packs or places (default 25): HeAP legalisation on an over-dense design
-  can sit in one iteration indefinitely. Once the router has started, the
+  packs or places: HeAP legalisation on an over-dense design can sit in one
+  iteration indefinitely. The default is the package's `STALL_MIN` file
+  (`make_package.sh STALL_MIN=`), else 25. A package of large placements
+  sets it high (cp14d: 240): a healthy HeAP iteration of the combined
+  design took up to 10 minutes on the host and prints nothing meanwhile. Once the router has started, the
   limit is `STALL_ROUTE_MIN` (default 180). A router iteration on a dense
   design is silent until it ends and can take well over 25 minutes.
 
@@ -89,6 +92,18 @@ The template:
 | D | as B, timed at 75 MHz: fewer critical arcs ignore congestion (with `FLOW=full` it is also placed at 75 MHz, so its placement differs) | 75 MHz | rule |
 | E | `--router2-cong-mult 0.5 --router2-bb-budget` | netlist | rule |
 
+A variant with stop rule `place` is a **placement-only job**: it packs and
+places with the placer arguments of its 5th column (`--no-route`), whatever
+`FLOW` says, and writes `out/<v>/placed.json`, `place_metrics.txt` and
+`place_hops.txt`. When it ends, `run.log` gets one line per clock with the
+post-placement Fmax, with `PASS`/`FAIL` against the package's `GATES` file
+(`make_package.sh GATES=`: lines of `<part of the clock name> <MHz>`), the
+LUT positions occupied and, with `-o region`, where each region's cells
+ended up. A package with only such variants has no job P. `collect.sh`
+writes `summary/place.txt` (those lines), a LUT density map per placement
+(`summary/<v>-lut-density.txt`) and `placements-<tag>.tgz` with every
+`placed.json`. Example: `make_cp14d.sh`.
+
 The rule kills a router if:
 - overuse rises 8 iterations in a row;
 - overuse is not below 500 by iteration 40;
@@ -106,5 +121,7 @@ skips packing, which is where the XDC clock reaches the internal clock net.
   variant: iterations, lowest overuse and where, routed, Fmax), the logs,
   heatmap summaries, LUT density and LUT sites.
 - For every variant that routed: `out/<v>/top.fasm`.
+
+- From a package with placement-only variants: `placements-<tag>.tgz`.
 
 Put them in `build/handoff/<tag>/returned/` on the dev VM.
