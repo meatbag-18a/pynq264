@@ -115,9 +115,49 @@ attributed to meatbag-18a, set in the submodule's local git config.
       VM. Their iteration-1 figures are the host's job: packages `cp14r`
       and `cp12r` (`rtl/h264/eval/handoff/make_cp14r.sh`).
 
+- `0a56d91` xilinx: `-o region=<prefix>:x0,y0,x1,y1`, soft placement regions
+  (closure plan step A2).
+  - **Syntax.** `-o region=<name prefix>:x0,y0,x1,y1`, repeatable. The
+    rectangle is in the chipdb tile grid, inclusive: the `X<x>Y<y>` of bel
+    names, which is prjxray's `grid_x`/`grid_y` (y grows downward).
+    `-o region=<name prefix>:none` exempts a sub-hierarchy. Where several
+    prefixes match, the longest wins. Example:
+    `-o region=b.:128,0,183,103 -o region=b.aud.cap.:none`.
+    `-o region-labels=<file>` writes `<cell>\t<prefix or ->\t<constrained 0/1>`
+    for every cell.
+  - **Effect.** The CLB, BRAM and DSP cells of the prefix get nextpnr's
+    `Region` constraint (HeAP, its legaliser and the refinement honour it).
+    Nothing is exclusive, unlike `-o pr-window`: other cells may be placed in
+    the rectangle and any net may route through.
+  - **Matching** (`soft_regions.cc`, on the packed netlist, before
+    placement; the model is `rtl/h264/eval/congestion/hier_labels.py`): a
+    cell takes the label of its own name, else of a net it drives (name or
+    alias), else the majority label of the cells it shares a net of at most
+    64 pins with, repeated to a fixed point. A hierarchical name that
+    matches no prefix is a label of its own, so the rest of the design
+    votes too. A cluster (carry chain, LUT-RAM group) takes the majority of
+    its members.
+  - **Not constrained:** cells that already have a bel (I/O, SERDES, MMCM,
+    BUFG, PS7, LOC) or share a cluster with one; bel types outside
+    CLB/BRAM/DSP tiles (pads); all cells of a type the rectangle has too
+    few bels for (a warning).
+  - **Log:** cells labelled and how; per region the cells constrained by
+    type and the LUT positions they need against the rectangle's; after
+    placement, cells inside and outside and the positions occupied.
+  - Checks (2026-12-12; numbers in docs/phases/07-results.md, "A2/A3"):
+    - combined CP14 netlist: 72,441 of 72,477 cells labelled; against the
+      reference labelling 14,481 cells agree on `b.`, 11 differ, and the
+      fork's `b.` cells hold 6,502 LUT positions of CP14's placement against
+      the reference's 6,504 (`region_check.py`);
+    - capture alone (`cap_modea_top`) with `-o region=b.:128,0,183,103`:
+      all 14,537 constrained cells inside the rectangle;
+    - carry test design without `-o region`: frames identical to `68242b5`,
+      and with `-o carry-trim=on` identical to the hardware-checked
+      `9935c3f` build; `check_carry_di.py` OK, bit2fasm round trip identical.
+
 ## Status
 
-- Pinned: `68242b5` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
+- Pinned: `0a56d91` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
   fork's `carry-di-bypass`. Its default behaviour in the full flow is
   `dce200b`'s (carry-trim is opt-in).
 - T2 (`f29e8ae`) checked without hardware (`rtl/h264/eval/carry_test/`): the test design

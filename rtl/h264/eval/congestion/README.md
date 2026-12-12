@@ -16,6 +16,7 @@ instead of loading 70–120 MB of JSON whole.
 | `carry_di.py` | packed pickle | CARRY4 DI source classes (T2 analysis) |
 | `ff_bypass.py` | placed pickle | FFs in carry slices that use the AX–DX bypass |
 | `hier_labels.py` | placed pickle | hierarchy label per cell (name, driven net, neighbours); LUT positions and spread per label |
+| `region_check.py` | placed pickle, `-o region-labels` file | nextpnr `-o region` (fork): cells and LUT positions per prefix, constrained cells inside/outside the rectangle, agreement with `hier_labels.py` |
 
 Example (run 2):
 
