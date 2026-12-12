@@ -36,49 +36,68 @@ attributed to meatbag-18a, set in the submodule's local git config.
     flip-flop D bypass and the F7/F8 selects off a claimed pin.
   - No FASM change was needed.
 
-### Unpushed WIP (local to this checkout, not pinned)
-
-- `d66e1c5` xilinx: `-o carry-di-bypass=fit|always` (WIP checkpoint, carry
-  tests not yet run). **Unpushed WIP**: it exists only in
-  `pynq/src/nextpnr` on this machine. The submodule pin,
-  `NEXTPNR_FORK_HASH` and the installed binary are all still `f29e8ae`.
-  - `always` (default) is f29e8ae's behaviour.
-  - `fit` takes the bypass only where the 5LUT cannot hold DI.
-  - Built and pack-tested only (docs/phases/06b-results.md, "Run 3 cluster
-    and congestion").
-  - Before pushing and re-pinning: run `rtl/h264/eval/carry_test/run.sh`
-    (`check_carry_di.py`, bit2fasm round trip) with the default and with
-    `-o carry-di-bypass=fit`. A hardware check is needed only if `fit` is
-    ever used.
+- `d66e1c5` xilinx: `-o carry-di-bypass=fit|always`. The commit message
+  still says "carry tests not yet run" (pushed as is, not rewritten); they
+  were run before pushing (2026-12-11, closure plan step 4):
+  - `always` (default) is f29e8ae's behaviour; `fit` takes the bypass only
+    where the 5LUT cannot hold DI.
+  - `rtl/h264/eval/carry_test/run.sh`, default: 412 DIs on the bypass
+    (AX-DX), 16 on O5; `check_carry_di.py` OK; bit2fasm round trip
+    identical (carry mux features and whole frames).
+  - Same with `-o carry-di-bypass=fit`: every DI fits its 5LUT, so all
+    428 routed via O5; `check_carry_di.py` OK; round trip identical.
+  - No hardware check of `fit` (needed only if `fit` is ever used).
+- `dce200b` xilinx: count LUT positions, not LUT cells (T1).
+  - `part_resources.cc`: a SLICE_LUTX cell takes a whole position (6LUT +
+    5LUT bel) when it uses A6 or both outputs, or is an SRLC32E; every
+    other cell can pair. Lower bound on positions: whole + ceil(pairable /
+    2). `check_part_limits` refuses on that bound, for every part (an
+    xc7z020 has the whole die, so before there was no LUT check at all:
+    the 87 % / >100 % figures were the utilisation line only).
+  - Log lines: after packing (also `--pack-only`), just above the device
+    utilisation, `LUT positions: N SLICE_LUTX cells need at least M of
+    53200 positions`; after placement, the positions actually occupied.
+  - The utilisation table itself still divides cells by 6LUT bels.
+  - Checked: the carry test design routes, `check_carry_di.py` OK, bit2fasm
+    round trip identical, and its frames are identical to `d66e1c5`'s.
 
 ## Status
 
-- Checked without hardware (`rtl/h264/eval/carry_test/`): the test design
+- Pinned: `dce200b` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
+  fork's `carry-di-bypass`.
+- T2 (`f29e8ae`) checked without hardware (`rtl/h264/eval/carry_test/`): the test design
   routes, the bypassed DIs use the AX-DX leg, every CARRY4 DI and S stays
   on its yosys net (`check_carry_di.py`), and the bitstream round-trips
   through bit2fasm to identical frames.
 - **Hardware check passed** (2026-12-11, user, on the PYNQ-Z1): `carry_test_top.bit`
-  built with this binary; all self-checks clean, injected error caught and
+  built with the `f29e8ae` binary; all self-checks clean, injected error caught and
   cleared. See docs/phases/06b-results.md (step 8, T2).
 - Effect on the H.264 core, `--pack-only`: 49,968 to 38,446 SLICE_LUTX cells,
   35,720 to 34,491 LUT sites (upper bound).
+- T1 on the run 4 core netlist (`build/handoff/run4/inputs/top.json`),
+  `--pack-only`: 34,936 SLICE_LUTX cells, at least 19,643 positions (36 %;
+  4,349 whole, 30,587 pairable); `lut_sites.py` upper bound 32,388
+  (60.9 %). The truth is between: run 2 placed ~32k.
 
 ## Installed binary
 
-Installed by hand on 2026-12-11 (an incremental build of `f29e8ae` in
+Installed by hand on 2026-12-11 (an incremental build of `dce200b` in
 `pynq/src/nextpnr/build`), without running `install.sh`:
-- `pynq/opt/bin/nextpnr-himbaechel`: the fork, sha256
-  `b8e4f39edf751385556b0c2613b2df6d30f6431496afc5934e5d02c85e6f4d06`. It
+- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `dce200b`, sha256
+  `cc4f93c5291f2d987c9c6ad063685bd741ed5987c05d0aee4e79fd0bf2366ac3`. It
   still prints "Version 12b4fb4": the version string comes from the cmake
-  configure step, which predates the fork commit.
-- `pynq/opt/bin/nextpnr-himbaechel.orig`: the openXC7 `12b4fb4` binary it
-  replaced, sha256
+  configure step, which predates the fork commits.
+- `pynq/opt/bin/nextpnr-himbaechel.f29e8ae`: the previous fork binary
+  (`f29e8ae`), sha256
+  `b8e4f39edf751385556b0c2613b2df6d30f6431496afc5934e5d02c85e6f4d06`, kept
+  for A/B.
+- `pynq/opt/bin/nextpnr-himbaechel.orig`: the openXC7 `12b4fb4` binary,
+  sha256
   `a982ec4a780a42e351a1e277c9e8a430835aff0dfcfe9c1581d4a5e09c394fd1` (the
-  one in `build/h264/pnr_core/runs.txt`). Select it with
-  `NEXTPNR_HIMBAECHEL_BIN=$PWD/pynq/opt/bin/nextpnr-himbaechel.orig`
+  one in `build/h264/pnr_core/runs.txt`).
+- Select one with `NEXTPNR_HIMBAECHEL_BIN=$PWD/pynq/opt/bin/<name>`
   (honoured by the `nextpnr-xilinx` shim).
 
-The next normal `pynq/install.sh` rebuilds nextpnr from the pin (the pin
-changed, so its build step is out of date) and installs over both
-choices; the `.orig` file stays until removed.
-
+The next normal `pynq/install.sh` rebuilds nextpnr from the pin and
+installs over `nextpnr-himbaechel`; the `.orig` and `.f29e8ae` files stay
+until removed.
