@@ -1896,6 +1896,158 @@ Iterations took ~5–10 min each on the loaded VM.
     bound) and 46,719 (87.8 %, `lut_sites.py`), the core ~70 % of it.
     Details: docs/phases/07-results.md, "Area: combined design".
 
+### Timing fixes for run 5 (closure plan step 3) (2026-12-11)
+
+RTL fixes for the start points and high-fanout nets of run 4 (above), with
+no placement or routing. The target is ≥ ~72 MHz routed in the combined
+Phase 7 design (constraint 91 MHz). Depth is yosys `ltp` on the module
+alone (`sim/h264/tools/r3b/synth.sh`), a proxy only. "Cone" is the `ltp` of
+the forward logic cone of one register, after the same synthesis
+(`select w:<reg> %co*`). Before = HEAD 24facf6.
+
+- **Family A, `s2_ipred` `kpar`** (7a61e53). 32 paths, including 23 of
+  the top 27, worst −3.47 ns.
+  - `kpar` (32 × 96) moves from BRAM to LUT-RAM. The read is asynchronous
+    and `kq` is in flip-flops with the same `p0_load` enable, so the
+    cycle is the same and nothing is added to the loop (L = 19).
+  - Each word also stores the sum of its 4 top samples (106 bit). When a
+    block's top row comes from `kpar`, P0's DC top sum is `kq[105:96]`,
+    not a 4-input adder behind `kq`. The sum is the same, so this is exact.
+  - `lt` (`lseq[0]`) selects the context that every MB-record register
+    loads into. It now has four copies, one per register group, and
+    `kpar`'s write address has its own copy of `lseq[1:0]` (6f84eac). Each
+    copy counts on its own feedback, so yosys keeps it. In the run 5
+    netlist, `lseq[0]` drives 10 sinks (run 4: 33 cells, ~1,550 pins).
+  - Depth: `kq` cone 13 → **10**, with no BRAM clock-to-out in front.
+    The module is 14 → 14 (the longest path is elsewhere).
+  - Area: LUT 3,316 → 3,316; FF 1,623 → 1,735; RAM32M 78 → 96 (+72
+    LUT-eq); RAMB18 4 → 1 (−1.5 BRAM36).
+- **Family B, `s1_intra` and `h264_coefbuf`** (398d27e).
+  - Three start points in run 4:
+    - `loc`: 64 paths, −2.53 ns, into the DC units' `hd`;
+    - the coefbuf pop counter `ir`: 59 paths, −1.80 ns, through
+      `mi_ready` → `m_ready` → `mb_start` into S1's context-read and PAR
+      registers;
+    - `db`: 14 paths, −1.36 ns, into `dbm` / `dbc`.
+  - DC units: the left sums read `hl_d`, which is `hl` as in every pass
+    except I16 H. Their result is used only before an I4x4 DC pass, so
+    `loc` is no longer in front of the sum tree and `dc4`; it is only at
+    `hd`'s final select.
+  - Decision: `nb` (`db + 1` in DEC, else 0) is a register set with `db`.
+  - `mb_start`:
+    - the last-MB compares are registered (`x_last`, `y_last`); `cx` and
+      `cy` change at least 40 cycles before M_OUT uses them;
+    - the context-read FSM no longer gates on `mb_start`, since an MB
+      starts only in X_DONE. `top` / `ctop` / `tl` load without it.
+  - `h264_coefbuf`:
+    - `mi_ready` is a register: `(iw − ir) != 8` of the next pointers;
+    - two copies of `ir` read the record fields (`ir_f`) and the
+      TotalCoeff store (`ir_t`).
+
+    `r_slot[0]` drops from 332 to 15 sinks in the run 5 netlist.
+  - Depth:
+    - `s1_intra` 17 → **14**, with the `db` cone 17 → 11. The `loc` cone
+      stays 14: its longest path is now the plane lanes (`ps_*` → `pacc`),
+      not `hd`;
+    - `h264_coefbuf` 11 → **9**.
+  - Area:
+    - `s1_intra`: LUT 5,071 → 4,994, FF 4,861 → 4,871;
+    - `h264_coefbuf`: LUT 1,043 → 745, FF 831 → 837.
+  - S1 equivalence: records, costs and per-mode SADs are identical to
+    HEAD (`s1_eq_tb`, 40 frames, 225 MBs).
+- **Family C, fanout copies** (6f84eac).
+  - `p_refwin` write stage 2 (`w2_a` / `w2_d` spanned 244 tiles): one copy
+    of {address, data} per BRAM group, i.e. per luma row bank j (3 banks,
+    6 BRAM36) and per chroma component (6 BRAM36). Each bank has a
+    registered write enable decoded in stage 1. The cycle and the writes
+    are the same.
+  - `p_refwin` stage 5: {`l5_m`, `l5_y2`} has one copy per output row.
+    Only the varying bits are copied (EVEN: `l5_y2[0]` = 0), because
+    yosys cannot see a constant through an FDRE.
+  - Copies use `p_refwin_rep`:
+    - FDRE primitives under `SYNTHESIS`, because yosys merges identical
+      inferred flip-flops (`keep` does not stop `opt_merge`, checked);
+    - plain registers in simulation.
+
+    `pnr.sh` now reads the Xilinx cell library before `hierarchy -check`.
+    The run 5 netlist keeps 446 + 12 FDRE copies (4 unused luma address
+    MSBs removed).
+  - `s2_ldc`: `hcol`, `hrow` and `rnd` are registers set from the next
+    state `st_n`. The FSM's transitions moved into a combinational block.
+  - Depth: `p_refwin` 12 → 12; `s2_ldc` 12 → **11**.
+  - Area:
+    - `p_refwin`: LUT 3,164 → 3,178, FF 2,991 → 3,384;
+    - `s2_ldc`: LUT 809 → 821, FF 936 → 939.
+- **Tried and not kept:**
+  - `h264_cavlc` V → S grouping. `v_l1` was the start of 28 paths,
+    −1.94 ns; the V → S cone is 10 levels.
+    - Moving the length sums into U → V cut V → S to 8, but raised U → V
+      from 6 to 9–10, through `lvl_code`'s shift and add.
+    - Shifting `(c << la | a) << lb` instead of `c << (la + lb)` made
+      V → S 14.
+
+    No variant lowered the stage maximum, so `h264_cavlc` is unchanged.
+  - Copies of `p_refwin`'s `l4_s`, one per row bank (897 LUT inputs),
+    cost +255 LUTs in yosys and were dropped.
+- **Not done: LUT-RAM address buses.**
+  - The nets: `ly_tag_out[1:0]` and `s1_row[3:2]` (read and write address
+    of `p_me`'s `cur`, 88 RAM32M), and `u_mc.ca[3]` (= `sl`, write address
+    of `p_mc`'s Cb / Cr, 22 RAM32M).
+  - A memory has one address net per port, so copies help only if the
+    memory is also split into banks with their own addresses. For `cur`
+    that also changes the `p_s1` / `p_me` / `p_refwin` ports and their
+    bench harnesses.
+  - None of these nets was a start point of the 200 worst paths in run 4.
+
+**Checks.** Every check is on the final RTL (6f84eac):
+- cocotb (`H264_BUILD_ROOT=build/h264/cocotb_cp3`): `s2_ipred` 5/5,
+  `s2_xform` 6/6, `intra` 4/4, `core` 8/8, `p_refwin` 2/2, `p_s1` 2/2.
+- Broken variants, all caught:
+  - `s2_broken.py` 5/5;
+  - `ipred_broken.py` 6/6 (including `S1_BROKEN_PM`);
+  - `run_variant.py p_refwin BUG=1..4`.
+- Verilator (`build/h264/vl_core_cp3`): `regress.py --quick --profile new`
+  **54/54**. It ran with `--ab` against HEAD 24facf6
+  (`build/h264/vl_core_cp3_base`): streams, reconstructions and FRAME
+  lines (bytes, cycles) are identical in every case.
+
+Cycles/MB (before = 24facf6):
+
+| | before | after |
+|---|---:|---:|
+| `s2_ipred` t5 I4x4 / I16 (steady) | 116.1 / 138.7 | 116.1 / 138.7 |
+| `s2_xform` t6 P (random / wavefront) | 128.9 / 109.8 | 128.9 / 109.8 |
+| 1080p crowd_run QP 6, IDR (1,751 bits/MB) | 160.8 | 160.8 |
+| 1080p crowd_run QP 12, IDR (1,298 bits/MB) | 137.1 | 137.1 |
+
+No latency changed; L = 19. Bytes and reconstruction are identical.
+
+**Netlist for P&R run 5:** `build/h264/pnr_core_r5/top.json` (`TOP=core
+REV=HEAD FREQ=91 STAGE=synth`, rtl/h264 at 6f84eac; 347 s, 1,099 MB).
+
+| | LUT1–6 | INV | FF | CARRY4 | RAM32M | RAM64M | RAM128X1S | SRL16E | BRAM | DSP |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| run 4 | 27,035 | 448 | 21,906 | 2,857 | 329 | 1 | 65 | 48 | 54 RAMB36 + 5 RAMB18 | 25 |
+| run 5 | 27,152 | 444 | 22,430 | 2,865 | 347 | 1 | 65 | 48 | 54 RAMB36 + 2 RAMB18 | 25 |
+
+**Combined design** (`rtl/top/area.sh`, `OUT=build/mode_a_draft_cp3`,
+fork binary only, pack only). Before = 07-results.md "Area: combined
+design", whose rtl/h264 (b610d7d) is the same as 24facf6:
+
+| | before | run 5 RTL (6f84eac) |
+|---|---:|---:|
+| SLICE_LUTX cells | 49,968 | 49,718 |
+| T1 lower bound on LUT positions | 28,199 (53 %) | 28,001 (52 %) |
+| `lut_sites.py` upper bound | 46,719 (87.8 %) | **46,395 (87.2 %)** |
+| carry DIs on the bypass pin | 13,544 | 13,594 |
+| FF | 34,839 | 35,363 |
+| CARRY4 | 4,008 | 4,017 |
+| BRAM | 58 RAMB36 + 6 RAMB18 | 58 RAMB36 + 3 RAMB18 |
+
+The fixes cost no LUT positions: −324 on the upper bound, mostly
+`h264_coefbuf`. Next: P&R run 5 on `build/h264/pnr_core_r5/top.json`,
+then the combined design.
+
 ### Open
 
 - Fmax ≥ 100 MHz: **not met** (post-placement estimate 57.65 MHz; routing
