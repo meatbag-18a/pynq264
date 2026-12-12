@@ -629,18 +629,37 @@ carry-trim. 3,436 CARRY4, 58 RAMB36 + 3 RAMB18, 2 MMCM.
   overuse: `u_x.u_ldc.hcol` / `hrow`, `u_s1.u_sad.in_tag[5]`, `u_win.l4_s[2:1]`,
   `u_x.u_ldc.rnd`, `aud.a.rst_dec`, `dec.ecc.done`.
 
-**User's host** (reported, files not back yet):
-- V1 (beta 0.5, `--router2-cong-mult 0.5 --router2-bb-expand-max 3`): post-placement
-  80.26 MHz (core); router iteration 1 at 97,908 overused wires; then killed by the old
-  25-min stall rule (fixed in `run.sh`, 21e1164).
-- P (beta 0.45): 130.62 MHz, matching V5's `clk_px`.
+**User's host** (`build/handoff/cp14_results/`):
+- **V1** (beta 0.5, `--router2-cong-mult 0.5 --router2-bb-expand-max 3`):
+  - HeAP 3,664 s (best legal wirelength at iteration 4), SA 233 s; 32,669 positions
+    (61.4 %).
+  - Post-placement Fmax: `clk_core` **85.77 MHz** (pass), `clk_px` **144.45** (fail),
+    `clk_sys` **80.75** (fail, −4.46 ns), `clk_rd` 119.73, `tclk_g` 413.22. The
+    "80.26 MHz" first reported for V1 was the place-metrics figure of its worst clock,
+    `clk_sys`, not the core.
+  - Router iteration 1: 97,908 overused wires. It was then killed by the old 25-min
+    stall rule (fixed in `run.sh`, 21e1164), so there is no bounded-router curve for
+    the combined design yet.
+- **P** (beta 0.45, placement only, 5,914 s): the same placement as V5 on the VM (the
+  same Fmax on every clock), so the flow is deterministic across machines.
+- V3 (beta 0.4) ran overnight; its files are not on the VM yet.
+
+**P's placement** (`pnr_index.py` + `lut_density.py`; capture cells are the `b.` names):
+- LUT-position occupancy per 8×8 bin: 90–100 % in the main block (grid x ≈ 48–111,
+  y ≈ 0–103) and in the bottom rows (y ≈ 104–143, all x). The right-hand block
+  (x ≈ 136–183, y ≈ 0–103) is **empty** apart from its first bin column.
+- The capture cells fill a strip ~32 tiles wide and ~100 tiles tall along the left
+  edge of the main block (x ≈ 48–79, y ≈ 0–108). That is the distance behind the
+  failing capture clocks.
 
 **Reading:**
 - The area cuts made the design placeable: at 87.8 % HeAP never finished an iteration.
 - With the default router the floor is the same size as the core-alone run 4's (14.3k),
   on a design ~20 % larger.
 - Spreading (beta 0.45 against 0.5) lowers first-iteration overuse by 11 % but costs
-  core timing (80.3 → 72.9 MHz).
+  core timing (85.8 → 72.9 MHz).
+- Neither beta gives a per-bin density target: the placer fills bins to 90–100 % and
+  leaves a block of the PL empty.
 - The capture clocks need the capture logic kept together.
 
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
