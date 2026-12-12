@@ -28,6 +28,9 @@ host.
   - Time: about 1 min each for `cut` and `cut_broken`. `full` is
     unmeasured: an estimated 0.5 h to a few hours on one idle core, up to
     ~4 GB RAM. It did not finish in ~30 min on the loaded VM.
+- **Faster host, 2026-12-12:** `cut` PASS and `cut_broken` FAIL (as
+  expected), about 2 s each. `full` is running; F1 stays open until it
+  reports `full PASS`.
 - **VM status:** no proofs ran this session (under 0.5 GB free while the
   cp14 nextpnr ran). The `run.sh` flow was tested on an s2_qarb
   self-check: PASS 13/13; the broken build FAILed as expected.
