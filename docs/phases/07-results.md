@@ -1006,4 +1006,26 @@ the capture engine's GP0 registers, not a reduced JTAG chain.
 - Not run on the board: the status words, `jtag/bringup.sh hdmist` and the pump's
   status line (the pump builds; `hdmist` attaching to a running CPU is untested).
 
+### A6: resynthesis with A4 and A5 (pack only, 2026-12-12)
+
+`rtl/top/area.sh` at 74b7bb5, fork binary 95024cd, `-o carry-trim=on`; netlists in
+`build/mode_a_fe0/` and `build/mode_a_fe1/` (`top.json`, `top.xdc`).
+
+| pack only | CP14 (7a0b3ea) | `FE_STANDIN=0` | `FE_STANDIN=1` |
+|---|---:|---:|---:|
+| SLICE_LUTX cells | 41,084 | 40,949 | 43,994 |
+| LUT positions, lower bound | 23,230 | 23,262 | 25,178 |
+| LUT positions, upper bound | 37,525 (70.5 %) | 37,392 (70.3 %) | 40,316 (75.8 %) |
+| flip-flops | 27,600 | 27,875 | 31,709 |
+| CARRY4 | 3,436 | 3,435 | 3,691 |
+| RAMB36 / RAMB18 | 58 / 3 | 58 / 3 | 61 / 5 |
+| DSP48E1 | 25 | 25 | 34 |
+
+- A4 and the status words together leave the area where it was (−133 positions in
+  the upper bound, +275 flip-flops).
+- The front-end stand-in adds 2,924 positions to the upper bound (5.5 % of the
+  device), 3,834 flip-flops, 256 CARRY4, 9 DSP and 3 RAMB36 + 2 RAMB18. The fork packs
+  its DSP48E1s and dual-clock block RAMs without errors.
+- Neither netlist has been placed yet.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
