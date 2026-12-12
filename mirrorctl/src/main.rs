@@ -1,16 +1,22 @@
-//! mirrorctl: the PC-side tool of fpga-video-mirror: board control (UDP 5000) and recording
-//! of its MPEG-TS stream (`ts` or `rtx`) to MKV via ffmpeg. Protocol: docs/protocol.md.
+//! mirrorctl: the PC-side tool of fpga-video-mirror: board control (UDP 5000), recording
+//! of its MPEG-TS stream (`ts` or `rtx`) to MKV via ffmpeg (H.264 copied or x265, FLAC audio),
+//! live view through mpv/ffplay, and x265 transcoding of copy recordings. Protocol:
+//! docs/protocol.md.
 
 mod cli;
 mod ctl;
 mod ffmpeg;
+mod gate;
+mod h264;
 mod proto;
 mod record;
 mod rtx;
 mod sys;
 mod ts;
 
+use ffmpeg::{Video, X265};
 use proto::Format;
+use std::path::Path;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -31,6 +37,93 @@ fn resolve(host: &str, port: u16) -> Result<SocketAddr, String> {
         .map_err(|e| format!("--board {}: {}", host, e))?
         .find(|a| a.is_ipv4())
         .ok_or_else(|| format!("--board {}: no IPv4 address", host))
+}
+
+/// --video copy|x265 and the x265 options.
+fn video_mode(a: &cli::Args) -> Result<Video, String> {
+    let x265_opts = ["--crf", "--bitrate", "--preset", "--x265-params"];
+    match a.get("--video").unwrap_or("copy") {
+        "copy" => {
+            if let Some(o) = x265_opts.iter().find(|o| a.get(o).is_some()) {
+                return Err(format!("{} goes with --video x265", o));
+            }
+            Ok(Video::Copy)
+        }
+        "x265" => Ok(Video::X265(x265_options(a)?)),
+        v => Err(format!("--video: '{}' (copy or x265)", v)),
+    }
+}
+
+fn x265_options(a: &cli::Args) -> Result<X265, String> {
+    let crf = a.get("--crf").map(String::from);
+    if let Some(c) = &crf {
+        match c.parse::<f64>() {
+            Ok(v) if (0.0..=51.0).contains(&v) => {}
+            _ => return Err(format!("--crf: '{}' (0-51)", c)),
+        }
+    }
+    let bitrate = a.get("--bitrate").map(String::from);
+    if crf.is_some() && bitrate.is_some() {
+        return Err("give --crf or --bitrate, not both".into());
+    }
+    if let Some(b) = &bitrate {
+        let num = b.trim_end_matches(['k', 'K', 'm', 'M']);
+        if num.is_empty() || num.parse::<f64>().is_err() {
+            return Err(format!("--bitrate: '{}' (e.g. 20M or 8000k)", b));
+        }
+    }
+    Ok(X265 { crf, bitrate, preset: a.get("--preset").unwrap_or("medium").to_string(),
+              params: a.get("--x265-params").map(String::from) })
+}
+
+/// --later: rec.mkv is recorded as rec.src.mkv; the script transcodes it to rec.mkv.
+fn later_source_path(fin: &Path) -> PathBuf {
+    let stem = fin.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = fin.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mkv".into());
+    fin.with_file_name(format!("{}.src.{}", stem, ext))
+}
+
+/// `mirrorctl transcode IN OUT`: no board involved.
+fn transcode(a: &cli::Args) -> Result<i32, String> {
+    if a.positional.len() != 2 {
+        return Err("transcode: give IN.mkv OUT.mkv".into());
+    }
+    if a.get("--video").map(|v| v != "x265").unwrap_or(false) {
+        return Err("transcode: the video becomes x265 (--video x265 or nothing)".into());
+    }
+    let x = x265_options(a)?;
+    let (inp, out) = (Path::new(&a.positional[0]), Path::new(&a.positional[1]));
+    if !inp.is_file() {
+        return Err(format!("transcode: {} not found", inp.display()));
+    }
+    let o = ffmpeg::Options {
+        bin: a.get("--ffmpeg").unwrap_or("ffmpeg").to_string(),
+        loglevel: a.get("--ffmpeg-loglevel").unwrap_or("warning").to_string(),
+        overwrite: a.flag("--force"),
+        video: Video::X265(x.clone()),
+    };
+    let colour = match ffmpeg::probe_colour(&ffmpeg::ffprobe_for(&o.bin), inp) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("mirrorctl: {} (colour tags: full range, BT.709)", e);
+            Vec::new()
+        }
+    };
+    let args = ffmpeg::transcode_args(inp, out, &x, &colour, &o);
+    if !a.flag("--quiet") {
+        eprintln!("mirrorctl: {} {}", o.bin, args.join(" "));
+    }
+    let st = std::process::Command::new(&o.bin)
+        .args(&args)
+        .status()
+        .map_err(|e| format!("cannot run '{}': {}", o.bin, e))?;
+    if st.success() {
+        println!("wrote {} (HEVC, audio copied)", out.display());
+        Ok(0)
+    } else {
+        println!("ffmpeg FAILED for {} ({})", out.display(), st);
+        Ok(1)
+    }
 }
 
 fn real_main() -> Result<i32, String> {
@@ -62,6 +155,9 @@ fn real_main() -> Result<i32, String> {
         Some(v) => v.parse().map_err(|_| format!("--port: bad value '{}'", v))?,
         None => a.num("--stream-port", 5004u16)?,
     };
+    if cmd == "transcode" {
+        return transcode(&a);
+    }
     let ctl = ctl::Ctl::new(board, bind, timeout, retries)?;
     let expect_args = |n: usize| -> Result<(), String> {
         if a.positional.len() != n {
@@ -144,12 +240,13 @@ fn real_main() -> Result<i32, String> {
             }
             Ok(print_reply(ctl.request("stop"), false))
         }
-        "record" => {
-            expect_args(1)?;
+        "record" | "view" => {
+            let view_only = cmd == "view";
+            expect_args(if view_only { 0 } else { 1 })?;
             let format = match a.get("--format") {
                 None => Format::Rtx,
                 Some(f) => match Format::parse(f) {
-                    Some(Format::Test) | None => return Err(format!("record --format: '{}' (rtx or ts)", f)),
+                    Some(Format::Test) | None => return Err(format!("{} --format: '{}' (rtx or ts)", cmd, f)),
                     Some(x) => x,
                 },
             };
@@ -164,8 +261,29 @@ fn real_main() -> Result<i32, String> {
             if !(0.0..1.0).contains(&drop) {
                 return Err("--drop: a fraction in [0, 1)".into());
             }
+            let video = video_mode(&a)?;
+            let mut out = if view_only { None } else { Some(PathBuf::from(&a.positional[0])) };
+            let mut later = None;
+            let mut ff_video = video.clone();
+            if a.flag("--later") {
+                let Video::X265(x) = &video else {
+                    return Err("--later goes with --video x265 (record a copy now, transcode later)".into());
+                };
+                let fin = out.take().ok_or("view: --later is for record")?;
+                out = Some(later_source_path(&fin));
+                later = Some((fin, x.clone()));
+                ff_video = Video::Copy;
+            }
+            let view = if view_only || a.flag("--view") {
+                Some(ffmpeg::Player::find(a.get("--player"))?)
+            } else {
+                None
+            };
             let o = record::Options {
-                out: PathBuf::from(&a.positional[0]),
+                out,
+                later,
+                view,
+                max_backlog: a.num("--max-backlog-mb", 2048usize)? << 20,
                 format,
                 stream_port,
                 bind,
@@ -177,6 +295,7 @@ fn real_main() -> Result<i32, String> {
                     bin: a.get("--ffmpeg").unwrap_or("ffmpeg").to_string(),
                     loglevel: a.get("--ffmpeg-loglevel").unwrap_or("warning").to_string(),
                     overwrite: a.flag("--force"),
+                    video: ff_video,
                 },
                 wait_s: a.num("--wait", 5.0)?,
                 idle_s: a.num("--idle", 3.0)?,

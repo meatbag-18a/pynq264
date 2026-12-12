@@ -18,7 +18,17 @@ commands:
                                   another program meanwhile (ffplay/vlc udp://@:5004 for ts)
   stop                            stop the stream
   send 'TEXT'                     send any control request, print the reply
-  record OUT.mkv [options]        start, receive, record to MKV (FLAC audio) via ffmpeg, stop
+  record OUT.mkv [options]        start, receive, record to MKV via ffmpeg, stop. Audio: FLAC.
+                                  Video: starts at the first IDR, tagged with the stream's
+                                  colour (range from its VUI, full by default; BT.709)
+      --video copy|x265           copy: the board's H.264 bit for bit (default); x265: encode
+      --crf N | --bitrate R       x265 quality (default --crf 18) or bitrate (20M, 8000k)
+      --preset P                  x265 preset (default medium)
+      --x265-params S             passed to x265 (e.g. tune=grain)
+      --later                     with --video x265: record a copy now (OUT.src.mkv) and write
+                                  OUT.transcode.sh (.cmd) that runs `mirrorctl transcode`
+      --view                      also show the stream live (as `view`)
+      --max-backlog-mb N          stop if ffmpeg falls N MB behind (default 2048)
       --format rtx|ts             stream format (default rtx: retransmission of lost datagrams)
       --seconds S                 record S seconds (default: until Ctrl-C)
       --ts FILE.ts                also save the raw MPEG-TS as received
@@ -36,6 +46,13 @@ commands:
       --rcvbuf BYTES              socket receive buffer to ask for (default 33554432)
       --drop P                    drop this fraction of datagrams on arrival (rtx test)
       --quiet                     no progress lines
+  view [options]                  start, show the stream live in mpv or ffplay (the first on
+                                  PATH), stop when the player is closed or on Ctrl-C
+      --player PATH               the player (mpv-style if its name contains mpv, else ffplay)
+      --format, --port, --seconds, --set, --audio-rate, --wait, --idle   as for record
+  transcode IN.mkv OUT.mkv [--crf N | --bitrate R] [--preset P] [--x265-params S] [--force]
+                                  re-encode a copy recording's video with x265 (audio copied),
+                                  keeping its colour tags; no board needed
 
 global options:
   --board IP          board address (default 192.168.1.254)
@@ -47,17 +64,19 @@ global options:
   --retries N         tries per request (default 3)
   -h, --help          this text;  --version
 
-exit status: 0 ok, 1 error, 2 usage, 3 recorded but some rtx datagrams were not recovered
+exit status: 0 ok, 1 error, 2 usage, 3 recorded but the stream had losses (rtx datagrams
+not recovered, or continuity-counter errors)
 ";
 
 /// Options that take a value.
 const VALUED: &[&str] = &[
     "--board", "--port", "--ctrl-port", "--stream-port", "--bind", "--timeout", "--retries",
     "--format", "--seconds", "--ts", "--set", "--audio-rate", "--ffmpeg", "--ffmpeg-loglevel",
-    "--wait", "--idle", "--retry-ms", "--give-up-ms", "--rcvbuf", "--drop",
+    "--wait", "--idle", "--retry-ms", "--give-up-ms", "--rcvbuf", "--drop", "--video", "--crf",
+    "--bitrate", "--preset", "--x265-params", "--player", "--max-backlog-mb",
 ];
 /// Flags.
-const FLAGS: &[&str] = &["--json", "--force", "--quiet", "--help", "-h", "--version"];
+const FLAGS: &[&str] = &["--json", "--force", "--quiet", "--help", "-h", "--version", "--later", "--view"];
 
 #[derive(Debug, Default)]
 pub struct Args {
@@ -169,6 +188,10 @@ mod tests {
         assert!(parse(["--bogus".to_string()]).is_err());
         assert!(parse(["status".to_string(), "--json=1".to_string()]).is_err());
         assert!(parse(["--board".to_string()]).is_err());
+        let a = p("record r.mkv --video x265 --crf 16 --preset slow --x265-params tune=grain --later --view");
+        assert_eq!(a.get("--video"), Some("x265"));
+        assert_eq!(a.get("--x265-params"), Some("tune=grain"));
+        assert!(a.flag("--later") && a.flag("--view"));
         let a = p("send -- --odd");
         assert_eq!(a.positional, vec!["--odd"]);
     }

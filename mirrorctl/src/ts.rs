@@ -3,6 +3,8 @@
 //! checking for the statistics. Sections are assumed to fit one packet (the board's do).
 //! `PesTail` trims an incomplete PES off the end of a recording.
 
+use std::collections::BTreeMap;
+
 pub const PKT: usize = 188;
 pub const PID_PAT: u16 = 0;
 pub const PID_NULL: u16 = 0x1FFF;
@@ -24,7 +26,7 @@ pub fn pid(p: &[u8]) -> u16 {
 }
 
 /// The payload of a packet (after the adaptation field), if any.
-fn payload(p: &[u8]) -> Option<&[u8]> {
+pub fn payload(p: &[u8]) -> Option<&[u8]> {
     let afc = (p[3] >> 4) & 3;
     if afc & 1 == 0 {
         return None;
@@ -40,7 +42,7 @@ fn payload(p: &[u8]) -> Option<&[u8]> {
 }
 
 /// A PSI section starting in this packet (payload_unit_start_indicator set), CRC-checked.
-fn section(p: &[u8]) -> Option<&[u8]> {
+pub fn section(p: &[u8]) -> Option<&[u8]> {
     if p[1] & 0x40 == 0 {
         return None;
     }
@@ -130,6 +132,8 @@ pub struct Tracker {
     pub packets: u64,
     pub bad_sync: u64,
     pub cc_errors: u64,
+    /// CC errors per PID
+    pub cc_errors_by_pid: BTreeMap<u16, u64>,
     pub pmt_pid: Option<u16>,
     pub pmt: Option<Pmt>,
     /// the last PAT packet (to prepend to a new output segment)
@@ -138,7 +142,8 @@ pub struct Tracker {
 
 impl Default for Tracker {
     fn default() -> Self {
-        Tracker { cc: vec![-1; 8192], packets: 0, bad_sync: 0, cc_errors: 0, pmt_pid: None,
+        Tracker { cc: vec![-1; 8192], packets: 0, bad_sync: 0, cc_errors: 0,
+                  cc_errors_by_pid: BTreeMap::new(), pmt_pid: None,
                   pmt: None, last_pat: None }
     }
 }
@@ -166,6 +171,7 @@ impl Tracker {
             let want = if has_payload { (last + 1) & 0xF } else { last };
             if cc != want {
                 self.cc_errors += 1;
+                *self.cc_errors_by_pid.entry(pid).or_default() += 1;
             }
         }
         self.cc[pid as usize] = cc;
@@ -200,14 +206,21 @@ impl Tracker {
 /// Holds back the TS from the start of any PES that is not complete yet, so that a recording
 /// can end on a PES boundary: `finish` drops the packets of a PES the stream was cut in (and
 /// any later packets on its PID), which ffmpeg would otherwise decode as one invalid frame
-/// ("s302m frame has invalid header"). A PES counts as complete once PES_packet_length + 6
-/// bytes have arrived; PESs with length 0 (unbounded, video) are passed through. A PES that
-/// lost packets mid-stream is released when the next one starts on its PID (not ours to fix).
+/// ("s302m frame has invalid header", or a truncated last video frame). A PES with a length
+/// counts as complete once PES_packet_length + 6 bytes have arrived; one with length 0
+/// (unbounded: video) when the next PES starts on its PID, so the video frame in progress is
+/// held back (up to one frame). A PES that lost packets mid-stream is released when the next
+/// one starts on its PID (not ours to fix).
 #[derive(Default)]
 pub struct PesTail {
     held: Vec<u8>,
-    /// PES in progress: (PID, bytes still missing, offset of its first packet in `held`)
-    pending: Vec<(u16, usize, usize)>,
+    /// bytes at the front of `held` already passed on
+    start: usize,
+    /// stream offset of held[0]
+    base: u64,
+    /// PES in progress: (PID, bytes still missing (MAX: unbounded), stream offset of its
+    /// first packet)
+    pending: Vec<(u16, usize, u64)>,
     /// packets dropped by `finish`
     pub trimmed_packets: u64,
 }
@@ -219,12 +232,17 @@ impl PesTail {
         for p in data.chunks(PKT) {
             self.packet(p);
         }
-        let cut = self.pending.iter().map(|e| e.2).min().unwrap_or(self.held.len());
-        for e in &mut self.pending {
-            e.2 -= cut;
+        let end = self.base + self.held.len() as u64;
+        let cut = self.pending.iter().map(|e| e.2).min().unwrap_or(end);
+        let cut = (cut - self.base) as usize;
+        let out = self.held[self.start..cut].to_vec();
+        self.start = cut;
+        if self.start >= 1 << 16 && self.start * 2 >= self.held.len() {
+            self.held.drain(..self.start);
+            self.base += self.start as u64;
+            self.start = 0;
         }
-        let rest = self.held.split_off(cut);
-        std::mem::replace(&mut self.held, rest)
+        out
     }
 
     fn packet(&mut self, p: &[u8]) {
@@ -235,19 +253,24 @@ impl PesTail {
                 let i = self.pending.iter().position(|e| e.0 == pid);
                 if p[1] & 0x40 != 0 {
                     if let Some(i) = i {
-                        self.pending.swap_remove(i); // cut short by loss: release it
+                        self.pending.swap_remove(i); // unbounded, or cut short by loss: release
                     }
                     if pl.len() >= 6 && pl[..3] == [0, 0, 1] {
-                        let total = u16::from_be_bytes([pl[4], pl[5]]) as usize + 6;
-                        if total > 6 && total > pl.len() {
-                            self.pending.push((pid, total - pl.len(), self.held.len()));
+                        let len = u16::from_be_bytes([pl[4], pl[5]]) as usize;
+                        let at = self.base + self.held.len() as u64;
+                        if len == 0 {
+                            self.pending.push((pid, usize::MAX, at));
+                        } else if len + 6 > pl.len() {
+                            self.pending.push((pid, len + 6 - pl.len(), at));
                         }
                     }
                 } else if let Some(i) = i {
                     let e = &mut self.pending[i];
-                    e.1 = e.1.saturating_sub(pl.len());
-                    if e.1 == 0 {
-                        self.pending.swap_remove(i);
+                    if e.1 != usize::MAX {
+                        e.1 = e.1.saturating_sub(pl.len());
+                        if e.1 == 0 {
+                            self.pending.swap_remove(i);
+                        }
                     }
                 }
             }
@@ -259,15 +282,17 @@ impl PesTail {
     /// and the later ones on its PID.
     pub fn finish(&mut self) -> Vec<u8> {
         let held = std::mem::take(&mut self.held);
-        let mut out = Vec::with_capacity(held.len());
-        for (k, p) in held.chunks(PKT).enumerate() {
-            let at = k * PKT;
+        let mut out = Vec::with_capacity(held.len() - self.start);
+        for (k, p) in held[self.start..].chunks(PKT).enumerate() {
+            let at = self.base + (self.start + k * PKT) as u64;
             if p.len() == PKT && self.pending.iter().any(|e| e.0 == pid(p) && at >= e.2) {
                 self.trimmed_packets += 1;
             } else {
                 out.extend_from_slice(p);
             }
         }
+        self.base += held.len() as u64;
+        self.start = 0;
         self.pending.clear();
         out
     }
@@ -430,6 +455,53 @@ pub mod tests {
         let mut t = PesTail::default();
         let out = t.push(&[a[..5].concat(), b.concat()].concat());
         assert_eq!(out, [a[..5].concat(), b.concat()].concat());
+    }
+
+    /// A video PES (stream_id 0xE0, PES_packet_length 0) on PID 0x100 of `n` bytes.
+    fn video_pes(n: usize, cc0: u8) -> Vec<Vec<u8>> {
+        let mut pes = vec![0, 0, 1, 0xE0, 0, 0];
+        pes.resize(6 + n, 0x77);
+        pes.chunks(184).enumerate().map(|(i, c)| {
+            let mut p = vec![0x47, if i == 0 { 0x41 } else { 0x01 }, 0x00, 0x10 | ((cc0 + i as u8) & 0xF)];
+            p.extend_from_slice(c);
+            p.resize(PKT, 0x77);
+            p
+        }).collect()
+    }
+
+    #[test]
+    fn pes_tail_holds_unbounded_video_pes() {
+        let a = pes_packets(1342, 0);
+        let v1 = video_pes(184 * 5 - 6, 0);
+        let v2 = video_pes(184 * 3 - 6, 5);
+        let mut t = PesTail::default();
+        // v1, audio interleaved, v2 starts: v1 is complete
+        let mut out = t.push(&[v1[..3].concat(), a[..4].concat()].concat());
+        assert!(out.is_empty());
+        out.extend(t.push(&[v1[3..].concat(), a[4..].concat(), v2[..2].concat()].concat()));
+        assert_eq!(out, [v1[..3].concat(), a[..4].concat(), v1[3..].concat(), a[4..].concat()].concat());
+        // the end cuts v2 (its end is unknown): dropped
+        let fin = t.finish();
+        assert!(fin.is_empty());
+        assert_eq!(t.trimmed_packets, 2);
+    }
+
+    #[test]
+    fn pes_tail_long_stream_compacts() {
+        // many complete audio PESs through small pushes: nothing held, offsets stay right
+        let mut t = PesTail::default();
+        let mut total = 0;
+        for k in 0..400u32 {
+            let pes = pes_packets(1342, (k * 8) as u8);
+            for d in pes.chunks(3) {
+                total += t.push(&d.concat()).len();
+            }
+        }
+        let b = pes_packets(1342, 0);
+        total += t.push(&b[..2].concat()).len();
+        assert_eq!(total, 400 * 8 * PKT);
+        assert!(t.finish().is_empty());
+        assert_eq!(t.trimmed_packets, 2);
     }
 
     #[test]

@@ -149,3 +149,18 @@ pub fn own_process_group(cmd: &mut std::process::Command) {
     #[cfg(not(any(unix, windows)))]
     let _ = cmd;
 }
+
+/// An executable called `name` (or `name.exe` on Windows) in a PATH directory.
+pub fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let names: Vec<String> = if cfg!(windows) { vec![format!("{}.exe", name)] } else { vec![name.to_string()] };
+    for dir in std::env::split_paths(&path) {
+        for n in &names {
+            let p = dir.join(n);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}

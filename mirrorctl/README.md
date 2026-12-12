@@ -1,18 +1,22 @@
 # mirrorctl
 
-The PC-side tool for the board: it controls the board (UDP port 5000) and records its
-stream. v1 (Phase 5) does the following:
+The PC-side tool for the board: it controls the board (UDP port 5000), records its stream
+and shows it live. It does the following:
 
 - `status`, `set`, `start` (keeps the stream alive and sends `stop` on Ctrl-C), and `stop`.
 - `record`: receives the board's MPEG-TS in either format. `rtx` (the default) re-requests
   lost datagrams; `ts` is plain MPEG-TS.
   - It pipes the TS into `ffmpeg`, which writes MKV with **FLAC audio** at the source's true
-    sample rate.
-  - Optionally it also saves the raw TS (`--ts`).
+    sample rate, and the mode A **H.264 video** (Phase 7):
+    - `--video copy` (the default): the board's H.264 bit for bit;
+    - `--video x265`: re-encoded with libx265 (`--crf` or `--bitrate`, `--preset`,
+      `--x265-params`), or with `--later` recorded as a copy now and transcoded afterwards.
+  - Optionally it also saves the raw TS (`--ts`) and shows the stream live (`--view`).
+- `view`: shows the stream live in mpv or ffplay, without recording.
+- `transcode`: re-encodes a copy recording's video with x265 (no board needed).
 
-The protocol is specified in [`docs/protocol.md`](../docs/protocol.md). Video options
-(`--video copy|x265`, FFV1 for mode B; PLAN.md §4a) come with Phases 7/8. Once the board sends
-video, v1 already copies it into the MKV unchanged.
+The protocol is specified in [`docs/protocol.md`](../docs/protocol.md). Mode B (JPEG-LS,
+FFV1 output; PLAN.md §4a) comes with Phase 8.
 
 The program is written in Rust using the standard library only: it has no crates and builds
 offline.
@@ -21,7 +25,16 @@ offline.
 
 You need a Rust toolchain (rustc and cargo 1.70 or newer) and `ffmpeg` on `PATH`. ffmpeg
 must have the s302m decoder, the FLAC encoder and the Matroska muxer, which every
-distribution build includes.
+distribution build includes. Also:
+
+- `--video x265` and `transcode` need ffmpeg built with **libx265** (`ffmpeg -encoders | grep
+  libx265`; Debian/Ubuntu and gyan.dev builds have it; Fedora's `ffmpeg-free` does not, use
+  RPM Fusion's `ffmpeg`), and `ffprobe` (shipped with ffmpeg) for `transcode`.
+- `view` and `--view` need **mpv** or **ffplay** (part of ffmpeg on most systems; Fedora:
+  RPM Fusion) on `PATH`, or `--player PATH`.
+
+Tested on the dev VM with ffmpeg 7.1 (Debian 13); any ffmpeg 5.1 or newer should do. mpv was
+not available there: the mpv arguments are untested (ffplay was run headless).
 
 ```sh
 cd mirrorctl
@@ -101,7 +114,15 @@ mirrorctl record rec.mkv              # rtx stream -> rec.mkv until Ctrl-C
 mirrorctl record rec.mkv --seconds 60 --ts rec.ts
 mirrorctl record rec.mkv --format ts  # plain TS, no retransmission
 mirrorctl record rec.mkv --set source=pl --set ts_rate=4000000
-mirrorctl start --format ts           # stream for a player; Ctrl-C stops it
+mirrorctl record rec.mkv --view       # record and watch
+mirrorctl record --video x265 --crf 18 --preset slow rec.mkv
+mirrorctl record --video x265 --bitrate 20M rec.mkv
+mirrorctl record --video x265 --crf 16 --x265-params tune=grain rec.mkv
+mirrorctl record --video x265 --crf 16 --preset slower --later rec.mkv
+#   -> rec.src.mkv now (copy) and rec.transcode.sh; run that afterwards for rec.mkv
+mirrorctl transcode rec.src.mkv rec.mkv --crf 16 --preset slower
+mirrorctl view                        # live view only (mpv or ffplay); close it or Ctrl-C
+mirrorctl start --format ts           # stream for another player; Ctrl-C stops it
 #   ...meanwhile, in another terminal: ffplay udp://@:5004  (or vlc udp://@:5004)
 mirrorctl stop
 mirrorctl --board 192.168.1.254 --port 5000 --stream-port 5004 --bind 192.168.1.10 status
@@ -133,7 +154,30 @@ What `record` does:
   3. `--audio-rate`, which overrides both.
 
   If the rate changes during a recording, a new file is started: `rec-2.mkv`, `rec-3.mkv`,
-  and so on.
+  and so on. Its audio continues without a gap; its video starts at the next IDR.
+- **Video starts at an IDR.** The file starts at the first access unit with the
+  random-access indicator (or an IDR slice) and an SPS; everything before it is dropped
+  (the summary says how much), the audio starts at its next PES. Timestamps come from the
+  TS PTS, so A/V sync is the board's.
+- **Colour tags.** mirrorctl reads the SPS's VUI and tags the MKV (Matroska Colour) with its
+  range, **full unless the VUI says limited**, and primaries/transfer/matrix, **BT.709 unless
+  it says otherwise**. With x265 the same values also go into the HEVC VUI, so full range
+  survives the re-encode (players then show the right levels).
+- **x265 too slow.** x265 at slow presets may not keep up with 1080p30 on every PC. ffmpeg
+  then falls behind and the TS queues in memory: mirrorctl warns (with the queue size)
+  from 64 MB, and stops the recording at `--max-backlog-mb` (default 2048), keeping what
+  was encoded. Use a faster `--preset`, or `--later`:
+  - `--later` records `--video copy` to `rec.src.mkv` (about 108 GB per hour at 240 Mb/s,
+    shown at the start) and writes `rec.transcode.sh` (`rec.transcode.cmd` on Windows),
+    which runs `mirrorctl transcode rec.src.mkv rec.mkv` with the x265 options given.
+    Delete `rec.src.mkv` yourself once the transcode is checked.
+  - `transcode` keeps the source's colour tags (from ffprobe; unknown means full range,
+    BT.709) and copies the audio.
+- **Live view** (`view`, `record --view`) pipes the received TS into mpv (preferred) or
+  ffplay, whichever is on `PATH`, with low-latency options and 32/44.1 kHz audio relabelled.
+  The player is fed from a separate queue: if it falls behind by 32 MB, data for it is
+  dropped (the summary counts it); the recording is never held up. Closing the player ends
+  `view`; with `record --view` the recording carries on.
 - **Summary.** At the end mirrorctl prints:
   - datagrams received, lost, recovered, unrecovered, duplicate and late;
   - NACK counts;
@@ -147,7 +191,7 @@ What `record` does:
   | 0 | OK |
   | 1 | error |
   | 2 | usage error |
-  | 3 | the file was written, but some rtx datagrams were not recovered |
+  | 3 | the file was written, but the stream had losses: rtx datagrams not recovered, or continuity-counter errors (the summary lists them per PID) |
 
 ## Troubleshooting
 
@@ -167,8 +211,13 @@ What `record` does:
   - The board can re-send only about the last 48000 datagrams (2.1 s at 240 Mb/s;
     `expired` in the summary).
   - Avoid other heavy traffic on the PC during a recording.
-- **`ffmpeg fell behind`**: the PC can't encode as fast as the stream arrives. Audio-only is
-  far below real time on any PC.
+- **`ffmpeg fell behind`** / **`ffmpeg is slower than the stream`**: the PC can't encode as
+  fast as the stream arrives. Audio-only and `--video copy` are far below real time on any
+  PC; x265 may not be (above). A short burst at the start (up to ~2 s of stream) is mirrorctl
+  holding the TS until it knows the audio rate.
+- **`waiting for an IDR to start the file`** in the progress lines for more than a second:
+  the board sends an IDR every 10 frames by default; with a long IDR interval (`set idr=`)
+  the start takes longer. Nothing is written until one arrives.
 - **The audio plays at the wrong speed in a file made by something other than mirrorctl**
   (e.g. `ffmpeg -i udp://...`): that is the 44.1/32 kHz relabel. Use mirrorctl, or add
   `-af asetrate=44100,asetpts=PTS*44100/48000`.
@@ -191,3 +240,18 @@ What `record` does:
   - rtx at 48, 44.1 and 32 kHz;
   - ts at 48 and 44.1 kHz;
   - a recording stopped by SIGINT.
+- `mirrorctl/tests/loopback_video.sh` (from the repository root; needs ffmpeg with libx264
+  and libx265) tests the video path without the board. ffmpeg makes small synthetic mode-A
+  TS files (H.264 Baseline on PID 0x100 with the random-access indicator on IDRs, SPS/PPS
+  before each IDR, IDR every 10 frames; 24-bit SMPTE 302M on PID 0x101); a stand-in board
+  (`tests/fakeboard.py`, the control protocol plus `ts`/`rtx` streaming with NACKs) sends one
+  over 127.0.0.1; `tests/check_video.py` checks the MKV: H.264 bit-exact (NAL units, and
+  decoded frame MD5s), starting with SPS + IDR, audio sample-exact, A/V offset kept,
+  Matroska colour tags; for x265 the HEVC VUI, full-range luma and PSNR. Cases:
+  - copy, `ts`, joined mid-GOP (the file starts at the next IDR);
+  - copy, 1920x1080, `rtx` with 12 lost datagrams recovered;
+  - copy of a limited-range source (tagged limited);
+  - x265 with `--crf`; x265 with `--bitrate --later`, then the written script;
+  - `record --view` and `view` with a stand-in player;
+  - a broken stream (one video TS packet removed): mirrorctl must report the CC error and
+    exit 3, and the checker must fail.
