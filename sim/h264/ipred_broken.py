@@ -18,6 +18,9 @@ Variants (defines in the RTL, simulation self-test only):
                    issuing MBs waits only for the older MB's (3, y) block to
                    be issued, not reconstructed (cross-MB overlap rule)
   S1_BROKEN_PM     s1_intra: predicted I4x4 mode ignores the MB above
+  S1_BROKEN_WIN2=k s1_intra: fanout copy k of win[2] (block column k of the
+                   left-sample select and the DC / H prediction) stays 0 in
+                   the chroma windows (WIN2_0..WIN2_3; closure plan A4)
 Builds go to build/h264/cocotb/ipred_broken_<variant>/. Exit status 0 iff
 every variant fails at least one test.
 """
@@ -39,6 +42,10 @@ VARIANTS = {
     "STALE": ("IP_BROKEN_STALE", "s2_ipred", "t2_random_modes"),
     "OVL": ("IP_BROKEN_OVL", "s2_ipred", "t2_random_modes|t5_throughput"),
     "PM": ("S1_BROKEN_PM", "intra", "t1_smoke|t2_pictures"),
+    "WIN2_0": ("S1_BROKEN_WIN2=0", "intra", "t1_smoke|t2_pictures"),
+    "WIN2_1": ("S1_BROKEN_WIN2=1", "intra", "t1_smoke|t2_pictures"),
+    "WIN2_2": ("S1_BROKEN_WIN2=2", "intra", "t1_smoke|t2_pictures"),
+    "WIN2_3": ("S1_BROKEN_WIN2=3", "intra", "t1_smoke|t2_pictures"),
 }
 
 

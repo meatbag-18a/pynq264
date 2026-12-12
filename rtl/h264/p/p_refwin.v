@@ -46,7 +46,7 @@
 //
 // BUG (broken variants for the bench self-test): 1 no overwrite rule,
 // 2 win_ok while the tile whose first user is the next MB is missing, 3 word rotation wrong when word mod 3 = 2,
-// 4 tile valid at its first beat.
+// 4 tile valid at its first beat, 5 one fanout copy of the byte rotation (row bank 2, word 1) wrong.
 `timescale 1ps / 1ps
 module p_refwin #(
     parameter TW      = 8,
@@ -369,11 +369,11 @@ module p_refwin #(
         l2_x <= l1_x; l2_m <= l1_m; l2_y2 <= l1_y2;
     end
     // stages 3, 4: BRAM read, BRAM out reg (in the banks)
-    reg  [2:0]  l3_x, l4_x;
+    reg  [2:0]  l3_x;
     reg  [1:0]  l3_m, l4_m, l3_y2, l4_y2;
     always @(posedge clk) begin
         l3_x <= l2_x; l3_m <= l2_m; l3_y2 <= l2_y2;
-        l4_x <= l3_x; l4_m <= l3_m; l4_y2 <= l3_y2;
+        l4_m <= l3_m; l4_y2 <= l3_y2;
     end
     // stage 5: per physical row bank j, its 24 bytes in bank order
     // V_j = {bank (j, 2), bank (j, 1), bank (j, 0)} rotated (circularly) by
@@ -387,18 +387,37 @@ module p_refwin #(
     // {l5_m, l5_y2 (EVEN: bit 1 only, bit 0 is 0)}, one copy per output
     // row i6 at [(2 + YW) i6 +: 2 + YW] (fanout, closure step 3). Only the
     // bits that vary are copied: yosys cannot see a constant through an
-    // FDRE. (Copies of l4_s per row bank, 897 LUT inputs in run 4, cost
-    // ~255 LUTs in yosys and were left out.)
+    // FDRE.
+    // The byte rotation s (EVEN: bits [2:1] of x, bit 0 is 0), one copy per
+    // row bank i5 and output word u at [SW (3 i5 + u) +: SW], as FDRE copies
+    // of stage 3's value (closure plan A4: one l4_x had ~900 LUT inputs and
+    // was in the CP14 router overuse list; letting yosys duplicate it in
+    // run 5 cost ~255 LUTs and was left out then).
+    localparam SW = EVEN ? 2 : 3;
+    wire [12*SW-1:0] l4_sc;
+    reg  [SW-1:0] l4_si;
+    reg  [2:0]  l4_s;
+    reg  [191:0] l5_n;
+    integer u5, q5;
     localparam YW = EVEN ? 1 : 2;
     wire [4*(2+YW)-1:0] l5_c;
     reg  [2+YW-1:0] l5_ci;
-    wire [2:0]  l4_s = EVEN ? {l4_x[2:1], 1'b0} : l4_x;
     reg  [383:0] v2;
     always @(posedge clk)
         for (i5 = 0; i5 < 4; i5 = i5 + 1) begin
             v2 = {2{l_q[3 * i5 + 2], l_q[3 * i5 + 1], l_q[3 * i5]}};
-            l5_r[i5] <= v2 >> {l4_s, 3'd0};
+            for (u5 = 0; u5 < 3; u5 = u5 + 1) begin
+                l4_si = l4_sc[SW * (3 * i5 + u5) +: SW];
+                if (BUG == 5 && i5 == 2 && u5 == 1) l4_si = l4_si ^ 1'b1;
+                l4_s = EVEN ? {l4_si, 1'b0} : l4_si;
+                // v2 >> 8 s, as one flat select per word
+                l5_n[64 * u5 +: 64] = v2[64 * u5 +: 64];
+                for (q5 = 1; q5 < 8; q5 = q5 + 1)
+                    if (l4_s == q5) l5_n[64 * u5 +: 64] = v2[64 * u5 + 8 * q5 +: 64];
+            end
+            l5_r[i5] <= l5_n;
         end
+    p_refwin_rep #(.W(SW), .N(12)) u_l4rep (.clk(clk), .d(l3_x[2 -: SW]), .q(l4_sc));
     p_refwin_rep #(.W(2 + YW), .N(4)) u_l5rep (.clk(clk), .d({l4_m, l4_y2[1 -: YW]}), .q(l5_c));
     // stage 6: row i from bank (y + i) mod 4, output word u = R word (m + u) mod 3
     reg  [TW-1:0] lt [1:6];

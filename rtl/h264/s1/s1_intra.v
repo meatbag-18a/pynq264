@@ -217,6 +217,13 @@ module s1_intra #(
     wire        s_iss = s_act && loc < 4'd7;    // a pass is issued
     wire        s_rd;               // read the next window's row group
     wire        luma = !win[2];
+    // win[2] per block column k, for the left-sample select hl_d and the
+    // DC / H prediction registers hd of that column (closure plan A4: win[2]
+    // alone had 244 sinks, the SAD unit's in_tag[5] in the CP14 router
+    // overuse list). Each copy toggles on its own value where win counts
+    // 3 -> 4, so yosys does not merge the copies back into win[2]; they are
+    // written wherever win is and always equal it.
+    reg  [3:0]  win2_k;
     wire        w_last = luma ? loc == (win == 3'd3 ? 4'd11 : 4'd6) : loc == 4'd3;
     // plane lane steps (see the plane lanes below): reset, + base, + b << j
     // for lanes with x[j] set, row (write the row, + c)
@@ -396,13 +403,13 @@ module s1_intra #(
     always @*
         for (r2 = 0; r2 < 4; r2 = r2 + 1)
             for (k2 = 0; k2 < 4; k2 = k2 + 1) begin
-                if (!luma)
+                if (win2_k[k2])
                     hl_d[4*r2 + k2] = k2 < 2 ? lcb[r2] : lcr[r2];
                 else if (k2 == 0)
                     hl_d[4*r2 + k2] = lc[r2];
                 else
                     hl_d[4*r2 + k2] = sg[128*r2 + 32*k2 - 8 +: 8];
-                hl[4*r2 + k2] = luma && loc == 4'd3 ? lc[r2] : hl_d[4*r2 + k2];
+                hl[4*r2 + k2] = !win2_k[k2] && loc == 4'd3 ? lc[r2] : hl_d[4*r2 + k2];
             end
     // DC: four dc4 units, block column k (I4x4: top from abv, left from hl;
     // chroma: component k[1], block {group, k[0]}, the 8.3.4.1-3 rules).
@@ -419,7 +426,7 @@ module s1_intra #(
             d_st = px(abv, 4*k3) + px(abv, 4*k3 + 1) + px(abv, 4*k3 + 2) + px(abv, 4*k3 + 3);
             d_sl = hl_d[k3] + hl_d[4 + k3] + hl_d[8 + k3] + hl_d[12 + k3];
             d_b = {win[0], k3[0]};
-            if (luma) begin
+            if (!win2_k[k3]) begin
                 d_t = win != 3'd0 || top_av;
                 d_l = k3 != 0 || left_av;
             end else if (d_b == 2'd1) begin
@@ -430,7 +437,7 @@ module s1_intra #(
                 d_t = top_av; d_l = left_av;
             end
             for (r3 = 0; r3 < 4; r3 = r3 + 1)
-                hd[4*r3 + k3] <= loc == 4'd1 ? dc4(d_st, d_sl, d_t, d_l) : luma && loc == 4'd4 ? l_dc : hl[4*r3 + k3];
+                hd[4*r3 + k3] <= loc == 4'd1 ? dc4(d_st, d_sl, d_t, d_l) : !win2_k[k3] && loc == 4'd4 ? l_dc : hl[4*r3 + k3];
         end
 
     // plane rows: 16 lanes, each an accumulator of the plane value
@@ -654,6 +661,7 @@ module s1_intra #(
                             ms <= M_SAD;
                             s_act <= 1'b1;
                             win <= 3'd0; loc <= 4'd0;
+                            win2_k <= 4'd0;
                             prow <= 2'd0;
                             abv <= top;
                             tctx <= mctx[cx];
@@ -664,6 +672,12 @@ module s1_intra #(
                             loc <= w_last ? 4'd0 : loc + 1'b1;
                             if (w_last) begin
                                 win <= win + 1'b1;
+`ifdef S1_BROKEN_WIN2
+                                // bench self-test (sim/h264/ipred_broken.py): copy k never set
+                                win2_k <= win2_k ^ ({4{win[1:0] == 2'd3}} & ~(4'd1 << `S1_BROKEN_WIN2));
+`else
+                                win2_k <= win2_k ^ {4{win[1:0] == 2'd3}};
+`endif
                                 if (win == 3'd5) s_act <= 1'b0;
                             end
                         end
