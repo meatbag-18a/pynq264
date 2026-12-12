@@ -6,14 +6,15 @@ cd "$(dirname "$0")"
 TAG=$(cat TAG); S=summary; mkdir -p $S
 export PRJXRAY_DB_DIR=$PWD/tools/db
 {
-printf '%-3s %-8s %-6s %-9s %-9s %-9s %-8s %s\n' var iters min@it min last routed fmax args
+printf '%-4s %-6s %-6s %-8s %-8s %-7s %-11s %-11s %s\n' var iters min@it min last routed placed_fmax routed_fmax "clock router [placer]"
 for d in out/*/; do
 	v=$(basename "$d"); [[ $v == P ]] && continue; [[ -f $d/pnr.log ]] || continue
 	c=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" $d/pnr.log | sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/' |
-		awk '{if(NR==1||$2<m){m=$2;mi=$1} l=$2; it=$1} END{printf "%-8s %-6s %-9s %-9s", it, mi, m, l}')
+		awk '{if(NR==1||$2<m){m=$2;mi=$1} l=$2; it=$1} END{printf "%-6s %-6s %-8s %-8s", it, mi, m, l}')
 	r=no; grep -q "Program finished normally" $d/pnr.log && [[ -f $d/top.fasm ]] && r=yes
-	f=$(grep "Max frequency" $d/pnr.log | tail -1 | grep -oE "[0-9.]+ MHz" | head -1)
-	printf '%-3s %s %-9s %-8s %s\n' "$v" "$c" $r "${f:--}" "$(grep -P "^$v\t" ROUTE_VARIANTS | cut -f2,4 | tr '\t' ' ')"
+	pf=$(grep -m1 "Max frequency" $d/pnr.log | grep -oE "[0-9.]+ MHz" | head -1)
+	f=-; [[ $r == yes ]] && f=$(grep "Max frequency" $d/pnr.log | tail -1 | grep -oE "[0-9.]+ MHz" | head -1)
+	printf '%-4s %s %-7s %-11s %-11s %s\n' "$v" "$c" $r "${pf:--}" "$f" "$(grep -P "^$v\t" ROUTE_VARIANTS | cut -f2,4,5 | tr '\t' ' ')"
 done
 } > $S/table.txt
 cat $S/table.txt

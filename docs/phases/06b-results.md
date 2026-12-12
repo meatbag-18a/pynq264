@@ -1896,6 +1896,52 @@ Iterations took ~5–10 min each on the loaded VM.
     bound) and 46,719 (87.8 %, `lut_sites.py`), the core ~70 % of it.
     Details: docs/phases/07-results.md, "Area: combined design".
 
+### Hand-off runs cp12 / cp12f (closure plan steps 1 and 2) (2026-12-11)
+
+Packages from `rtl/h264/eval/handoff/make_package.sh`, run by the user on a
+faster host (≥ 4 cores, 32 GB). The netlist is run 4's, with the `.orig`
+binary and `--placer-heap-beta 0.5`.
+
+**cp12 (routed from a reloaded placement; the user stopped it early): not
+comparable with run 4.**
+- The placement reproduced run 4's exactly.
+- With `--no-pack --no-place` the xilinx uarch never runs `prePlace`, so
+  the measured delay matrix is never built and router2's A* uses the
+  fallback formula.
+- Iteration 1 reached 98,726 overused wires, against 72,014 for the same
+  placement routed in one run.
+
+| variant | router | lowest overuse (iteration) | last |
+|---|---|---:|---:|
+| A | default | 24,736 (5) | 24,883 (6) |
+| B | cong-mult 0.5, bb-expand-max 3 | 30,399 (5) | still falling |
+| C | cong-mult 1.0, bb-expand-max 3 | 22,002 (6) | still falling |
+| D | as B, 75 MHz | identical to B through iteration 5 | |
+
+`FLOW=full` (each variant runs pack, place and route) is now the default:
+package cp12f, c9c228b. The table only says that the bounded variants were
+still falling where the default had turned. D matching B wire for wire
+shows the clock override changed nothing in reload mode.
+
+**Where the overuse sits (variant A, iteration 5, 24,736 wires).**
+- It is local wiring: SINGLE 26 %, DOUBLE 25 %, PINFEED + LUTINPUT 32 %,
+  BENTQUAD 7 %. Long wires (V/HLONG, H/VQUAD) are under 5 %.
+- It is not the BRAM buses or long nets. It is pin access and short-wire
+  demand inside the densest block, x ≈ 40–70, y ≈ 32–104 (8×8 bins). The
+  router can permute LUT pins, so the LUT-pin overuse is contention, not
+  a hard conflict.
+
+**Run 4's placement density** (`lut_density.py` on cp12's `placed.json`):
+- 30,250 of 53,200 LUT positions (56.9 %).
+- Almost every 8×8 bin from y = 8 to 112 is at 90–100 %.
+- The PL below y ≈ 120 is nearly empty, as in run 2.
+
+So `--placer-heap-beta 0.5` packs the occupied area to full positions. It
+does not spread into the empty strip. That is the main driver of the
+overuse floor: the candidate-1/2 picture in the diagnosis, now measured.
+The next package (cp13: run 5 netlist, `--placer-heap-beta` 0.5 / 0.45 /
+0.4 crossed with two router settings) tests this directly.
+
 ### Timing fixes for run 5 (closure plan step 3) (2026-12-11)
 
 RTL fixes for the start points and high-fanout nets of run 4 (above), with

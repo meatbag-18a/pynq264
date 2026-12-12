@@ -76,6 +76,8 @@ do_route() {
 	local v=$1 line freq stop args xdc
 	line=$(grep -P "^$v\t" ROUTE_VARIANTS); freq=$(cut -f2 <<<"$line"); stop=$(cut -f3 <<<"$line"); args=$(cut -f4 <<<"$line")
 	[[ $args == - ]] && args=""
+	local placer; placer=$(cut -s -f5 <<<"$line")   # optional 5th column: placer args instead of PLACER_ARGS
+	[[ -z $placer || $placer == - ]] && placer=$(cat PLACER_ARGS)
 	mkdir -p out/$v; xdc=inputs/clock.xdc
 	local placed=out/P/placed.json
 	if [[ $freq != - ]]; then
@@ -89,12 +91,12 @@ do_route() {
 	else freq=$FREQ; fi
 	local extra=(--router2-heatmap out/$v/hm)
 	[[ $stop != stop6 ]] && extra+=(--write out/$v/routed.json -o fasm=out/$v/top.fasm)
-	log "$v start ($FLOW flow): router args '$args', clock $freq MHz, stop rule $stop"
+	log "$v start ($FLOW flow): placer '$placer', router '$args', clock $freq MHz, stop rule $stop"
 	if [[ $FLOW == full ]]; then
-		run_np out/$v "$stop" --json inputs/top.json "${DEV[@]}" -o xdc="$xdc" --freq "$freq" $(cat PLACER_ARGS) \
+		run_np out/$v "$stop" --json inputs/top.json "${DEV[@]}" -o xdc="$xdc" --freq "$freq" $placer \
 			-o place-metrics=out/$v/place_metrics.txt -o place-metrics-paths=200 \
 			$(cat ROUTE_ARGS 2>/dev/null) $args "${extra[@]}"
-		if [[ -f EXPECT && $placed == out/P/placed.json ]]; then e=$(cat EXPECT)
+		if [[ -f EXPECT && $placed == out/P/placed.json && $placer == "$(cat PLACER_ARGS)" ]]; then e=$(cat EXPECT)
 			if cat out/$v/pnr.log out/$v/place_metrics.txt 2>/dev/null | grep -qF "$e"; then log "$v: placement matches the reference ($e)"
 			else log "$v: WARNING: placement differs from the reference ($e not in the log)"; fi
 		fi
