@@ -18,6 +18,7 @@
 #   SKIP_PLACE=1 ./run.sh        reuse an existing out/P/placed.json
 #   NO_SCREEN=1 ./run.sh         no screen: everything in the background, logs only
 #   STALL_MIN=n                  kill a job whose log has not grown for n minutes (default 25)
+#                                while packing/placing; STALL_ROUTE_MIN (default 180) once routing
 # When run.log says "all jobs done": ./collect.sh -> results-<tag>.tgz
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -47,9 +48,15 @@ run_np() {
 		# that never finishes an iteration on an over-dense design) kills the job
 		size=$(stat -c %s "$O/pnr.log" 2>/dev/null || echo 0)
 		if (( size != last_size )); then last_size=$size; last_change=$SECONDS
-		elif (( SECONDS - last_change > ${STALL_MIN:-25} * 60 )); then
-			log "$(basename "$O"): stop: no log output for ${STALL_MIN:-25} min (stalled: $(tail -1 "$O/pnr.log" | cut -c1-80))"
+		else
+			# a router iteration on a dense design can run silent for a long time: once the
+			# router has started, the limit is STALL_ROUTE_MIN (default 180), not STALL_MIN
+			local lim=${STALL_MIN:-25}
+			grep -aq 'Running main router loop' "$O/pnr.log" && lim=${STALL_ROUTE_MIN:-180}
+			if (( SECONDS - last_change > lim * 60 )); then
+			log "$(basename "$O"): stop: no log output for $lim min (stalled: $(tail -1 "$O/pnr.log" | cut -c1-80))"
 			kill "$p"; last_change=$SECONDS
+			fi
 		fi
 		if [[ $rule != none ]]; then
 			vals=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" "$O/pnr.log" | sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/')
