@@ -32,7 +32,7 @@ YOSYS_V071_COMMIT=b4c586fd37d0ec61bb38fc1a85fd6a2fde48fcd1
 # so the prjxray-db pin still matches the nextpnr it was made for. Moving to a
 # new openXC7 nextpnr means rebasing the fork branch and updating both.
 NEXTPNR_FORK_BASE=12b4fb47e13de471fe434ef957baebbf2c090545
-NEXTPNR_FORK_HASH=9935c3fb6b7fbe27de6c410b398feb1467f941fd
+NEXTPNR_FORK_HASH=68242b513443aaaf781747a8b0693a89ce392acb
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }

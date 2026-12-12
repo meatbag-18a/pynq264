@@ -81,11 +81,45 @@ attributed to meatbag-18a, set in the submodule's local git config.
     stays off by default in the fork. The mode A P&R packages pass
     `-o carry-trim=on` explicitly.
 
+- `878a25e` xilinx: build the delay matrix in `preRoute` for a reloaded
+  placement (closure plan step A1, docs/prompts/closure-plan-mode-a.md).
+  - `xilinx.cc`: the `-o delay-matrix` handling moves from `prePlace()` into
+    `ensure_delay_matrix()`, called from `prePlace()` and `preRoute()`; it
+    runs once per process (`dm_attempted`). Before, a run with
+    `--no-pack --no-place` never built the table, so router2's A* ran on
+    the tuned formula (run 4 core: 98,726 overused wires after iteration 1
+    instead of the full flow's 72,014).
+  - The full flow is unchanged: the table is built once, in `prePlace()`.
+
+- `68242b5` xilinx: recognise a carry DI's own 5LUT by placement on a
+  reloaded design.
+  - `xilinx.cc` (`assign_cell_tags`): since `f29e8ae` the own-5LUT test used
+    the packer's cluster and `constr_*`, which a reloaded `placed.json` does
+    not have. Every DI then looked bypassed, and a chain root with a 5LUT
+    on DI0 stopped with "needs the bypass pin that CYINIT net ... holds":
+    no fork binary could reload a placement. The 5LUT bel in the same
+    position of the CARRY4's slice now counts too.
+  - Checks, both commits (2026-12-12, `rtl/h264/eval/carry_test/run.sh`):
+    - default and `NEXTPNR_ARGS="-o carry-trim=on"`: `check_carry_di.py` OK,
+      bit2fasm round trip identical; with carry-trim, `top.frames` is
+      identical to the hardware-checked `9935c3f` build
+      (`build/carry/carry_test_trim/`), so the full flow is unchanged.
+    - reload of the carry test placement (carry-trim): routes, 0 overuse;
+      `check_carry_di.py` output identical to the full flow's. Overused
+      wires after iteration 1: 2,687, against 2,666 in the full flow and
+      3,091 with `-o delay-matrix=off` (the old reload behaviour). The
+      table itself is the same (it depends on the chipdb only); the
+      remaining 0.8 % was not traced (the routed result differs too).
+    - the combined design's and the core's placements
+      (`build/handoff/cp14r`, `cp12r`) load and reach router setup on the
+      VM. Their iteration-1 figures are the host's job: packages `cp14r`
+      and `cp12r` (`rtl/h264/eval/handoff/make_cp14r.sh`).
+
 ## Status
 
-- Pinned: `9935c3f` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
-  fork's `carry-di-bypass`. Its default behaviour is `dce200b`'s (carry-trim
-  is opt-in).
+- Pinned: `68242b5` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
+  fork's `carry-di-bypass`. Its default behaviour in the full flow is
+  `dce200b`'s (carry-trim is opt-in).
 - T2 (`f29e8ae`) checked without hardware (`rtl/h264/eval/carry_test/`): the test design
   routes, the bypassed DIs use the AX-DX leg, every CARRY4 DI and S stays
   on its yosys net (`check_carry_di.py`), and the bitstream round-trips
@@ -102,12 +136,15 @@ attributed to meatbag-18a, set in the submodule's local git config.
 
 ## Installed binary
 
-Installed by hand on 2026-12-11 (an incremental build of `9935c3f` in
+Installed by hand on 2026-12-12 (an incremental build of `68242b5` in
 `pynq/src/nextpnr/build`), without running `install.sh`:
-- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `9935c3f`, sha256
-  `4f2ea8510756874cdfdd56caddfb6a2fb5d548f9f16cbf6a70ecf7eb0e66d588`. It
+- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `68242b5`, sha256
+  `34cf2769c00b584f1d04a7c5d65d076420d890b861c12b487571e4ce65b84e54`. It
   still prints "Version 12b4fb4": the version string comes from the cmake
   configure step, which predates the fork commits.
+- `pynq/opt/bin/nextpnr-himbaechel.9935c3f`: the previous fork binary
+  (`9935c3f`), sha256
+  `4f2ea8510756874cdfdd56caddfb6a2fb5d548f9f16cbf6a70ecf7eb0e66d588`.
 - `pynq/opt/bin/nextpnr-himbaechel.dce200b`: the previous fork binary
   (`dce200b`), sha256
   `cc4f93c5291f2d987c9c6ad063685bd741ed5987c05d0aee4e79fd0bf2366ac3`.
@@ -123,5 +160,5 @@ Installed by hand on 2026-12-11 (an incremental build of `9935c3f` in
   (honoured by the `nextpnr-xilinx` shim).
 
 The next normal `pynq/install.sh` rebuilds nextpnr from the pin and
-installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae` and `.dce200b` files stay
+installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae`, `.dce200b` and `.9935c3f` files stay
 until removed.
