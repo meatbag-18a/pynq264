@@ -129,10 +129,16 @@ module h264_mbwriter (
     function [4:0] ncavg;           // 9.2.1 nC from nA/nB and availability
         input [4:0] a, b;
         input       av_a, av_b;
+        reg [4:0] x, y;
         reg [5:0] s;
         begin
-            s = {1'b0, a} + {1'b0, b} + 6'd1;
-            ncavg = (av_a && av_b) ? s[5:1] : av_a ? a : av_b ? b : 5'd0;
+            // (x + y + 1) >> 1 with x = y = the one available value (or 0)
+            // when not both are: the selects fold into the adder's S LUTs
+            // instead of a 5-bit mux behind the carry chain (Phase 7).
+            x = av_a ? a : av_b ? b : 5'd0;
+            y = av_b ? b : av_a ? a : 5'd0;
+            s = {1'b0, x} + {1'b0, y} + 6'd1;
+            ncavg = s[5:1];
         end
     endfunction
 
