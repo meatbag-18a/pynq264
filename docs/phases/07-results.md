@@ -587,3 +587,60 @@ in `build/carry_rtl/pack_r5`.
 The 9-bit pair chains are padded to 12, so dead positions rise
 1,524 → 1,669. With `-o carry-trim=on` the gain is therefore about 145
 larger: about −1,230 by `carry_map.py`'s live counts. This was not packed.
+
+## CP14: the combined design after the area cuts (2026-12-11/12)
+
+Package `build/handoff/cp14.tgz` (`rtl/h264/eval/handoff/`):
+- design: `mode_a_draft_top` at 7a0b3ea (core) / 70fe0fa (capture, `DEBUG=0`, eye map, one
+  sysclk MMCM);
+- fork binary 9935c3f with `-o carry-trim=on`, full flow per variant, `--freq 100`.
+
+**Pack** (`build/mode_a_cp14/summary.txt`): 41,084 `SLICE_LUTX` cells, T1 lower bound
+23,230, `lut_sites.py` upper bound **37,525 positions (70.5 %)**; 39,471 (74.2 %) without
+carry-trim. 3,436 CARRY4, 58 RAMB36 + 3 RAMB18, 2 MMCM.
+
+**V5 on the VM** (`--placer-heap-beta 0.45`, default router; `build/cp14_vm/cp14/out/V5/`):
+- Placement completes: 15 HeAP iterations in 8,032 s, best legal wirelength 2.34M at
+  iteration 10; SA 470 s. **32,752 positions occupied (61.6 %).**
+- Post-placement Fmax:
+
+  | clock | Fmax | target | |
+  |---|---:|---:|---|
+  | `clk_core` | 72.93 MHz | 71.67 | pass |
+  | `clk_px` | 131.04 MHz | 148.5 | **fail** |
+  | `clk_sys` | 112.94 MHz | 125 | **fail** |
+  | `clk_rd` | 109.59 MHz | 100 | pass |
+  | `tclk_g` | 374.39 MHz | 148.5 | pass |
+
+- The `clk_px` failures are distance: the 200 worst paths have a mean start-to-end
+  distance of 159 tiles and a median detour of 1.08. 473 connections fail (mean 75
+  tiles). They start in `hdmi_audio.v:96` (tap pipeline), `hdmi_pkt_ecc`,
+  `hdmi_pkt_parse` and `hdmi_rx_board.v:116`. The capture logic is scattered among the
+  core's cells.
+- Router2 (default) overused wires per iteration:
+
+  | 1 | 2 | 3 | 4 | 5 | **6** | 7 | 8 | 10 | 12 | 14 |
+  |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | 86,849 | 38,259 | 21,813 | 15,782 | 13,932 | **13,898** | 14,262 | 14,771 | 16,915 | 20,640 | 24,164 |
+
+  Stopped by the stop rule after 8 rising iterations (6.3 h in total, peak 2.0 GB).
+- At the floor: LUT input pins 39 % of the overuse, SINGLE + DOUBLE 43 %, long wires
+  under 6 %. It is concentrated in the 8×8 bins at grid y ≈ 64–104. Nets with the most
+  overuse: `u_x.u_ldc.hcol` / `hrow`, `u_s1.u_sad.in_tag[5]`, `u_win.l4_s[2:1]`,
+  `u_x.u_ldc.rnd`, `aud.a.rst_dec`, `dec.ecc.done`.
+
+**User's host** (reported, files not back yet):
+- V1 (beta 0.5, `--router2-cong-mult 0.5 --router2-bb-expand-max 3`): post-placement
+  80.26 MHz (core); router iteration 1 at 97,908 overused wires; then killed by the old
+  25-min stall rule (fixed in `run.sh`, 21e1164).
+- P (beta 0.45): 130.62 MHz, matching V5's `clk_px`.
+
+**Reading:**
+- The area cuts made the design placeable: at 87.8 % HeAP never finished an iteration.
+- With the default router the floor is the same size as the core-alone run 4's (14.3k),
+  on a design ~20 % larger.
+- Spreading (beta 0.45 against 0.5) lowers first-iteration overuse by 11 % but costs
+  core timing (80.3 → 72.9 MHz).
+- The capture clocks need the capture logic kept together.
+
+The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
