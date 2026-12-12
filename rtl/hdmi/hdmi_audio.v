@@ -21,6 +21,11 @@
 // feeding aud_capture: clock `clk_rd` (FCLK0), stream m_valid_o/m_data_o/m_ready_i to the
 // capture engine (rtl/ps7/cap_audio.v). No capture RAM then (capture state/count/drained
 // read 0, ctrl bits 2-6 do nothing, the read-side FIFO level in the status reads 0).
+//
+// DEBUG = 0 (mode A; only with CAPTURE_OUT = 1): no aud_jtag and no snapshots, so nothing
+// of the status register is built; ctrl reads as 0 (BTN1's clr_px still clears). The
+// decoder logic that only fed the status (channel status, InfoFrame copies, packet
+// counters, the pixel-domain PTS) is then unused and pruned by synthesis.
 module hdmi_audio #(
 	parameter integer CAP_AW    = 14,     // 16384 x 64 bit capture = 32 RAMB36
 	parameter integer FIFO_AW   = 10,
@@ -29,7 +34,8 @@ module hdmi_audio #(
 	parameter integer PTS_MOD   = 12500,
 	parameter [32:0]  PTS_INIT  = 33'd0,
 	parameter integer W         = 1536,
-	parameter integer CAPTURE_OUT = 0
+	parameter integer CAPTURE_OUT = 0,
+	parameter integer DEBUG       = 1
 ) (
 	// recovered pixel clock domain
 	input  wire        clk_px,
@@ -203,7 +209,8 @@ module hdmi_audio #(
 			.hold(hold), .drained(drained), .rclk(tck), .raddr(mem_addr), .rdata(mem_q));
 	end endgenerate
 
-	// ---------------- snapshots
+	// ---------------- snapshots and the JTAG register (DEBUG)
+	generate if (DEBUG) begin : dbg
 	localparam integer PX0 = 224;            // first bit of the pixel-domain snapshot
 	reg [PX0-1:0] snap_s = 0;
 	reg [95:0]    snap_f = 0;                // bits 384-479: FIFO statistics (sysclk)
@@ -269,13 +276,13 @@ module hdmi_audio #(
 	wire [NG-1:0] snap_en;
 	xil_ff_rep #(.N(NG)) snrep (.clk(clk_px), .d(upd_px & ctrl[0]), .q(snap_en));
 	genvar sg;
-	generate for (sg = 0; sg < NG; sg = sg + 1) begin : sng
+	for (sg = 0; sg < NG; sg = sg + 1) begin : sng
 		localparam integer LO = PX0 + 64 * sg;
 		localparam integer HI = (LO + 63 < W - 1) ? LO + 63 : W - 1;
 		always @(posedge clk_px)
 			if (snap_en[sg])
 				snap_p[HI:LO] <= st_p[HI:LO];
-	end endgenerate
+	end
 	always @(posedge clk_px)
 		if (snap_px)
 			seq_p <= seq_p + 8'd1;
@@ -284,4 +291,10 @@ module hdmi_audio #(
 	aud_jtag #(.W(W), .CAP_AW(CAP_AW)) jt (.tck(tck), .sel(jsel), .capture(jcapture), .shift(jshift),
 		.update(jupdate), .tdi(jtdi), .tdo(jtdo), .status(status), .ctrl(ctrl), .ctrl_toggle(ctog),
 		.mem_addr(mem_addr), .mem_q(mem_q));
+	end else begin : nodbg
+		assign jtdo     = 1'b0;
+		assign ctrl     = 32'd0;
+		assign ctog     = 1'b0;
+		assign mem_addr = {CAP_AW{1'b0}};
+	end endgenerate
 endmodule

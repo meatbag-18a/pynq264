@@ -27,12 +27,18 @@
 //   the audio FIFO's read side runs on FCLK0 and is written to the DDR ring
 //   (docs/capture-interface.md); hdmi_audio's capture RAM is left out. Only the audio
 //   FIFO's read side connects the capture tap to the PS: the repeater path is unchanged.
+// DEBUG = 1 (all bring-up tops): everything above. DEBUG = 0 (mode A, rtl/top/): no JTAG
+//   (neither USER1 nor USER2), no frame CRC, no 32-bit error counters, no snapshots, no
+//   capture statistics and no Gate A registers (ps7_capture DEBUG). The LEDs and BTN0-2
+//   stay; LED3's error blink then comes from a per-clock invalid-symbol flag. The repeater,
+//   audio, EDID proxy and capture engine are the same in both. docs/capture-interface.md.
 module hdmi_rx_board #(
 	parameter integer PASSTHROUGH = 0,
 	parameter integer AUDIO       = 0,
 	parameter integer EDID_PROXY  = 0,
 	parameter integer CAPTURE     = 0,      // needs AUDIO
-	parameter integer INIT_CLASS  = 0      // RX MMCM class in the bitstream (rx_clock_ctrl)
+	parameter integer INIT_CLASS  = 0,     // RX MMCM class in the bitstream (rx_clock_ctrl)
+	parameter integer DEBUG       = 1      // JTAG status chains and statistics (see above)
 ) (
 	input  wire       sysclk,
 	input  wire       hdmi_in_clk_p, hdmi_in_clk_n,
@@ -93,7 +99,12 @@ module hdmi_rx_board #(
 	wire [575:0] status;
 	wire [575:0] jctrl;
 	wire         jtog;
-	xil_bscan #(.CHAIN(1), .W(576)) js (.status(status), .ctrl(jctrl), .ctrl_toggle(jtog));
+	generate if (DEBUG) begin : u1
+		xil_bscan #(.CHAIN(1), .W(576)) js (.status(status), .ctrl(jctrl), .ctrl_toggle(jtog));
+	end else begin : nou1
+		assign jctrl = 576'd0;
+		assign jtog  = 1'b0;
+	end endgenerate
 	wire jtog_rx, jtog_sys;
 	sync_bits sj1 (.clk(rx1), .d(jtog), .q(jtog_rx));
 	sync_bits sj2 (.clk(sysclk), .d(jtog), .q(jtog_sys));
@@ -127,6 +138,7 @@ module hdmi_rx_board #(
 	wire [8:0]  delays;
 	wire [7:0]  relocks;
 	wire [95:0] err_inv, err_disp;
+	wire        err_any;
 	wire [12:0] h_total, h_active;
 	wire [11:0] v_total, v_active;
 	wire        h_pol, v_pol, interlaced;
@@ -137,29 +149,38 @@ module hdmi_rx_board #(
 		.tap_isl_start(tap_isl_start), .tap_isl_nib(tap_nib), .tap_hdmi(tap_hdmi),
 		.lane_locked(lane_locked), .eye_len(eye_len), .eye_start(eye_start), .offsets(offsets), .scans(scans),
 		.delays(delays), .relocks(relocks), .err_invalid(err_inv), .err_disp(err_disp),
-		.h_total(h_total), .h_active(h_active), .v_total(v_total), .v_active(v_active),
+		.err_any(err_any), .h_total(h_total), .h_active(h_active), .v_total(v_total), .v_active(v_active),
 		.h_pol(h_pol), .v_pol(v_pol), .interlaced(interlaced), .frames(frames));
 
 	wire [31:0] crc;
 	wire [15:0] islands;
-	frame_crc fc (.clk(rx1), .de(tap_de), .rgb(tap_rgb), .vsync(tap_vs), .v_pol(v_pol), .isl_start(tap_isl_start),
-		.crc(crc), .islands(islands));
+	generate if (DEBUG) begin : fcg
+		frame_crc fc (.clk(rx1), .de(tap_de), .rgb(tap_rgb), .vsync(tap_vs), .v_pol(v_pol),
+			.isl_start(tap_isl_start), .crc(crc), .islands(islands));
+	end else begin : nofc
+		assign crc = 32'd0;
+		assign islands = 16'd0;
+	end endgenerate
 
 	// ---------------- Phase 4 audio (capture-tap consumer, own JTAG chain)
 	generate if (AUDIO) begin : aud
 		wire tck, jsel, jcap, jsh, jupd, jtdi, jtdo;
-		xil_bscan_port #(.CHAIN(2)) jp (.tck(tck), .tdi(jtdi), .sel(jsel), .capture(jcap), .shift(jsh),
-			.update(jupd), .tdo(jtdo));
+		if (DEBUG) begin : u2
+			xil_bscan_port #(.CHAIN(2)) jp (.tck(tck), .tdi(jtdi), .sel(jsel), .capture(jcap), .shift(jsh),
+				.update(jupd), .tdo(jtdo));
+		end else begin : nou2
+			assign {tck, jsel, jcap, jsh, jupd, jtdi} = 6'd0;
+		end
 		wire        c_clk, c_valid, c_ready;
 		wire [63:0] c_data;
 		wire [32:0] c_pts_gray;
-		hdmi_audio #(.CAPTURE_OUT(CAPTURE)) a (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .tap_isl(tap_isl),
+		hdmi_audio #(.CAPTURE_OUT(CAPTURE), .DEBUG(DEBUG)) a (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .tap_isl(tap_isl),
 			.tap_isl_start(tap_isl_start),
 			.tap_isl_nib(tap_nib), .clk_sys(sysclk), .rx_khz(rx_khz), .tck(tck), .jsel(jsel), .jcapture(jcap),
 			.jshift(jsh), .jupdate(jupd), .jtdi(jtdi), .jtdo(jtdo), .aud_seen(),
 			.clk_rd(c_clk), .m_valid_o(c_valid), .m_data_o(c_data), .m_ready_i(c_ready), .pts_gray_o(c_pts_gray));
 		if (CAPTURE) begin : cap
-			ps7_capture pc (.aclk(c_clk), .s_valid(c_valid), .s_data(c_data), .s_ready(c_ready),
+			ps7_capture #(.DEBUG(DEBUG)) pc (.aclk(c_clk), .s_valid(c_valid), .s_data(c_data), .s_ready(c_ready),
 				.pts_gray(c_pts_gray), .btn(btn));
 		end else begin : nocap
 			assign c_clk   = 1'b0;
@@ -234,7 +255,7 @@ module hdmi_rx_board #(
 	end endgenerate
 
 	// ---------------- status register (576 bits, LSB first; field map in
-	// sw/jtag/hdmi_status.py). Multi-bit values from the recovered clock
+	// sw/jtag/hdmi_status.py; DEBUG only: unused and pruned otherwise). Multi-bit values from the recovered clock
 	// domain are copied into a snapshot every 2^20 clocks; JTAG captures
 	// asynchronously, so the reader reads twice and compares. Single-bit
 	// flags and the system-clock fields are live.
@@ -264,7 +285,9 @@ module hdmi_rx_board #(
 	reg [95:0] e_prev = 0;
 	always @(posedge rx1) begin
 		errwin <= errwin + 28'd1;
-		if (err_inv[31:0] != e_prev[31:0] || err_inv[63:32] != e_prev[63:32] || err_inv[95:64] != e_prev[95:64])
+		// DEBUG: a counter changed; else the per-clock flag (the counters are not built then)
+		if (DEBUG ? (err_inv[31:0] != e_prev[31:0] || err_inv[63:32] != e_prev[63:32] ||
+		             err_inv[95:64] != e_prev[95:64]) : err_any)
 			err_seen <= 1'b1;
 		e_prev <= err_inv;
 		if (errwin == 28'd148500000) begin

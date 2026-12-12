@@ -31,6 +31,7 @@ module hdmi_rx_core #(
 	output wire [7:0]  relocks,
 	output reg  [95:0] err_invalid,       // 3 x 32-bit counters, lane 0 in [31:0]
 	output reg  [95:0] err_disp,
+	output reg         err_any = 1'b0,    // an invalid symbol on any lane (registered, per clock)
 	output wire [12:0] h_total, h_active,
 	output wire [11:0] v_total, v_active,
 	output wire        h_pol, v_pol, interlaced,
@@ -71,6 +72,8 @@ module hdmi_rx_core #(
 		.h_total(h_total), .h_active(h_active), .v_total(v_total), .v_active(v_active),
 		.h_pol(h_pol), .v_pol(v_pol), .interlaced(interlaced), .frames(frames));
 
+	always @(posedge clk)
+		err_any <= |e_inv;
 	integer k;
 	always @(posedge clk) begin
 		for (k = 0; k < 3; k = k + 1) begin

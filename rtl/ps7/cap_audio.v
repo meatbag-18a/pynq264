@@ -39,7 +39,8 @@ module cap_audio #(
     parameter integer DAT_AW    = 6,             // data FIFO: 2^DAT_AW words
     parameter [31:0]  BASE_RST  = 32'h0A00_0000,
     parameter [31:0]  SIZE_RST  = 32'h0010_0000,
-    parameter [15:0]  VERSION   = 16'd1
+    parameter [15:0]  VERSION   = 16'd1,
+    parameter integer STATS     = 1              // 0: DROP_RING..IN_WORDS (0x34-0x4C) read 0
 ) (
     input  wire        aclk,
     input  wire        aresetn,
@@ -417,13 +418,15 @@ module cap_audio #(
             6'h09: r_rdata = {i_valid, i_dout[62:32]};
             6'h0A: r_rdata = i_dout[95:64];
             6'h0B: r_rdata = i_dout[127:96];
-            6'h0D: r_rdata = c_drop_ring;
-            6'h0E: r_rdata = c_drop_idx;
-            6'h0F: r_rdata = c_skip;
-            6'h10: r_rdata = c_blocks;
-            6'h11: r_rdata = c_axi_err;
-            6'h12: r_rdata = alloc_b - rd_ptr;
-            6'h13: r_rdata = c_in;
+            // statistics (jtag/capture.tcl; sw/pump reads none of them): with STATS = 0 the
+            // counters have no load and are pruned
+            6'h0D: r_rdata = STATS ? c_drop_ring : 32'd0;
+            6'h0E: r_rdata = STATS ? c_drop_idx : 32'd0;
+            6'h0F: r_rdata = STATS ? c_skip : 32'd0;
+            6'h10: r_rdata = STATS ? c_blocks : 32'd0;
+            6'h11: r_rdata = STATS ? c_axi_err : 32'd0;
+            6'h12: r_rdata = STATS ? alloc_b - rd_ptr : 32'd0;
+            6'h13: r_rdata = STATS ? c_in : 32'd0;
             6'h14: r_rdata = pts_now[31:0];
             6'h15: r_rdata = {31'd0, pts_hi};
             default: r_rdata = 32'd0;

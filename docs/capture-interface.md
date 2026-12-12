@@ -16,7 +16,7 @@ definitions: `sw/pump/capture_regs.h`. Version 1 (VERSION[15:0] = 1).
 ## Address map (M_AXI_GP0)
 | Base | Block |
 |---|---|
-| 0x40000000 | Gate A registers (`ps7_regs.v`: ID "VMIR", VERSION, SCRATCH, LEDS, FCLK counter, INPUTS); aliases over the rest of the GP0 window |
+| 0x40000000 | Gate A registers (`ps7_regs.v`: ID "VMIR", VERSION, SCRATCH, LEDS, FCLK counter, INPUTS); aliases over the rest of the GP0 window. Not in the mode A build (below) |
 | 0x43C00000 | capture engine (this document); aliases every 256 bytes up to 0x43C00FFF |
 | 0x43C01000 | probe top only: `hp0_probe` (HP0 pattern writer, HP0 owner, synthetic audio source) |
 
@@ -104,6 +104,20 @@ reset before this block), `[37]` first sample has the IEC 60958 B flag, `[35:33]
   disabled, followed by a reset.
 - **IRQ:** with CTRL[1], IRQF2P[0] is high while the index is non-empty (level). Pop entries
   until STATUS[31:16] = 0 before acknowledging at the GIC.
+
+## Mode A build (`DEBUG = 0`)
+The bring-up tops (`hdmi_capture_top`, …) build `hdmi_rx_board` with `DEBUG = 1`: everything
+above. Mode A (`rtl/top/`) builds it with `DEBUG = 0` (`ps7_capture` DEBUG 0, `cap_audio`
+STATS 0), which leaves out what only bring-up tools read; `sw/pump` reads none of it:
+- **0x34-0x4C read 0:** DROP_RING, DROP_IDX, SKIP_WORDS, BLOCKS, AXI_ERR, FILL, IN_WORDS (the
+  counters are not built). Per-block drops and discontinuities still come with each index
+  entry (IDX_INFO, header word), STATUS[2] still flags an AXI error.
+- **No Gate A registers:** nothing at 0x40000000; the capture engine takes the whole GP0
+  window (it aliases every 256 bytes, so 0x40000000 reads its MAGIC). Still only
+  0x43C00000 + offset is the contract.
+- **No JTAG:** neither BSCANE2 USER1 (`sw/jtag/hdmi_status.py`) nor USER2
+  (`sw/jtag/audcap.py`); `jtag/capture.tcl`'s statistics line reads 0.
+All other registers, the ring, the index and the stream format are the same.
 
 ## Probe top extras (`ps7_hp0_probe_top`, 0x43C01000)
 For running pump's capture path without HDMI: CTRL (0x04) [1] = HP0 owned by the capture

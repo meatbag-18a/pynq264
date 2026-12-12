@@ -3,9 +3,12 @@
 // 0x40000000, the capture engine at 0x43C00000) + cap_audio, whose input is the audio
 // FIFO's read stream in this module's clock (`aclk` = FCLK0, an output: the audio FIFO's
 // read side runs on it). Register map: docs/capture-interface.md, sw/pump/capture_regs.h.
+// DEBUG = 0 (mode A): no Gate A registers (the whole GP0 window goes to the capture
+// engine, which aliases every 256 bytes) and no capture statistics (cap_audio STATS = 0).
 `default_nettype none
 module ps7_capture #(
-    parameter [31:0] VERSION = 32'h0000_0003
+    parameter [31:0] VERSION = 32'h0000_0003,
+    parameter integer DEBUG  = 1
 ) (
     output wire        aclk,
     input  wire        s_valid,
@@ -50,7 +53,7 @@ module ps7_capture #(
     wire [1:0]  a_rvalid, a_rready, a_rlast;
     wire [31:0] a_wdata;  wire [3:0] a_wstrb;  wire a_wlast;
     wire [23:0] a_bid, a_rid;  wire [3:0] a_bresp, a_rresp;  wire [63:0] a_rdata;
-    gp0_split #(.S1_MASK(32'h3FFF_0000), .S1_MATCH(32'h03C0_0000)) split (.aclk(aclk), .aresetn(aresetn),
+    gp0_split #(.S1_MASK(DEBUG ? 32'h3FFF_0000 : 32'h0), .S1_MATCH(DEBUG ? 32'h03C0_0000 : 32'h0)) split (.aclk(aclk), .aresetn(aresetn),
         .m_awid(awid), .m_awaddr(awaddr), .m_awlen(awlen), .m_awvalid(awvalid), .m_awready(awready),
         .m_wdata(wdata), .m_wstrb(wstrb), .m_wlast(wlast), .m_wvalid(wvalid), .m_wready(wready),
         .m_bid(bid), .m_bresp(bresp), .m_bvalid(bvalid), .m_bready(bready),
@@ -63,6 +66,7 @@ module ps7_capture #(
         .s_rid(a_rid), .s_rdata(a_rdata), .s_rresp(a_rresp), .s_rlast(a_rlast), .s_rvalid(a_rvalid),
         .s_rready(a_rready));
 
+    generate if (DEBUG) begin : gatea
     ps7_regs #(.VERSION(VERSION)) regs (.aclk(aclk), .aresetn(aresetn),
         .awid(a_awid), .awaddr(a_awaddr), .awlen(a_awlen), .awvalid(a_awvalid[0]), .awready(a_awready[0]),
         .wdata(a_wdata), .wstrb(a_wstrb), .wlast(a_wlast), .wvalid(a_wvalid[0]), .wready(a_wready[0]),
@@ -70,8 +74,14 @@ module ps7_capture #(
         .arid(a_arid), .araddr(a_araddr), .arlen(a_arlen), .arvalid(a_arvalid[0]), .arready(a_arready[0]),
         .rid(a_rid[11:0]), .rdata(a_rdata[31:0]), .rresp(a_rresp[1:0]), .rlast(a_rlast[0]),
         .rvalid(a_rvalid[0]), .rready(a_rready[0]), .btn(btn), .sw(2'b00), .leds());
+    end else begin : nogatea
+        // slave 0 is never selected (S1_MASK 0 matches every address)
+        assign {a_awready[0], a_wready[0], a_bvalid[0], a_arready[0], a_rvalid[0], a_rlast[0]} = 6'd0;
+        assign a_bid[11:0] = 12'd0;  assign a_bresp[1:0] = 2'd0;  assign a_rid[11:0] = 12'd0;
+        assign a_rdata[31:0] = 32'd0;  assign a_rresp[1:0] = 2'd0;
+    end endgenerate
 
-    cap_audio cap (.aclk(aclk), .aresetn(aresetn),
+    cap_audio #(.STATS(DEBUG)) cap (.aclk(aclk), .aresetn(aresetn),
         .awid(a_awid), .awaddr(a_awaddr), .awlen(a_awlen), .awvalid(a_awvalid[1]), .awready(a_awready[1]),
         .wdata(a_wdata), .wstrb(a_wstrb), .wlast(a_wlast), .wvalid(a_wvalid[1]), .wready(a_wready[1]),
         .bid(a_bid[23:12]), .bresp(a_bresp[3:2]), .bvalid(a_bvalid[1]), .bready(a_bready[1]),
