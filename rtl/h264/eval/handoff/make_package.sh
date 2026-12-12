@@ -5,8 +5,11 @@
 # Env: PLACER_ARGS (default "--placer-heap-beta 0.5");
 #      VARIANTS_FILE (default rtl/h264/eval/handoff/ROUTE_VARIANTS.template): the
 #      router variants, all routed from one placement;
-#      EXPECT: a string the placement log must contain (e.g. a known
-#      "Checksum: 0x..." line) to confirm the placement reproduced.
+#      EXPECT: a string the placement log or place_metrics.txt must contain to
+#      confirm the placement reproduced, e.g. the place-metrics header
+#      "worst setup slack -3.472 ns; estimated Fmax 69.15 MHz". (nextpnr's
+#      "Checksum" lines also cover option-dependent attributes, so they only
+#      match runs with identical options.)
 # Writes build/handoff/<tag>/ and build/handoff/<tag>.tgz (+ .sha256).
 # Needs `source pynq/env.sh` (PRJXRAY_DB_DIR) and build/chipdb/.
 set -euo pipefail

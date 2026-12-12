@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # Closure plan steps 1 and 2 (docs/phases/06b-results.md, Run 4 diagnosis).
-#   window P:          place once (--no-route), write out/P/placed.json
-#   one window/variant: route each ROUTE_VARIANTS entry from that placed design
-#                      (--no-pack --no-place); all route the identical placement
+#   FLOW=full (default): every variant runs the whole flow (pack, place, route)
+#                      in its own window. Same netlist, seed and binary, so the
+#                      same placement (checked against EXPECT per variant). Window
+#                      P also places once and writes placed.json for LUT density.
+#   FLOW=reload:       place once in window P, then route every variant from
+#                      out/P/placed.json (--no-pack --no-place). Faster, but the
+#                      openXC7 binaries skip the measured delay matrix on a
+#                      reloaded design (it is built in prePlace), so router2 runs
+#                      on the fallback formula and converges worse: run 4's
+#                      netlist starts at 98.7k overused wires instead of 72.0k.
 #   window ctl:        the controller (starts P, then the variants, PARALLEL at a time)
 # Everything runs in a detached GNU screen session named cp-<tag>:
 #   ./run.sh                     start (prints how to attach)
@@ -13,7 +20,7 @@
 # When run.log says "all jobs done": ./collect.sh -> results-<tag>.tgz
 set -uo pipefail
 cd "$(dirname "$0")"
-TAG=$(cat TAG); SES=cp-$TAG; export NICE=${NICE:-10}
+TAG=$(cat TAG); SES=cp-$TAG; export NICE=${NICE:-10}; export FLOW=${FLOW:-full}
 export LD_LIBRARY_PATH=$PWD/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 NP=$PWD/bin/nextpnr-himbaechel
 period() { awk '/create_clock/{for(i=1;i<=NF;i++) if($i=="-period") print $(i+1)}' "$1"; }
@@ -60,7 +67,7 @@ do_place() {
 		-o place-metrics-hops=out/P/place_hops.txt -o place-metrics-hops-paths=40 \
 		--no-route --write out/P/placed.json
 	if [[ -f EXPECT ]]; then e=$(cat EXPECT)
-		if grep -qF "$e" out/P/pnr.log; then log "P: placement matches the reference ($e)"
+		if cat out/P/pnr.log out/P/place_metrics.txt 2>/dev/null | grep -qF "$e"; then log "P: placement matches the reference ($e)"
 		else log "P: WARNING: placement differs from the reference ($e not in the log)"; fi
 	fi
 }
@@ -78,13 +85,23 @@ do_route() {
 		xdc=out/$v/clock.xdc
 		sed -E "s/-period [0-9.]+/-period $(awk -v f="$freq" 'BEGIN{printf "%.3f", 1000/f}')/" inputs/clock.xdc > "$xdc"
 		placed=out/$v/placed.json
-		sed -E "s/\"target_freq\": \"[0-9.]+\"/\"target_freq\": \"$(awk -v f="$freq" 'BEGIN{printf "%.6f", f*1e6}')\"/" out/P/placed.json > "$placed"
+		[[ $FLOW == full ]] || sed -E "s/\"target_freq\": \"[0-9.]+\"/\"target_freq\": \"$(awk -v f="$freq" 'BEGIN{printf "%.6f", f*1e6}')\"/" out/P/placed.json > "$placed"
 	else freq=$FREQ; fi
 	local extra=(--router2-heatmap out/$v/hm)
 	[[ $stop != stop6 ]] && extra+=(--write out/$v/routed.json -o fasm=out/$v/top.fasm)
-	log "$v start: router args '$args', clock $freq MHz, stop rule $stop"
-	run_np out/$v "$stop" --json "$placed" "${DEV[@]}" -o xdc="$xdc" --freq "$freq" \
-		--no-pack --no-place $(cat ROUTE_ARGS 2>/dev/null) $args "${extra[@]}"
+	log "$v start ($FLOW flow): router args '$args', clock $freq MHz, stop rule $stop"
+	if [[ $FLOW == full ]]; then
+		run_np out/$v "$stop" --json inputs/top.json "${DEV[@]}" -o xdc="$xdc" --freq "$freq" $(cat PLACER_ARGS) \
+			-o place-metrics=out/$v/place_metrics.txt -o place-metrics-paths=200 \
+			$(cat ROUTE_ARGS 2>/dev/null) $args "${extra[@]}"
+		if [[ -f EXPECT && $placed == out/P/placed.json ]]; then e=$(cat EXPECT)
+			if cat out/$v/pnr.log out/$v/place_metrics.txt 2>/dev/null | grep -qF "$e"; then log "$v: placement matches the reference ($e)"
+			else log "$v: WARNING: placement differs from the reference ($e not in the log)"; fi
+		fi
+	else
+		run_np out/$v "$stop" --json "$placed" "${DEV[@]}" -o xdc="$xdc" --freq "$freq" \
+			--no-pack --no-place $(cat ROUTE_ARGS 2>/dev/null) $args "${extra[@]}"
+	fi
 }
 
 # start <name> <subcommand...>: a screen window (kept open afterwards) or a background job
@@ -103,20 +120,22 @@ controller() {
 	local vs=(${VARIANTS:-${ALL[*]}}) par=${PARALLEL:-}
 	if [[ -z $par ]]; then
 		local cores avail; cores=$(nproc); avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
-		par=$(( cores < avail / 3 ? cores : avail / 3 )); (( par > ${#vs[@]} )) && par=${#vs[@]}; (( par < 1 )) && par=1
+		par=$(( cores < avail / 3 ? cores : avail / 3 )); (( par > ${#vs[@]} + 1 )) && par=$(( ${#vs[@]} + 1 )); (( par < 1 )) && par=1
 	fi
 	log "tag $TAG, netlist clock ${FREQ} MHz, variants: ${vs[*]}, $par at a time, $(use_screen && echo "screen session $SES" || echo "no screen")"
 	mkdir -p out
-	if [[ -n ${SKIP_PLACE:-} && -f out/P/placed.json ]]; then log "P: reusing out/P/placed.json"
+	local queue=("${vs[@]}") active=() v
+	if [[ $FLOW == full ]]; then
+		[[ -n ${SKIP_PLACE:-} ]] || queue+=(P)   # placed.json for LUT density, alongside the variants
+	elif [[ -n ${SKIP_PLACE:-} && -f out/P/placed.json ]]; then log "P: reusing out/P/placed.json"
 	else rm -f out/P/exit; start P _place; wait_exit out/P
 		[[ $(cat out/P/exit) == 0 && -f out/P/placed.json ]] || { log "placement failed, see out/P/pnr.log"; exit 1; }
 	fi
-	local queue=("${vs[@]}") active=() v
-	for v in "${vs[@]}"; do rm -f out/$v/exit; done
 	while (( ${#queue[@]} + ${#active[@]} > 0 )); do
 		local still=(); for v in "${active[@]}"; do [[ -f out/$v/exit ]] || still+=("$v"); done; active=("${still[@]}")
 		while (( ${#active[@]} < par && ${#queue[@]} > 0 )); do
-			v=${queue[0]}; queue=("${queue[@]:1}"); start "$v" _route "$v"; active+=("$v")
+			v=${queue[0]}; queue=("${queue[@]:1}"); rm -f out/$v/exit
+			if [[ $v == P ]]; then start P _place; else start "$v" _route "$v"; fi; active+=("$v")
 		done
 		sleep 10
 	done

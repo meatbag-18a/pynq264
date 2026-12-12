@@ -33,19 +33,26 @@ Options:
 - `PARALLEL=n` sets how many routers run at once. The default is the
   smaller of the core count and RAM/3 GB, capped at the number of
   variants;
-- `SKIP_PLACE=1` reuses an existing `out/P/placed.json`;
+- `SKIP_PLACE=1` skips job P (with `FLOW=reload`: reuses `out/P/placed.json`);
+- `FLOW=reload` routes every variant from one placement (see below);
 - `NICE=` sets the nice level (default 10).
 
 ## The jobs
-1. **P** places once (`--no-route`) and writes `out/P/placed.json`. Run 4's
-   placement took ~12 min on a fast host. If `EXPECT` exists, its line
-   (the post-placement checksum of the reference run) must appear in
-   P's log; `run.log` says whether the placement reproduced.
-2. **Every variant in `ROUTE_VARIANTS`** then routes that same placed design
-   (`--no-pack --no-place`), in parallel. Each router needs ~1.8 GB.
-   Reloading keeps every cell on its site. The router result can differ
-   slightly from a single uninterrupted run, which doesn't matter for
-   comparing variants.
+- **Default, `FLOW=full`:** every variant runs the whole flow (pack, place,
+  route) in its own window. Same netlist, seed and binary means the same
+  placement, as in run 4. `run.log` confirms the placement against
+  `EXPECT` (run 4's place-metrics line) for each variant timed at the
+  netlist's clock.
+  - Window **P** also places once and writes `out/P/placed.json`, which
+    `collect.sh` uses for LUT density per bin.
+  - Each job needs ~1.1 GB while placing and ~1.8 GB while routing; on a
+    4-core, 32 GB host they all run in parallel.
+- **`FLOW=reload`:** P places once, and every variant routes `placed.json`
+  with `--no-pack --no-place`. **Don't use it for convergence
+  comparisons.** On a reloaded design the openXC7 binaries never build
+  the measured delay matrix (it is built before placement), so router2's
+  A* runs on the fallback formula. Run 4's netlist then starts at 98.7k
+  overused wires instead of 72.0k.
 
 `ROUTE_VARIANTS` (tab-separated: name, clock MHz or `-`, stop rule, router
 arguments):
@@ -55,7 +62,7 @@ arguments):
 | A | default router2, step 1 (where the overuse sits at its lowest point) | netlist | killed after iteration 6 |
 | B | `--router2-cong-mult 0.5 --router2-bb-expand-max 3`, step 2 | netlist | rule |
 | C | `--router2-cong-mult 1.0 --router2-bb-expand-max 3` | netlist | rule |
-| D | as B, timed at 75 MHz: fewer critical arcs ignore congestion | 75 MHz | rule |
+| D | as B, timed at 75 MHz: fewer critical arcs ignore congestion (with `FLOW=full` it is also placed at 75 MHz, so its placement differs) | 75 MHz | rule |
 | E | `--router2-cong-mult 0.5 --router2-bb-budget` | netlist | rule |
 
 The rule kills a router if:
@@ -66,9 +73,9 @@ The rule kills a router if:
 Every variant writes `--router2-heatmap` CSVs. A variant that routes
 writes `routed.json` and `top.fasm`.
 
-Note: a variant with its own clock gets its own copy of `placed.json`,
-with the `target_freq` setting rewritten. A reloaded design skips packing,
-which is where the XDC clock reaches the internal clock net.
+Note: with `FLOW=reload`, a variant with its own clock gets its own copy of
+`placed.json`, with the `target_freq` setting rewritten. A reloaded design
+skips packing, which is where the XDC clock reaches the internal clock net.
 
 ## What to bring back
 - `results-<tag>.tgz`: small. It holds `summary/table.txt` (one line per
