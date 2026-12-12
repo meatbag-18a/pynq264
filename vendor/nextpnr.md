@@ -155,11 +155,55 @@ attributed to meatbag-18a, set in the submodule's local git config.
       and with `-o carry-trim=on` identical to the hardware-checked
       `9935c3f` build; `check_carry_di.py` OK, bit2fasm round trip identical.
 
+- `95024cd` xilinx: `-o lut-density=F`, a per-tile LUT density target for
+  HeAP's spreader (closure plan step A3).
+  - **Why.** The spreader counts LUT cells against LUT bels, two per
+    position (6LUT and 5LUT), but most LUT cells block the other bel of
+    their position. A tile counted as over-full only above 16 cells, and an
+    over-full region grew until beta of its bels sufficed. So
+    `--placer-heap-beta` 0.45–0.5 allowed 90–100 % of the positions.
+  - **Syntax.** `-o lut-density=F`, F from 0.3 to 1: the fraction of the
+    LUT positions of every CLB tile the spreader fills (F × 8 positions).
+    Absent: nothing changes. `--placer-heap-beta` still applies to the
+    other cell types.
+  - **How.** `placer_heap`: `PlacerHeapCfg::get_spread_capacity(ctx,
+    bucket)` gives the share of a bucket's bels in a tile that may be
+    filled, asked before every spreading pass. The tile capacity is that
+    share (rounded per tile in a fixed dither pattern, so the mean holds)
+    less the cells fixed there for the pass (carry-chain LUTs move with
+    their CARRY4). It serves both to find over-full tiles and to grow their
+    regions. `xilinx.cc` turns positions into cells with the LUT cells per
+    position of the last legal placement (before the first: an estimate),
+    and logs it every iteration (`lut-density 0.70: 1.224 LUT cells per
+    position ...`). A design that needs more than 97 % of the target gets
+    the target raised, with a warning.
+  - **It is a target for the spreader, not a limit.** The legaliser and the
+    refinement place where they like, and carry chains keep their shape:
+    some bins stay above it.
+  - Checks (2026-12-12, small designs only; docs/phases/07-results.md,
+    "A2/A3"):
+    - capture alone in its region, 8×8-tile bins at least 25 % full:
+      without the option median 91 %, 27 of 54 bins above 90 %; with
+      `-o lut-density=0.70` median 65 %, mean 67 %, 4 of 68 bins above 90 %
+      and 16 above 80 %. The refinement does not undo the spreading;
+    - carry test design without the option: frames identical to `68242b5`,
+      and with `-o carry-trim=on` identical to the hardware-checked
+      `9935c3f` build; `check_carry_di.py` OK, bit2fasm round trip
+      identical.
+    - **Pending on the host:** the H.264 core alone (package `cp12d`) and
+      the combined design (`cp14d`), `rtl/h264/eval/handoff/make_cp14d.sh`.
+      A core placement at 0.72 on the VM was stopped after 13 HeAP
+      iterations (40 min; with an earlier form of the capacity that did not
+      subtract the fixed cells): its iterations took as long as without the
+      option, and the legal wirelength was still falling (1.56M at
+      iteration 13 against the 0.5 baseline's best of 1.76M), which is why
+      HeAP ran on.
+
 ## Status
 
-- Pinned: `0a56d91` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
+- Pinned: `95024cd` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
   fork's `carry-di-bypass`. Its default behaviour in the full flow is
-  `dce200b`'s (carry-trim is opt-in).
+  `dce200b`'s (carry-trim, regions and the LUT density target are opt-in).
 - T2 (`f29e8ae`) checked without hardware (`rtl/h264/eval/carry_test/`): the test design
   routes, the bypassed DIs use the AX-DX leg, every CARRY4 DI and S stays
   on its yosys net (`check_carry_di.py`), and the bitstream round-trips
@@ -176,12 +220,15 @@ attributed to meatbag-18a, set in the submodule's local git config.
 
 ## Installed binary
 
-Installed by hand on 2026-12-12 (an incremental build of `68242b5` in
+Installed by hand on 2026-12-12 (an incremental build of `95024cd` in
 `pynq/src/nextpnr/build`), without running `install.sh`:
-- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `68242b5`, sha256
-  `34cf2769c00b584f1d04a7c5d65d076420d890b861c12b487571e4ce65b84e54`. It
+- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `95024cd`, sha256
+  `543a6bbe8cb56fab1dc73af3523e9368b654ca7e75201722d0c72d75433d02de`. It
   still prints "Version 12b4fb4": the version string comes from the cmake
   configure step, which predates the fork commits.
+- `pynq/opt/bin/nextpnr-himbaechel.68242b5`: the previous fork binary
+  (`68242b5`), sha256
+  `34cf2769c00b584f1d04a7c5d65d076420d890b861c12b487571e4ce65b84e54`.
 - `pynq/opt/bin/nextpnr-himbaechel.9935c3f`: the previous fork binary
   (`9935c3f`), sha256
   `4f2ea8510756874cdfdd56caddfb6a2fb5d548f9f16cbf6a70ecf7eb0e66d588`.
@@ -200,5 +247,5 @@ Installed by hand on 2026-12-12 (an incremental build of `68242b5` in
   (honoured by the `nextpnr-xilinx` shim).
 
 The next normal `pynq/install.sh` rebuilds nextpnr from the pin and
-installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae`, `.dce200b` and `.9935c3f` files stay
+installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae`, `.dce200b`, `.9935c3f` and `.68242b5` files stay
 until removed.
