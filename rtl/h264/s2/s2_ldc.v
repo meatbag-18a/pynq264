@@ -118,20 +118,27 @@ module s2_ldc (
     // the pass decodes of st as registers, set from the next state st_n
     // (below): they select the 320-bit matrix update (fanout and timing,
     // closure step 3: rnd was a high-fanout net in P&R run 4)
-    reg        hcol, hrow;          // st is S_H1 / S_I1; S_H2 / S_I2
-    reg        rnd;                 // st is S_H2: encoder forward, (v + 1) >> 1 after the row pass
+    // hcol: st is S_H1 / S_I1; hrow: S_H2 / S_I2; rnd: S_H2 (encoder
+    // forward, (v + 1) >> 1 after the row pass).
+    // One copy per consumer group (closure plan A4: single hcol / hrow / rnd
+    // registers had 356 / 198 / 127 sinks and topped the router's overuse
+    // list in CP14): hcol_g[y] / hrow_g[y] for matrix row y (h[4y .. 4y+3],
+    // 80 flip-flops), hrow_b[k] for the butterfly's operand b(k+1), rnd_g[k]
+    // for output ov[k]. All copies hold the same value in every cycle.
+    wire [3:0] hcol_g, hrow_g, rnd_g;
+    wire [2:0] hrow_b;
     reg  [3:0] st_n;
     wire signed [19:0] b0 = h[0];
-    wire signed [19:0] b1 = hrow ? h[1] : h[4];
-    wire signed [19:0] b2 = hrow ? h[2] : h[8];
-    wire signed [19:0] b3 = hrow ? h[3] : h[12];
+    wire signed [19:0] b1 = hrow_b[0] ? h[1] : h[4];
+    wire signed [19:0] b2 = hrow_b[1] ? h[2] : h[8];
+    wire signed [19:0] b3 = hrow_b[2] ? h[3] : h[12];
     wire signed [19:0] s01 = b0 + b1, s23 = b2 + b3, d01 = b0 - b1, d23 = b2 - b3;
     wire signed [19:0] o0 = s01 + s23, o1 = s01 - s23, o2 = d01 - d23, o3 = d01 + d23;
     wire signed [19:0] ov [0:3];
-    assign ov[0] = rnd ? (o0 + 20'sd1) >>> 1 : o0;
-    assign ov[1] = rnd ? (o1 + 20'sd1) >>> 1 : o1;
-    assign ov[2] = rnd ? (o2 + 20'sd1) >>> 1 : o2;
-    assign ov[3] = rnd ? (o3 + 20'sd1) >>> 1 : o3;
+    assign ov[0] = rnd_g[0] ? (o0 + 20'sd1) >>> 1 : o0;
+    assign ov[1] = rnd_g[1] ? (o1 + 20'sd1) >>> 1 : o1;
+    assign ov[2] = rnd_g[2] ? (o2 + 20'sd1) >>> 1 : o2;
+    assign ov[3] = rnd_g[3] ? (o3 + 20'sd1) >>> 1 : o3;
     wire       qe_row = st == S_WL && qe_v && qe_tag[19:17] == M_LQ;
     always @* begin
         st_n = st;
@@ -151,11 +158,14 @@ module s2_ldc (
         endcase
         if (rst) st_n = S_IDLE;
     end
+    wire       hcol_n = st_n == S_H1 || st_n == S_I1;
+    wire       hrow_n = st_n == S_H2 || st_n == S_I2;
+    wire       rnd_n  = st_n == S_H2;
+    s2_ldc_rep #(.N(4), .BASE(0)) u_hcol (.clk(clk), .d(hcol_n), .q(hcol_g));
+    s2_ldc_rep #(.N(7), .BASE(4)) u_hrow (.clk(clk), .d(hrow_n), .q({hrow_b, hrow_g}));
+    s2_ldc_rep #(.N(4), .BASE(11)) u_rnd  (.clk(clk), .d(rnd_n),  .q(rnd_g));
     always @(posedge clk) begin
         st <= st_n;
-        hcol <= st_n == S_H1 || st_n == S_I1;
-        hrow <= st_n == S_H2 || st_n == S_I2;
-        rnd <= st_n == S_H2;
         if (rst) begin
             clr_tog <= 1'b0; dcy_set_tog <= 1'b0; dcy_gen <= 1'b0; row <= 2'd0; hc <= 2'd0;
         end else case (st)
@@ -179,21 +189,61 @@ module s2_ldc (
                 end
             default: ;
         endcase
-        // the matrix
-        if (st == S_IDLE && coll_full)
-            for (i2 = 0; i2 < 16; i2 = i2 + 1) h[i2] <= c[i2];
-        else if (hcol)
-            for (i2 = 0; i2 < 16; i2 = i2 + 1)
-                h[i2] <= i2 % 4 == 3 ? ov[i2 / 4] : h[(i2 + 1) % 16];
-        else if (hrow || p_we || qe_row)
-            for (i2 = 0; i2 < 16; i2 = i2 + 1)
+        // the matrix, per element with its row's copies of hcol / hrow.
+        // The butterfly output is the late input, so it is selected first,
+        // by registers only: element i takes ov in the column pass if it is
+        // in column 3 and in the row pass if it is in row 3 (ov index i / 4
+        // or i - 12; both are 3 for element 15). The set load (S_IDLE) can
+        // come after it because hcol / hrow are never set in S_IDLE.
+        for (i2 = 0; i2 < 16; i2 = i2 + 1)
+            if ((i2 % 4 == 3 && hcol_g[i2 / 4]) || (i2 >= 12 && hrow_g[i2 / 4]))
+                h[i2] <= ov[i2 >= 12 ? i2 - 12 : i2 / 4];
+            else if (st == S_IDLE && coll_full)
+                h[i2] <= c[i2];
+            else if (hcol_g[i2 / 4])
+                h[i2] <= h[(i2 + 1) % 16];
+            else if (hrow_g[i2 / 4] || p_we || qe_row) begin
                 if (i2 < 12)
                     h[i2] <= h[i2 + 4];
-                else if (hrow)
-                    h[i2] <= ov[i2 - 12];
                 else if (p_we)
                     h[i2] <= h[i2 - 12];
                 else
                     h[i2] <= {{2{qe_val[18*(i2 - 12) + 17]}}, qe_val[18*(i2 - 12) +: 18]};
+            end
     end
+endmodule
+
+// N registered copies of one bit, for fanout: each copy drives one group of
+// loads. Xilinx FDRE primitives in synthesis, because yosys merges identical
+// inferred flip-flops (keep does not stop opt_merge; as p_refwin_rep); plain
+// registers in simulation. Bench self-test (sim/h264/s2_broken.py):
+// -DS2_BROKEN_LDCREP=k holds copy number k (BASE + index: 0-3 hcol_g, 4-7
+// hrow_g, 8-10 hrow_b, 11-14 rnd_g) at 0.
+module s2_ldc_rep #(
+    parameter N = 2,
+    parameter BASE = 0              // number of copy 0, for the self-test only
+) (
+    input              clk,
+    input              d,
+    output [N-1:0]     q
+);
+`ifdef SYNTHESIS
+    genvar i;
+    generate
+        for (i = 0; i < N; i = i + 1) begin : f
+            FDRE #(.INIT(1'b0)) r (.C(clk), .CE(1'b1), .R(1'b0), .D(d), .Q(q[i]));
+        end
+    endgenerate
+`else
+    reg  [N-1:0] r;
+    integer k;
+    always @(posedge clk) begin
+        r <= {N{d}};
+`ifdef S2_BROKEN_LDCREP
+        for (k = 0; k < N; k = k + 1)
+            if (BASE + k == `S2_BROKEN_LDCREP) r[k] <= 1'b0;
+`endif
+    end
+    assign q = r;
+`endif
 endmodule

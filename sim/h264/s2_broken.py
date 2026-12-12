@@ -15,6 +15,9 @@ Variants (defines in the RTL, simulation self-test only):
   SLOT    input ignores block-slot ownership (a block overwrites a slot
           still in use)
   GEN     deferred blocks take a DC of any generation (no MB pairing)
+  LDCREP=k  s2_ldc: fanout copy k of hcol / hrow / rnd held at 0 (k = 0-14,
+          see s2_ldc_rep; closure plan A4). The default set runs one copy
+          of each group; name others on the command line.
 Builds go to build/h264/cocotb/s2_broken_<variant>/. Exit status 0 iff
 every variant fails at least one test.
 """
@@ -29,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from run import BENCHES, BUILD_ROOT, ROOT, RTL  # noqa: E402
 
-VARIANTS = ["QP48", "ARB", "CREDIT", "SLOT", "GEN"]
+VARIANTS = ["QP48", "ARB", "CREDIT", "SLOT", "GEN", "LDCREP=0", "LDCREP=7", "LDCREP=8", "LDCREP=11"]
 TESTS = "t2_ac_all_qp|t3_i16_all_qp|t5_mixed_overlap"
 
 
