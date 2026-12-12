@@ -5,10 +5,12 @@
     sim/hdmi/run.py                # all benches
     sim/hdmi/run.py tmds_encode    # one bench
 
-Builds go to build/hdmi/cocotb/<bench>/. Xilinx primitives are replaced by
+Builds go to build/hdmi/cocotb/<bench>/ ($HDMI_COCOTB_ROOT/<bench>/ if set);
+BENCH_PARAMS='{"NAME": value}' overrides toplevel parameters (broken variants). Xilinx primitives are replaced by
 the behavioural models in sim/hdmi/models/ (written for these benches; no
 Vivado unisims). Exit status is non-zero if any test fails.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -68,6 +70,7 @@ BENCHES = {
                                   "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
                   + [HERE / "tb/audio_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_audio_e2e", {}),
     "ps7_regs": ("ps7_regs", [ROOT / "rtl/ps7/ps7_regs.v"], "test_ps7_regs", {}),
+    "hpd_seq": ("hpd_seq_tb", [HERE / "tb/hpd_seq_tb.v"], "test_hpd_seq", {}),
 }
 
 
@@ -76,7 +79,9 @@ def main(names):
     failed = []
     for name in names:
         top, srcs, module, params = BENCHES[name]
-        build = ROOT / "build/hdmi/cocotb" / name
+        import json
+        params = {**params, **json.loads(os.environ.get("BENCH_PARAMS", "{}"))}
+        build = Path(os.environ.get("HDMI_COCOTB_ROOT", ROOT / "build/hdmi/cocotb")) / name
         build.mkdir(parents=True, exist_ok=True)
         for h in RTL.glob("*.hex"):            # $readmemh paths are relative to the run directory
             (build / h.name).write_bytes(h.read_bytes())
@@ -84,7 +89,6 @@ def main(names):
         runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
                      includes=[RTL], parameters=params, timescale=("1ps", "1ps"),
                      build_args=["-DSIM", "-g2012"])
-        import os
         module = os.environ.get("BENCH_MODULE", module)
         results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,
                               extra_env={"PYTHONPATH": str(HERE), "EDID_HEX": str(RTL / "edid.hex")})

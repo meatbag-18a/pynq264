@@ -45,7 +45,12 @@ module hdmi_rx_board #(
 	parameter integer CAPTURE     = 0,      // needs AUDIO
 	parameter integer INIT_CLASS  = 0,     // RX MMCM class in the bitstream (rx_clock_ctrl)
 	parameter integer DEBUG       = 1,     // JTAG status chains and statistics (see above)
-	parameter integer MSYS_CORE   = 0      // msys also makes clk_core (see above)
+	parameter integer MSYS_CORE   = 0,     // msys also makes clk_core (see above)
+	// source HPD sequencing (rtl/hdmi/hpd_seq.vh), sysclk cycles; defaults = the Phase 4 behaviour
+	parameter integer HPD_CFG_LOW = 125000000,        // low after configuration (1 s)
+	parameter integer HPD_DROP    = 25000000,         // BTN2 / sink change / replug drop (200 ms)
+	parameter integer HPD_AUTOKICK = 0,               // extra drops after configuration (0 = off)
+	parameter integer HPD_AUTOKICK_GAP = 500000000    // HPD high before each extra drop (4 s)
 ) (
 	input  wire       sysclk,
 	input  wire       hdmi_in_clk_p, hdmi_in_clk_n,
@@ -243,29 +248,14 @@ module hdmi_rx_board #(
 	edid_i2c #(.EXT(EDID_PROXY)) edid (.clk(sysclk), .scl_in(scl_i), .sda_in(sda_i), .sda_low(sda_low),
 		.reads(edid_reads), .ext_en(edid_xen), .ext_data(edid_xdata), .addr(edid_addr), .busy(edid_busy));
 
-	// Source HPD: high 1 s after configuration (a source that gave up on
-	// the display while the PL was unconfigured did not react to 100 ms:
-	// AMD GPU, Phase 3 board run); dropped for 200 ms on BTN2 / JTAG, and
-	// (Phase 3) whenever the HDMI OUT HPD pin changes, so the source re-reads
-	// the EDID and re-trains after a sink replug. The pin's polarity is not
-	// assumed: any change counts. With EDID_PROXY, `edid_hold` keeps it low
-	// until the monitor's (filtered) EDID is in place (also after the first
-	// read following configuration), and `edid_replug` requests a 200 ms
-	// drop when a new EDID waits while the source HPD is high.
+	// Source HPD: see rtl/hdmi/hpd_seq.vh (1 s low after configuration,
+	// 200 ms drops on BTN2 / JTAG / HDMI OUT HPD change / edid_replug,
+	// `edid_hold` keeps it low until the proxied EDID is in place,
+	// HPD_AUTOKICK automatic drops after configuration).
 	wire sink_hpd;
 	sync_bits sh (.clk(sysclk), .d(hdmi_out_hpd), .q(sink_hpd));
-	reg sink_hpd_d = 0;
-	reg [26:0] hpd_low = 27'd125000000;   // 1 s
-	reg hpd_out = 0;
 	wire edid_hold, edid_replug;
-	always @(posedge sysclk) begin
-		sink_hpd_d <= sink_hpd;
-		if (hpd_kick || (PASSTHROUGH && sink_hpd != sink_hpd_d) || edid_replug)
-			hpd_low <= 27'd25000000;      // 200 ms
-		else if (hpd_low != 0)
-			hpd_low <= hpd_low - 27'd1;
-		hpd_out <= (hpd_low == 0) && !edid_hold;
-	end
+	`include "hpd_seq.vh"
 	assign hdmi_in_hpd = hpd_out;
 
 	// EDID proxy (HDMI OUT DDC master; sysclk only)
