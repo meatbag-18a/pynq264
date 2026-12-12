@@ -28,7 +28,7 @@
 // MB setup (next MB, before it issues): top row read, then (serial, 19
 // cycles) the parameters that depend on the top row only: top sums, plane
 // b / b_c and the column terms b(x - 7) / b_c(x - 3), the latter with the
-// top row into a per-MB parameter BRAM (kpar) read by the picker. The left-dependent
+// top row into a per-MB parameter RAM (kpar) read by the picker. The left-dependent
 // parameters (left sums, c, a, DC; plane row bases a + c(4y - 7)) are
 // computed when the left MB's right column is reconstructed (3 cycles).
 //
@@ -284,7 +284,7 @@ module s2_ipred #(
     // (x = 3..0) with the two 4-sample top sums; step 8: the last H += sh;
     // step 9: b = (5H + 32) >> 6, b_c = (34H_c + 32) >> 6; step 10: the
     // row bases -7b, -3b_c and 3b, 3b_c; steps 11..18: one word per step
-    // into the per-MB parameter BRAM (kpar, below): luma block column j =
+    // into the per-MB parameter RAM (kpar, below): luma block column j =
     // 0..3 (steps 11..14), then Cb x 0..3, Cb x 4..7, Cr x 0..3, Cr x 4..7
     // (steps 15..18).
     wire [2:0]  nsx = 3'd7 - ns[2:0];
@@ -322,6 +322,7 @@ module s2_ipred #(
     wire [1:0]  kw_j = ns[1:0] + 2'd1;                  // step 11..14 -> j 0..3; 15..18 -> {comp, half}
     wire        kw_c = kw_j[1];
     wire [31:0] kw_top = kw_ch ? nx_ctop[32*kw_j +: 32] : nx_top[32*kw_j +: 32];
+    wire [9:0]  kw_ts = px(kw_top, 0) + px(kw_top, 1) + px(kw_top, 2) + px(kw_top, 3);
     wire signed [15:0] kw_b = kw_ch ? n_cb[kw_c] : n_b;
     wire signed [15:0] kw_b3 = kw_ch ? n_cb3[kw_c] : n_b3;
     wire signed [15:0] kw_rb = kw_ch ? n_crb[kw_c] : n_rb;
@@ -391,6 +392,11 @@ module s2_ipred #(
     reg  [2:0]  lseq;               // seq of the next MB to load
     wire        h = hseq[0], n = ~hseq[0];
     wire        lt = lseq[0];       // context the next MB loads into
+    // copies of lt, one per group of context registers it selects (fanout
+    // ~1,550 as one net; timing closure step 3). Each toggles with lseq[0]
+    // on its own feedback, so yosys cannot merge them: [0] MB record,
+    // [1] I4x4 modes, [2] top-row sums / samples, [3] issue state
+    reg  [3:0]  ltc;
     wire        k_ret = kv[h] && &kiss[h];
     assign nx_load = nx_full && (!kv[lt] || (k_ret && lt == h));
 
@@ -404,18 +410,22 @@ module s2_ipred #(
     reg  [1:0]  lgen [0:3];         // generation of the MB whose (3, y) block wrote R
     reg  [1:0]  cgen [0:3];         // {Cr, Cb} x {y0, y1}: chroma x = 1 blocks
 
-    // ---------------------------------------------------------------- per-MB parameter BRAM
+    // ---------------------------------------------------------------- per-MB parameter RAM
     // kpar: 4 MB slots (seq mod 4) x 8 words x 96 bit, word {chroma, j}:
     // luma block column j: [95:64] the top row x 4j..4j+3, [16k +: 16]
-    // b(4j + k - 7); chroma {comp, half}: the top row x 4 half..+3 of the
-    // component, b_c(4 half + k - 3). Written by the setup of MB lseq (slot
+    // b(4j + k - 7), [105:96] the sum of the 4 top samples (the I4x4 DC
+    // top sum, so P0 adds no sum tree behind kq); chroma {comp, half}: the
+    // top row x 4 half..+3 of the component, b_c(4 half + k - 3). Written by the setup of MB lseq (slot
     // lseq mod 4: never one of the two issuing MBs, seq lseq - 1 / - 2), read
     // (registered, 1 cycle) by the picker into P0: kq stands in for the P0
-    // registers of the top row and the plane column terms.
-    (* ram_style = "block" *) reg [95:0] kpar [0:31];
+    // registers of the top row and the plane column terms. LUT-RAM (16
+    // RAM32M) with kq in flip-flops, not BRAM: the BRAM's clock-to-out and
+    // its column position started the worst P0 -> out_pred paths of P&R
+    // run 4 (closure step 3)
+    (* ram_style = "distributed" *) reg [105:0] kpar [0:31];
     always @(posedge clk)
         if (st == S_TOP && ns >= 5'd11)
-            kpar[{lseq[1:0], kw_ch, kw_j}] <= {kw_top, kw_rb + kw_b3, kw_rb + (kw_b <<< 1), kw_rb + kw_b, kw_rb};
+            kpar[{lseq[1:0], kw_ch, kw_j}] <= {kw_ts, kw_top, kw_rb + kw_b3, kw_rb + (kw_b <<< 1), kw_rb + kw_b, kw_rb};
 
     // ---------------------------------------------------------------- recon capture
     wire        cap = ro_valid && rec_ready;
@@ -772,7 +782,7 @@ module s2_ipred #(
     reg  [7:0]  p0_dcv;
     reg  signed [15:0] p0_rowb, p0_c;       // plane: row base of the current row, row step
     // kpar word of the block (top row, plane column terms), read with p0_load
-    reg  [95:0] kq;
+    reg  [105:0] kq;
     wire [31:0] p0_vtop = p0_vk ? kq[95:64] : p0_vtop_r;
 
     wire        adv = !out_valid || out_ready;
@@ -836,6 +846,7 @@ module s2_ipred #(
         if (rst) begin
             kv[0] <= 1'b0; kv[1] <= 1'b0;
             hseq <= 3'd0; lseq <= 3'd0;
+            ltc <= 4'd0;
             outs <= 24'd0;
         end else begin
             if (k_ret) begin
@@ -845,11 +856,12 @@ module s2_ipred #(
             if (nx_load) begin
                 kv[lt] <= 1'b1;
                 lseq <= lseq + 1'b1;
+                ltc <= ~ltc;
             end
             outs <= (outs | (p0_load ? pick_oh : 24'd0)) & ~(cap ? (24'd1 << ro_blk) : 24'd0);
         end
         for (k10 = 0; k10 < 2; k10 = k10 + 1) begin
-            if (nx_load && lt == k10[0]) begin
+            if (nx_load && ltc[3] == k10[0]) begin
                 kiss[k10] <= 24'd0;
                 kdn[k10] <= 24'd0;
                 klpd[k10] <= 1'b0;
@@ -862,14 +874,14 @@ module s2_ipred #(
             end
         end
         if (nx_load) begin
-            kseq[lt] <= lseq;
-            kx[lt] <= nx_x; ky[lt] <= nx_y; ki16[lt] <= nx_i16; kmodes[lt] <= nx_modes;
-            ki16m[lt] <= nx_i16m; kcm[lt] <= nx_cm; kqp[lt] <= nx_qp;
-            kinter[lt] <= nx_inter; kpslot[lt] <= nx_pslot;
-            ktl[lt] <= nx_tl;
-            kst[lt] <= nx_st; kt15[lt] <= px(nx_top, 15);
-            kct7[{lt, 1'b0}] <= px(nx_ctop, 7); kct7[{lt, 1'b1}] <= px(nx_ctop, 15);
-            for (k11 = 0; k11 < 4; k11 = k11 + 1) kcs[{lt, k11[1:0]}] <= nx_cs[k11];
+            kseq[ltc[0]] <= lseq;
+            kx[ltc[0]] <= nx_x; ky[ltc[0]] <= nx_y; ki16[ltc[0]] <= nx_i16; kmodes[ltc[1]] <= nx_modes;
+            ki16m[ltc[0]] <= nx_i16m; kcm[ltc[0]] <= nx_cm; kqp[ltc[0]] <= nx_qp;
+            kinter[ltc[0]] <= nx_inter; kpslot[ltc[0]] <= nx_pslot;
+            ktl[ltc[2]] <= nx_tl;
+            kst[ltc[2]] <= nx_st; kt15[ltc[2]] <= px(nx_top, 15);
+            kct7[{ltc[2], 1'b0}] <= px(nx_ctop, 7); kct7[{ltc[2], 1'b1}] <= px(nx_ctop, 15);
+            for (k11 = 0; k11 < 4; k11 = k11 + 1) kcs[{ltc[2], k11[1:0]}] <= nx_cs[k11];
             tab_x[lseq[1:0]] <= nx_x;
             tab_y[lseq[1:0]] <= nx_y;
         end
@@ -928,7 +940,7 @@ module s2_ipred #(
             sbeat = {by_of(p0_blk[3:0]), p0_row, bx_of(p0_blk[3:0])};          // (4y + row) * 4 + x
         else
             sbeat = (p0_blk >= 5'd20 ? 7'd80 : 7'd64) + {p0_blk[1], p0_row, p0_blk[0]};
-        d_st = px(p0_vtop, 0) + px(p0_vtop, 1) + px(p0_vtop, 2) + px(p0_vtop, 3);
+        d_st = p0_vk ? kq[105:96] : px(p0_vtop_r, 0) + px(p0_vtop_r, 1) + px(p0_vtop_r, 2) + px(p0_vtop_r, 3);
         d_sl = px(p0_vleft, 0) + px(p0_vleft, 1) + px(p0_vleft, 2) + px(p0_vleft, 3);
         d_dc = dc4(d_st, d_sl, p0_tav, p0_lav);
         for (k12 = 0; k12 < 4; k12 = k12 + 1) begin
