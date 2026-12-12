@@ -18,6 +18,11 @@ Phase 5 (F2/F3) added the MPEG-TS stream: SMPTE 302M audio, constant-rate TS wit
 audio source; "MPEG-TS stream" below. Host-tested; board procedure
 `tools/p5_board_test.sh`.
 
+Phase 7 added the PS side of mode A: SPS/PPS/AUD, rate control, H.264 in the TS, the
+encoder HAL against the DRAFT [docs/encoder-interface.md](../../docs/encoder-interface.md);
+"Mode A (Phase 7)" below. Host-tested with a model of the PL encoder; not on the board (no
+encoder bitstream yet).
+
 ## Files
 
 | File | What |
@@ -49,13 +54,19 @@ audio source; "MPEG-TS stream" below. Host-tested; board procedure
 | `synth.c/.h` | Synthetic audio source writing the PL's ring format and index (gen_pcm_test.py's PCM). Pure. |
 | `capture.c/.h` | Audio source backends: PL capture engine (`capture_regs.h`, F1) or synthetic; cache invalidation, release, PL PTS clock tracking. Host-built with `PUMP_HOST` (synthetic only). |
 | `capture_regs.h` | PL capture engine register map (owned by F1, docs/capture-interface.md). |
-| `tsnet.c/.h` | The MPEG-TS stream on GEM0: slots in DDR, GEM descriptors, control-port glue, status. |
+| `tsnet.c/.h` | The MPEG-TS stream on GEM0: slots in DDR, GEM descriptors, control-port glue, status; mode A start-up. |
+| `h264hdr.c/.h` | SPS/PPS (VUI: range, BT.709) and AUD, byte-identical to `sim/hardh264/h264hdr.py`. Pure. |
+| `rc.c/.h` | Frame-level rate control (integer Q8 model, virtual buffer, CBR/VBR, frame cap, scene-cut guard). Pure. |
+| `venc.c/.h` | Mode A on the PS: encoder index → rate control → next QP; access units (with SPS/PPS before IDRs) to the mux; `struct venc_hal`. Pure. |
+| `venc_pl.c/.h`, `venc_regs.h` | The HAL on the PL encoder's registers (DRAFT interface). Target only, not run yet. |
 | `util.c/.h` | Byte order, mem/str helpers, number/IP/MAC parsing and formatting, MAC derivation. Pure. |
 | `libc.c` | `memcpy`/`memset`/`memcmp` for code GCC generates (target only). |
 | `test/host_test.c`, `test/net_test.c`, `test/gen_vectors.py` | `make pump-test`: the pure files above on the host, packets compared byte for byte with replies built independently in Python. |
 | `test/ts_test.c`, `test/ts_model.py` | TS/PES/PCR/302M bytes vs an independent Python model (itself checked against ffmpeg's s302m encoder), mux, rtx, synthetic source. |
 | `test/pumphost.c` | The stream side built for the host: `file` (TS to a file, simulated clock) and `udp` (control port + stream over sockets, injected loss). |
-| `test/check_ts.py` | TS checker from the specs: structure, CC, PSI CRC, PCR interval and constant rate, PTS − PCR, 302M decode vs the synthetic PCM, ffprobe/ffmpeg decode. |
+| `test/check_ts.py` | TS checker from the specs: structure, CC, PSI CRC, PCR interval and constant rate, PTS − PCR, 302M decode vs the synthetic PCM, ffprobe/ffmpeg decode; mode A: AUD, SPS/PPS before IDRs, RAI on IDRs only, PTS order, AU complete before its PTS, the decode vs per-frame MD5s. |
+| `test/video_test.c` | Mode A: SPS/PPS/AUD and the video PMT/PES/TS packets vs the Python models, VBR null dropping, the rate control on a synthetic encoder, venc on a scripted HAL. |
+| `test/rc_trace.py`, `test/data/` | The 1080p bit-count trace of the Verilator core for `pumphost --trace` (`rc_trace_1080p.txt`), a 40-frame 320×180 NAL stream of the core with the MD5s of its reconstruction (`core_320x192_q32.*`). |
 | `test/loopback.sh` | pumphost + `tools/pumpctl.py` over UDP loopback: rtx with 1-2 % loss must deliver 100 %; ts with loss decodes with gaps. |
 
 Flags: `-mcpu=cortex-a9 -marm -mfpu=neon -mfloat-abi=hard -O2 -ffreestanding -nostdlib
@@ -107,7 +118,10 @@ write back) whatever L1/L2 state it finds.
 | 0x05000000-0x05FFFFFF | DDR, free. |
 | 0x06000000-0x09EFFFFF | Stream datagram slots: 49152 × 1344 B (1316 B of TS each, cleaned before the GEM reads them); the rtx window (`netmem.h`). |
 | 0x0A000000-0x0A0FFFFF | Audio ring, 1 MiB: written by the PL over S_AXI_HP0 (invalidated before reading) or by the synthetic source (cleaned after writing). |
-| 0x0A100000-0x0FFFFFFF | DDR, free. |
+| 0x0A100000-0x0AFFFFFF | DDR, free. |
+| 0x0B000000-0x0BFFFFFF | H.264 NAL ring, 16 MiB, written by the PL encoder (mode A, `netmem.h`; invalidated before reading). |
+| 0x0C000000-0x0DFFFFFF | DDR, free; scratch for the UART `copybw` measurement only. |
+| 0x0E000000-0x0FFFFFFF | DDR, free. |
 | 0x10000000-0x1FFFFFFF | DDR. 0x10000000 is U-Boot's FIT / bitstream staging area (`CONFIG_SPL_LOAD_FIT_ADDRESS`, PREBOOT `mirror.bit`); free once pump runs. PL capture rings go here later. |
 | 0x40000000-0xBFFFFFFF | PL (M_AXI_GP0/GP1): strongly ordered, execute-never. **Not touched** by pump yet (never before ps7_init + post_config with the PL loaded: `docs/board/pynq-z1.md`). |
 | 0xE0000000-0xE02FFFFF | IOP (UART0 0xE0000000, GEM0 0xE000B000, SD0 0xE0100000, ...): device, XN. |
@@ -248,17 +262,42 @@ stream; `tsnet.c` runs it from the main loop:
   (Eth + IPv4 + UDP [+ 16-byte rtx header]) and the slot. For **audio the CPU does write the
   payload**: 302M packing changes every sample byte (bit reversal, V/U/C/F interleave), so the
   ring words can't go out as they are; at ~3 Mb/s of TS that is a few % of the CPU. Re-sends
-  are zero-copy from the slot. **Video (Phase 7)** will be zero-copy from the PL's rings: the
-  CPU writes only the 4-byte TS headers (+ adaptation fields, PES headers) and the GEM
-  gathers 184-byte payload pieces straight from the encoder's ring; that needs more
-  descriptors per datagram than `GEM_MAX_SEG` (6) today, or a PL-side TS packetizer, to be
-  decided in Phase 7. The slots then hold the CPU-built parts and the rtx index keeps
-  (sequence → descriptors).
+  are zero-copy from the slot. **Video (Phase 7)**: the mux copies the encoder's NAL bytes into the slots too
+  (30 MB/s at 240 Mb/s; compressed bytes, never pixels), so the GEM path stays two
+  descriptors per datagram and re-sends stay zero-copy from the slots. The alternatives
+  (more descriptors per datagram, a PL TS packetizer) and the numbers are in
+  docs/phases/07-results.md "Zero-copy"; the choice changes PLAN.md §6's wording and is open
+  for the user.
 - **rtx** (`rtx.c`): the slots are the retransmission window, 48128 datagrams (2.1 s at
   240 Mb/s of TS); NACKed ranges queue (64 ranges) and go out after the due first sends,
   rate-limited to `rtx_mbps`.
 - **Timing:** each `tsnet_poll` sends the datagrams whose time has come (up to 64, as the
   TX ring allows), then re-sends. Scheduling lag shows as `behind_ms`.
+
+### Mode A (Phase 7)
+
+`set mode=a` (with `source=pl`: the mux clock must be the PL's PTS counter) and `start`:
+`tsnet_start` probes the encoder (`venc_pl_open`: PL configured, level shifters, MAGIC
+"VENC", an input size), derives the TS rate and PCR delay from `bitrate`/`delay_ms`
+(`venc_plan`), programs ring, IDR interval and watchdog, and `venc_start` writes the first
+QP with a forced IDR before the engine is enabled. Each main-loop pass `venc_poll` reads
+finished frames from the index: rate-control update (`rc_update`), the QP for the next
+frame to start (`rc_next_qp`, one frame further when the encoder is busy), the access unit
+queued for the mux. The mux builds AUD + SPS/PPS (IDR) + slice into PES/TS packets on PID
+0x100, copying the NAL bytes from the ring into the datagram slots (compressed bytes only;
+"Zero-copy" in docs/phases/07-results.md), then releases the ring bytes. All of it except
+`venc_pl.c` runs on the host in `pumphost`, with `hostenc` (a model of the PL encoder:
+frame timing, IDR cadence, QP latching, ring, index) fed from a NAL file or a bit-count
+trace:
+
+```bash
+build/pump/pumphost file out.ts --seconds 5 --video sw/pump/test/data/core_320x192_q32.264 \
+    --width 320 --height 180 --bitrate 2000000
+python3 sw/pump/test/check_ts.py out.ts --rate 5535478 --ffmpeg --video \
+    --video-md5 sw/pump/test/data/core_320x192_q32.md5
+build/pump/pumphost file - --seconds 45 --trace sw/pump/test/data/rc_trace_1080p.txt \
+    --scenario crowd_run:10,static:5,old_town:10 --bitrate 240000000 --frame-log f.txt
+```
 
 #### Retransmission window
 
@@ -307,6 +346,7 @@ python3 sw/pump/test/check_ts.py rec.ts --rate 4000000 --ffmpeg
 | `ts` | TS stream counters (as `status`) and the audio source's |
 | `csum [on\|off]` | GEM TX checksum offload |
 | `mac` | MAC source, QSPI JEDEC ID, OTP bytes |
+| `copybw` | DDR→DDR copy throughput the way mode A's mux copies NAL bytes (invalidate, 184-byte pieces into slots, clean): MB/s and the CPU share at 30 MB/s (240 Mb/s). Not while streaming. Phase 7 zero-copy decision |
 
 The heartbeat (every 10 s) adds a `net:` line: link, rx/tx frames, drops, GEM FCS/resource/
 overrun errors.

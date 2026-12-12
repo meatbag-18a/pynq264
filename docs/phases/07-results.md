@@ -71,3 +71,155 @@ not with the board.**
   started headless (SDL dummy) and ran.
 - Real-time x265 speed at 1080p30, and the backlog warning and stop under real load.
 - 240 Mb/s through the whole chain, and A/V sync over an hour (Phase 7 exit criteria).
+
+## PS side (pump): SPS/PPS, rate control, H.264 in the TS, encoder HAL
+
+**Host-tested, not on the board** (there is no encoder bitstream yet). Code in `sw/pump`
+(`h264hdr.c`, `rc.c`, `venc.c`, `venc_pl.c`, `mux.c`, `ts.c`, `ctrl.c`, `tsnet.c`), the
+draft PL ↔ PS contract in [docs/encoder-interface.md](../encoder-interface.md) (DRAFT),
+wire format in [docs/protocol.md](../protocol.md). `make pump-test` runs everything below.
+
+### Tests (`make pump-test`, all pass)
+- `host_test`: 461 checks, among them:
+  - SPS+PPS from `h264hdr.c` = `sim/hardh264/h264hdr.py` byte for byte for 10 cases
+    (1920×1080 full/limited, without colour description, 1280×720, 640×360, 320×180,
+    1366×768, 176×144, 16×16, 1920×2032), AUD for IDR and P. (No size up to 1920×1088
+    triggers emulation prevention in the SPS: searched all even sizes.)
+  - Video PMT and the TS packets of 7 access units (2 IDRs, two of them split across the
+    ring end, last-packet stuffing of 1 and 2 bytes, one-packet AUs) = `ts_model.py`'s
+    independent model byte for byte; RAI on the IDRs only; an AU in time is not late.
+  - VBR: null packets left out (5090 dropped vs 1269 sent at 4 Mb/s without content; none
+    while video waits).
+  - Rate control on a synthetic encoder (bits = k·2^(−QP/5), IDR 3×P): CBR within 3 % of
+    the target with 1 and 2 frames in flight, QP within a 3-QP band, no overflow; floor
+    (padding at `qp_min`); `qp_max`; the frame cap holds IDRs of 12×P content to 4×
+    budget; all-intra; VBR; the scene-cut guard. Q8 log2/exp2 within 1/256 and 0.2 %.
+  - `venc` on a scripted HAL: first QP with forced IDR, a QP per index entry, wrapped AU
+    spans, SPS/PPS on IDRs only, aborted frame skipped and its bytes released in order.
+  - Control port: the new keys, their errors, all-or-nothing `set`, `qp_min > qp_max`.
+- TS files through `check_ts.py` (new video checks: PMT, AUD first, SPS/PPS before IDR
+  slices, RAI on IDR AUs only, PTS strictly increasing, each AU complete before its PTS on
+  the PCR time line, ffmpeg decode silent and equal to per-frame MD5s):
+  - the Verilator core's 320×192 stream (`test/data/core_320x192_q32.264`, 40 frames,
+    crowd_run then old_town, IDR 10; 128 KB) muxed by `pumphost` at 2 Mb/s, CBR and VBR
+    (limited range, across the 33-bit PTS wrap): ffprobe *h264 Constrained Baseline
+    320x180 level 51, range pc (tv), bt709/bt709/bt709*; **the decode equals the core's
+    reconstruction (cropped) for all 148 frames**; audio bit-exact as before;
+  - once, by hand: 10 frames of 1080p old_town from the Verilator core (QP 24, IDR 5) at
+    240 Mb/s: *1920x1080*, 88 AUs decoded = the core's reconstruction, BIT-EXACT; PTS − PCR
+    at an AU's end ≥ 429 ms.
+- UDP loopback (`test/loopback.sh`): new case mode A over `rtx` with 1 % datagrams and 1 %
+  NACKs lost: 3157/3157 delivered, 178 frames decoded bit-exact.
+- `mirrorctl/tests/loopback.sh` (its pumphost source list now has `h264hdr.c rc.c
+  venc.c`): PASS.
+- Broken variants fail as they should: level_idc − 1 in `h264hdr.c` → 10 SPS vector
+  failures; RAI flag cleared in `mux.c` → the TS vector and the RAI count fail in
+  `host_test`, `check_ts.py` reports "random_access_indicator not set" on every IDR; SPS/PPS
+  left out in `venc.c` → `check_ts.py` "no SPS/PPS before the slice".
+
+### Rate control on the 1080p bit-count trace
+Trace: frame sizes of the Verilator core at 1080p from the Phase 6b evaluation runs
+(`build/h264/eval6b/*.jsonl`: QP 4/12/20/26/32/38, IDR-10 and all-intra), interpolated
+per clip over QP 0–51 (`test/rc_trace.py` → `test/data/rc_trace_1080p.txt`). Closed loop
+in `pumphost --trace`: a model of the PL encoder (frame captured, encoded in 80 % of a
+frame period, QP latched at the start, so the QP decision for frame n+2 is made while
+n+1 encodes), the real `venc`/`rc`/mux/audio. Scenario: crowd_run 10 s, static 5 s,
+old_town 10 s, minecraft 10 s, graphics 5 s, crowd_run 5 s, 30 fps, `delay_ms=auto`
+(500 ms: 400 ms buffer). Limits of the model: a P frame's size ignores its reference's QP,
+the clips repeat 9 P frames.
+
+Video rate per 1 s window, in % of `bitrate`, for the segments where the content can fill
+the budget (the others sit at `qp_min` or the scene-cut guard and are padded, as specified):
+
+| bitrate, mode | crowd_run | old_town | minecraft | crowd_run (after graphics) | QP range | largest IDR / budget | late AUs |
+|---|---|---|---|---|---|---|---|
+| 240 M CBR IDR 10 | 99.5–101.0 | 99.2–103.3 | padded (QP 10: 81 %) | 97.1–100.7 | 10–49 | 1.4 | 0 |
+| 240 M CBR IDR 1 | 99.9–100.2 | 99.8–100.1 | padded (85 %) | 96.6–100.2 | 10–18 | 1.5 | 0 |
+| 100 M CBR | 99.6–100.8 | 94.1–101.5 | 98.9–101.7 | 97.0–100.4 | 10–51 | 3.5 | 0 |
+| 50 M CBR | 99.6–100.6 | 88.2–101.8 (guard) | 99.1–101.9 | 96.5–100.3 | 10–51 | 6.9 | 0 |
+| 50 M CBR IDR 1 | 99.8–100.1 | 99.5–100.4 | 99.8–100.2 | 96.8–100.1 | 10–51 | 6.9 | 0 |
+| 50 M CBR IDR 30 | 99.5–100.8 | 86.4–101.1 (guard) | 99.0–101.3 | 96.4–100.0 | 10–51 | 6.9 | 0 |
+| 50 M VBR | 99.4–100.8 | 98.7–110.5 | 98.0–102.1 | 97.4–100.1 | 10–51 | 6.9 | 0 |
+| 20 M CBR | 99.2–100.9 | 82–96 (guard) | 98.9–102.0 | 97.2–101.3 | 23–51 | 6.5 | 0 |
+| 20 M CBR, delay 1000 ms | 99.2–101.1 | 98.1–102.4 | 98.8–101.8 | 97.4–100.8 | 10–51 | 17.3 | 0 |
+| 8 M CBR | 99.5–100.7 | 38–49 (guard) | 98.8–101.1 | 97.0–100.7 | 39–51 | 3.2 | 0 |
+
+- **CBR holds the target within ±1 % per second (±3.5 % in the worst window) on content
+  that can fill it**, segment means 99.2–100.3 %; the first window after a cut from easy
+  content is lower (the QP comes down at ≤ 4 per frame). No buffer overflow, no late AU,
+  no input drop in any run. The TS itself is exactly `ts_rate_used` by construction.
+- At 240 Mb/s minecraft/static/graphics cannot spend the budget even at QP 10 (`qp_min`):
+  padded, as PLAN.md §3 says; the whole 45 s run averages 75 % of 240 Mb/s.
+- **Frame cap:** IDRs stay ≤ 4× the budget except the first frames after a scene cut
+  from easy to hard content (up to 6.9× here; 17× when the scene-cut guard is relaxed by a
+  long delay): the model cannot see a cut coming, the frame in flight and the IDR are
+  already coded at the easy content's QP.
+- **Scene-cut guard** (keeps those frames in time): it never binds at 240/100 Mb/s; at
+  ≤ 50 Mb/s it holds easy content at the QP where a worst-case frame fits the buffer, and
+  its prior is pessimistic for old_town (grainy but cheaper than the prior): 82–96 % at
+  20 Mb/s, 38–49 % at 8 Mb/s. `delay_ms=1000` removes the effect (and the late-AU risk is
+  still 0 in this run). Tuning option for later: learn the prior from the content seen.
+- VBR: same steady state, with the buffer allowed to fill to 3/4 (windows up to 110 %
+  after a cut), and on the wire 234446 null packets left out of 237351 (the TS rate
+  follows the content).
+
+### Decisions (implementation level)
+- `bitrate` is the **video elementary-stream rate** (1–240 Mb/s, the Level 5.1 MaxBR
+  quantity); the TS rate is derived (`bitrate` × (1 + 1/46 + 1/100) + 72 kb/s + 3.4 Mb/s for
+  audio/PSI/PCR = 251.1 Mb/s at 240 Mb/s), so 1 Mb/s video still carries the 3 Mb/s audio.
+- **PCR stays on the audio PID 0x101** in mode A (one rule for both modes, spacing
+  independent of video bursts, PCR-only fallback). Max PCR interval measured 23 ms.
+- **PTS only** in video PES headers (DTS = PTS, left out as ffmpeg does); unbounded PES;
+  an **AUD in every access unit** (ISO/IEC 13818-1 2.14 requires it); RAI in the first
+  packet of IDR AUs; 0–3 PES stuffing bytes keep the slice bytes word-aligned for the copy.
+- `delay_ms=auto` (new default): 100 ms audio only, **500 ms mode A** (rate-control buffer
+  = delay − 100 ms capture/encode latency = 400 ms).
+- `mode` default stays `audio` until the encoder bitstream exists; mode A requires
+  `source=pl` (the mux clock is the PL's PTS counter).
+- Capped VBR = the same controller with a higher fill target plus null packets left out on
+  the wire (a datagram spans ≤ 10 ms of packet time); `qp_min` is the quality target.
+- Rate control: QP ±4 per frame, frame cap 4× budget, frames in flight projected,
+  scene-cut guard (3600 bits/MB at QP 0, /2 per 12 QP), IDR surprises read as content.
+- Encoder interface (DRAFT): the IDR cadence, `frame_num`, `idr_pic_id` and QP latching in
+  the PL; the PS writes NEXT (QP, force IDR); NAL writer back-pressures instead of
+  dropping; index entry with offset, length, PTS, type, QP, status words.
+
+### Zero-copy (Phase 5 → 7 open item): recommendation (b) CPU copy — needs the user
+240 Mb/s of video is 30 MB/s of NAL bytes, ~23.9 k datagrams/s of 1316 B at 251 Mb/s TS.
+
+- **(a) More GEM descriptors:** each datagram = UDP header + 7 × (CPU-built 4–30-byte TS/PES
+  header + 0–184-byte payload from the ring) = up to 15 descriptors (`GEM_MAX_SEG` 6 today):
+  357 k descriptors/s, 4-byte header fetches, byte-aligned payload buffers (the GEM must
+  accept them: to verify on the board); the TX ring (512) would hold 34 datagrams = 1.4 ms,
+  so ≥ 2048; the rtx window must keep the payloads, so the NAL ring must hold 2.1 s
+  (64 MB at 240 Mb/s) and its release follows the rtx window; slots become header + segment
+  lists; `tss`/`rtx`/`gem`/`mux` all change. Not small, and the GEM behaviour is untested.
+- **(b) CPU copies the NAL bytes into the slots** (implemented: the mux does this today,
+  also the only way the host tests can run): the CPU already writes and cleans every slot
+  byte (31 MB/s at 251 Mb/s, null packets included), so the extra cost is reading 30 MB/s
+  from DDR after invalidating it. Estimate for the 650 MHz A9 (no board measurement yet):
+  word copy from L1 ~800 MB/s, from DDR without prefetch ~32 B per ~120 ns line fill ≈
+  250 MB/s, with write-allocate on the destination ~150 MB/s → **~20 % of the CPU** at
+  30 MB/s, plus ~1 M line invalidations/s (~5–8 %): **~10–30 % in total**, leaving ample
+  headroom (the CPU does little else). It keeps 2 descriptors per datagram, the rtx window
+  in the slots (re-sends stay zero-copy), and a small NAL ring (16 MiB). The UART command
+  **`copybw`** measures exactly this on the board (invalidate, 184-byte pieces into TS
+  slots, clean) and prints the CPU share at 30 MB/s; run it at the first board bring-up.
+- **(c) PL TS packetizer:** PES/TS headers, CC, RAI, stuffing, SPS/PPS insertion (bytes
+  from the PS) in RTL; LUTs and timing where the core already takes most of the fabric,
+  and the audio/PSI/PCR scheduling split between PL and PS. Not recommended.
+
+**This touches PLAN.md:** §6 says the GEM DMA reads payloads straight from the DDR rings
+the PL wrote, and §3 (pipeline 6) says zero-copy scatter-gather. (b) makes the video path
+copy compressed bytes (never pixels, so CLAUDE.md's hard constraint holds). PLAN.md is not
+changed here; the choice is the user's. If (b) is not acceptable, (a) is the
+PLAN-conforming fallback; the mux's single copy point (`video_packet` in `mux.c`) is where
+it would hook in.
+
+### Open questions
+- Zero-copy (above): accept (b) and update PLAN.md §3/§6 wording, or require (a).
+- The encoder interface is a draft for the PL task (HP port, where the sequencer lives,
+  error flags). With no audio at all, mode A needs a PTS clock lock from the encoder's
+  PTS registers (pump locks to audio blocks today).
+- Scene-cut guard prior at low bitrates (old_town 82–96 % at 20 Mb/s with the default
+  delay); `qp_min` default 10 (at 240 Mb/s easy content pads at QP 10).

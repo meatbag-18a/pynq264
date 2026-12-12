@@ -3,7 +3,8 @@
 
   pumpctl.py [--board 192.168.1.254] [--ctrl-port 5000] status
   pumpctl.py set key=value ...        settings for the next start (port, format, source,
-                                      ts_rate, rtx_mbps, delay_ms, synth_fs)
+                                      ts_rate, rtx_mbps, delay_ms, synth_fs; mode A: mode,
+                                      bitrate, rc, qp_min, qp_max, idr, range)
   pumpctl.py start [--port 5004] [--format ts|rtx|test]
                                       start, then send a keepalive every second until Ctrl-C,
                                       then stop (receive with udprecv.py meanwhile)

@@ -5,8 +5,10 @@
 stdlib-only clients `tools/pumpctl.py` and `tools/udprecv.py`; `mirrorctl` (F4, Rust)
 implements the PC side from this document. Host-tested end to end (`make pump-test`: the
 board code built for the host, UDP loopback with injected loss); the board run is
-`tools/p5_board_test.sh`. Mode B (JPEG-LS) framing is added in Phase 8; video PIDs in
-Phase 7.
+`tools/p5_board_test.sh`. Mode A video (Phase 7: H.264 on PID 0x100, the mode A keys
+below) is implemented on the PS side and host-tested with a model of the PL encoder
+(`make pump-test`); the PL encoder and the board run come later. Mode B (JPEG-LS) framing
+is added in Phase 8.
 
 ## Addressing
 
@@ -55,10 +57,16 @@ source: `err pl-not-configured`, `err pl-level-shifters-off`, `err no-capture-de
 | `port` | 1-65535 | 5004 | stream destination port |
 | `format` | `ts`, `rtx`, `test` | `ts` | stream format (below) |
 | `source` | `synth`, `pl` | `synth` | audio: pump's synthetic generator, or the PL capture engine (needs the capture bitstream) |
-| `ts_rate` | 3500000-900000000 | 4000000 | constant TS rate in bit/s (TS packets incl. null padding; the UDP payload rate is the same for `ts`, +1.2 % for `rtx`) |
+| `ts_rate` | 3500000-900000000 | 4000000 | constant TS rate in bit/s (TS packets incl. null padding; the UDP payload rate is the same for `ts`, +1.2 % for `rtx`). Audio-only mode; mode A derives its TS rate from `bitrate` |
 | `rtx_mbps` | 1-1000 | 300 | limit on retransmitted UDP payload, Mb/s |
-| `delay_ms` | 10-2000 | 100 | PCR delay behind the capture clock (decoder buffering headroom) |
+| `delay_ms` | 10-2000, `auto` | `auto` | PCR delay behind the capture clock (decoder buffering headroom); `auto` = 100 ms audio only, 500 ms mode A |
 | `synth_fs` | 32000, 44100, 48000 | 48000 | synthetic source sample rate |
+| `mode` | `audio`, `a` | `audio` | `audio`: the Phase 5 audio-only TS; `a`: H.264 + audio (needs the mode A bitstream and `source=pl`, else `start` answers `err no-encoder-design`, `err mode-a-needs-source-pl`, ...). `b` is refused while mode B is parked. The default becomes `a` once the encoder bitstream exists |
+| `bitrate` | 1000000-240000000, also `240M`, `500k` | 240000000 | mode A video rate in bit/s (the H.264 elementary stream, Level 5.1 MaxBR): the CBR target, or the VBR cap |
+| `rc` | `cbr`, `vbr` | `cbr` | rate control: constant bitrate (null-padded), or capped VBR (null packets left out on the wire) |
+| `qp_min`, `qp_max` | 0-51, `qp_min` ≤ `qp_max` | 10, 51 | QP limits; `qp_min` is the quality floor (and the VBR quality target) |
+| `idr` | 1-600 | 10 | IDR interval in frames (1 = all intra) |
+| `range` | `full`, `limited` | `full` | colour range signalled in the SPS VUI (`video_full_range_flag`) and used by the PL colour converter |
 
 Errors: `err bad-key`, `err bad-value <key>`, `err bad-request`. Settings are kept until pump
 restarts and are listed at the end of every `status` reply.
@@ -96,8 +104,14 @@ Clients must ignore unknown keys; more will be added.
 | `nacks`, `nack_dgrams`, `resent`, `expired`, `rtx_qfull` | NACK ranges received, datagrams asked for, re-sent, outside the window, not queued (queue full) |
 | `cap_src`, `cap_fs`, `cap_blocks`, `cap_dropped_blocks` | audio source; synthetic rate; blocks read; blocks dropped (ring full) |
 | `cap_hdr_mismatch`, `cap_bad_index`, `cap_pl_dropped`, `cap_axi_err`, `cap_clock` | PL source: ring header ≠ index, unusable index entries, blocks the PL dropped, HP0 errors, PTS clock locked |
+| `ts_rate_used`, `delay_ms_used` | the TS rate and PCR delay of the stream (mode A derives both) |
+| mode A: `v_aus`, `v_late`, `v_lead_ms`, `null_dropped` | access units muxed; AUs whose last packet left after their PTS (should be 0); smallest PTS − PCR at an AU's last packet; VBR: null packets left out |
+| mode A: `v_frames`, `v_idrs`, `v_err`, `v_dropped_in`, `v_bytes` | frames from the encoder, IDRs, aborted frames, input frames the PL dropped, slice bytes |
+| mode A: `qp`, `qp_avg`, `qp_lo`, `qp_hi` | last QP written, mean and range of the QPs used |
+| mode A: `rc_fill_kbit`, `rc_buf_kbit`, `rc_max_fill_kbit`, `rc_pad_pct`, `rc_capped`, `rc_floor`, `rc_overflow` | rate control: virtual buffer fill, size and peak; budget left unused (padding) in %; frames raised by the frame cap / buffer room, at `qp_min`, over the buffer |
+| mode A: `v_max_cycles`, `enc_frames`, `enc_drop_in`, `enc_aborts`, `enc_axi_err`, `enc_fill` | encoder: largest frame time in core cycles; the PL's counters (docs/encoder-interface.md) |
 | test stream: `dst`, `len`, `seq`, `bytes`, `mbps`, `last_mbps` | as in Phase 0 |
-| then the settings | `port format source ts_rate rtx_mbps delay_ms synth_fs` |
+| then the settings | `port format source ts_rate rtx_mbps delay_ms synth_fs mode bitrate rc qp_min qp_max idr range` |
 
 ## Stream formats
 
@@ -174,8 +188,8 @@ ISO/IEC 13818-1 transport stream, **constant rate** (`ts_rate`, padded with null
 | PID | Content |
 |---|---|
 | 0x0000 | PAT: transport_stream_id 1, program 1 → PMT PID 0x1000; every 100 ms |
-| 0x1000 | PMT: program 1, PCR_PID 0x0101, one stream (below); every 100 ms and before the first PES at a new sample rate (version + 1) |
-| 0x0100 | reserved for H.264 video (Phase 7) |
+| 0x1000 | PMT: program 1, PCR_PID 0x0101; mode A: the H.264 stream (stream_type 0x1B, PID 0x0100, no descriptors) first; then the audio stream (below); every 100 ms and before the first PES at a new sample rate (version + 1) |
+| 0x0100 | H.264 video (mode A) |
 | 0x0101 | audio, SMPTE 302M, and the PCR |
 | 0x1FFF | null packets |
 
@@ -187,6 +201,24 @@ data_alignment_indicator 1, PTS only. **One PES per audio block** (the PL's bloc
 samples = 4 ms at 48 kHz; shorter after a discontinuity), PTS = the block's PTS from the PL
 (90 kHz, first sample), unchanged.
 
+**Video (mode A):** one PES per access unit: stream_id 0xE0, PES_packet_length 0
+(unbounded, as ISO/IEC 13818-1 allows for video in a TS), data_alignment_indicator 1,
+**PTS only** (no B frames: DTS = PTS, so it is left out, as ffmpeg does), PTS = the frame's
+90 kHz capture time from the PL (first active pixel), 0-3 PES header stuffing bytes (they
+keep the slice bytes word-aligned in the packets). The access unit is an access unit
+delimiter (NAL 9, ISO/IEC 13818-1 2.14 requires one), then for an IDR the SPS and PPS,
+then the encoder's slice NAL (Annex B start codes). The first TS packet of an IDR access
+unit has an adaptation field with **random_access_indicator = 1**; the last packet of each
+access unit is padded by adaptation-field stuffing. Video packets have lower priority than
+PAT/PMT, audio and a due PCR-only packet, higher than null packets.
+
+**SPS/PPS** (pump's `h264hdr.c` = `sim/hardh264/h264hdr.py`): Baseline with
+constraint_set0/1 (Constrained Baseline), level_idc 51, POC type 2, num_ref_frames 1,
+frame cropping to the displayed size (1920×1080: 8 rows), VUI with video_format 5,
+`video_full_range_flag` (`range`), colour description BT.709 (primaries, transfer, matrix
+= 1); PPS: CAVLC, pic_init_qp 26, deblocking_filter_control_present_flag 1 (the slices
+disable the loop filter).
+
 **SMPTE 302M payload:** a 4-byte AES3 header (audio_packet_size = 7 × samples, 16 bits;
 number_channels 0 = 2 channels; channel_identification 0; bits_per_sample 2 = 24 bit;
 alignment 0), then 7 bytes per stereo sample: as one bit string, MSB first, the left sample
@@ -196,7 +228,9 @@ decoder flagged a parity or ECC error; U and C as received. Byte-identical to ff
 encoder for the same samples (`ts_model.py --ffmpeg-check`); ffmpeg's decoder ignores
 V/U/C/F.
 
-**PCR** (base, extension 0) on PID 0x0101, in an audio packet once ≥ 20 ms have passed since
+**PCR** (base, extension 0) on PID 0x0101 in both modes (decision, Phase 7: one rule for
+audio-only and mode A, the PCR spacing does not depend on the video's packet bursts, and
+the PCR-only fallback already covers missing audio; any PID of the program may carry it), in an audio packet once ≥ 20 ms have passed since
 the last one, or in an adaptation-only packet after 30 ms without an audio packet (so also
 without audio), i.e. ≤ ~30 ms apart. PCR = the packet's time − `delay_ms`, where packet *k* of a
 stream has the time t0 + k × 1504 / ts_rate s and t0 is the 90 kHz capture clock (the PL's PTS
@@ -206,8 +240,17 @@ PTS − PCR ≈ `delay_ms` − 4 ms (`aud_lead_ms`). The board sends each datagr
 has come, so the stream leaves at `ts_rate` on average.
 
 **Rates:** 2-channel 24-bit audio at 48 kHz needs ~3.04 Mb/s of TS (8 packets per 4 ms
-block + PSI + PCR), hence the 3.5 Mb/s minimum. Mode A will set `ts_rate` above the video
-rate.
+block + PSI + PCR), hence the 3.5 Mb/s minimum. Mode A: TS rate = `bitrate` × (1 + 1/46
+(TS headers) + 1/100 (headroom)) + 72 kb/s (per-frame PES/AUD/SPS/PPS/stuffing) + 3.4 Mb/s
+(audio, PSI, PCR): 251.1 Mb/s at 240 Mb/s, 24.1 Mb/s at 20 Mb/s (`status`: `ts_rate_used`).
+CBR: the TS goes out at exactly that rate, null-padded; the rate control holds the video
+at `bitrate` (padding only where the QP sits at `qp_min` or the scene-cut guard). VBR:
+null packets are left out of the datagrams (a datagram still spans at most 10 ms of packet
+time), so the wire rate follows the content; the PCRs keep their exact packet times.
+
+**Mode A timing:** the rate control's buffer is `delay_ms` − 100 ms (capture + encode
+latency) of `bitrate` (400 ms with `auto`), so an access unit leaves the board before its
+PTS reaches the receiver's PCR clock; `v_late` counts violations.
 
 **Sample rates other than 48 kHz.** SMPTE 302M is defined at 48 kHz only, and ffmpeg's s302m
 decoder always reports 48000 Hz (its encoder resamples anything else to 48 kHz). The EDID
@@ -227,7 +270,7 @@ other rate (fs code 0, 88.2 kHz and up) are skipped and counted (`aud_skipped`).
 
 ```
 $ python3 tools/pumpctl.py set ts_rate=4000000 synth_fs=48000
-ok set port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=100 synth_fs=48000
+ok set port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=auto synth_fs=48000 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full
 $ python3 tools/pumpctl.py run --format rtx --seconds 20 --out rec.ts
 ok start 192.168.1.10:5004 rtx
 ...
@@ -243,6 +286,14 @@ board -> PC:5004    PMTS v1 flags 0 seq 1042 ...      (1041 lost)
 PC -> board:5000    nack 1041 1
 board -> PC         ok nack queued=1 expired=0
 board -> PC:5004    PMTS v1 flags 1 seq 1041 ...      (re-sent from the DDR slot)
+```
+
+Mode A (with the encoder bitstream; source=pl locks the mux clock to the PL's PTS counter):
+
+```
+$ python3 tools/pumpctl.py set mode=a source=pl bitrate=240M rc=cbr idr=10 range=full
+$ python3 tools/pumpctl.py run --format rtx --seconds 20 --out rec.ts
+$ python3 sw/pump/test/check_ts.py rec.ts --no-synth --video --ffmpeg
 ```
 
 Plain TS for a player: `python3 tools/pumpctl.py start --format ts` (keeps it alive) and

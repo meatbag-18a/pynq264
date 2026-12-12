@@ -1,6 +1,7 @@
 /* UART0 command line. Characters are echoed; Enter runs the line. See `help`. */
 #include "console.h"
 #include "app.h"
+#include "cache.h"
 #include "gem.h"
 #include "phy.h"
 #include "stream.h"
@@ -28,7 +29,62 @@ static void help(void)
 	       "  stop                     stop the stream (test or TS)\n"
 	       "  ts                       TS stream, rtx and audio source counters\n"
 	       "  csum [on|off]            GEM TX IP/UDP checksum offload\n"
-	       "  mac                      MAC source and the QSPI OTP bytes read\n");
+	       "  mac                      MAC source and the QSPI OTP bytes read\n"
+	       "  copybw                   DDR->DDR copy throughput as mode A's TS mux would copy\n"
+	       "                           NAL bytes (Phase 7 zero-copy decision); not while streaming\n");
+}
+
+/* Phase 7 measurement (docs/phases/07-results.md, "Zero-copy"): what copying the encoder's
+ * NAL bytes into the datagram slots costs the CPU. 8 MiB of "ring" at 0x0C000000 (free DDR,
+ * README memory map) is invalidated (the PL would have written it), then copied in 184-byte
+ * pieces into 188-byte packets of 1344-byte slots at 0x0D000000, which are cleaned, as
+ * mux.c + tsnet.c do; also a plain 8 MiB copy. 240 Mb/s of video is 30 MB/s. */
+#define BW_SRC   0x0C000000u
+#define BW_DST   0x0D000000u
+#define BW_BYTES 0x00800000u
+
+static void bw_report(const char *what, uint64_t us, uint32_t bytes)
+{
+	uint32_t mbs = us ? (uint32_t)((uint64_t)bytes / us) : 0;
+	printf("  %-44s %6u us, %4u MB/s, %3u.%u %% CPU at 30 MB/s\n", what, U(us), U(mbs),
+	       mbs ? U(3000u / mbs) : 0u, mbs ? U(30000u / mbs % 10u) : 0u);
+}
+
+static void cmd_copybw(void)
+{
+	if (stream_active() || tsnet_active()) {
+		printf("stop the stream first\n");
+		return;
+	}
+	uint32_t *w = (uint32_t *)(uintptr_t)BW_SRC;
+	for (uint32_t i = 0; i < BW_BYTES / 4; i++)
+		w[i] = i * 0x9E3779B1u;
+	dcache_flush_range(BW_SRC, BW_BYTES);
+	dcache_flush_range(BW_DST, BW_BYTES * 188u / 184u + 4096u);
+	uint64_t t = timer_us();
+	dcache_invalidate_range(BW_SRC, BW_BYTES);
+	uint64_t t_inv = timer_us() - t;
+	t = timer_us();
+	mem_copy((void *)(uintptr_t)BW_DST, (const void *)(uintptr_t)BW_SRC, BW_BYTES);
+	dcache_clean_range(BW_DST, BW_BYTES);
+	uint64_t t_cpy = timer_us() - t;
+	dcache_invalidate_range(BW_SRC, BW_BYTES);
+	t = timer_us();
+	const uint8_t *s = (const uint8_t *)(uintptr_t)BW_SRC;
+	uint32_t slot = BW_DST, done = 0;
+	while (done + 7u * 184u <= BW_BYTES) {
+		for (unsigned k = 0; k < 7; k++)
+			mem_copy((void *)(uintptr_t)(slot + 188u * k + 4u), s + done + 184u * k, 184u);
+		dcache_clean_range(slot, 1316u);
+		slot += 1344u;
+		done += 7u * 184u;
+	}
+	uint64_t t_pk = timer_us() - t;
+	printf("copybw: %u KiB, CPU %u MHz\n", U(BW_BYTES / 1024u), U(clk.cpu_6x4x / 1000000u));
+	bw_report("invalidate the ring (L1+L2 by line)", t_inv, BW_BYTES);
+	bw_report("memcpy 8 MiB + clean the destination", t_cpy, BW_BYTES);
+	bw_report("184-byte pieces into TS packets + clean slots", t_pk, done);
+	bw_report("pieces + the ring invalidation", t_pk + t_inv, done);
 }
 
 static void cmd_net(void)
@@ -237,6 +293,8 @@ static void run(char *l)
 		       gem_tx_csum() ? "inserted by the GEM" : "by the CPU for replies, 0 in the stream");
 	} else if (word_is(s, "mac"))
 		cmd_mac();
+	else if (word_is(s, "copybw"))
+		cmd_copybw();
 	else
 		printf("unknown command; try help\n");
 }
