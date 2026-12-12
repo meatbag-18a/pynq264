@@ -484,3 +484,106 @@ Cost per module, as CARRY4 × 4 + LUT cells:
 Together with carry-trim, these would bring the upper bound to about
 80–81 % of the LUT positions. That is still dense for router2, so the
 capture-side area audit and core restructuring are still needed.
+
+### Implemented (core RTL)
+
+Bit-exact edits of the H.264 core: same streams, reconstructions and
+cycles. Base = 73bb940. "Sites" is the `lut_sites.py`-style upper bound of
+one module after `synth_xilinx -flatten -abc9`: live carry positions plus
+logic LUTs outside the carry positions (carry-trim assumed). The tool is
+`build/carry_rtl/est.py`, a scratch script, not committed. ltp is
+`sim/h264/tools/r3b/synth.sh`, then abc9.
+
+| candidate | commit | sites before → after | ltp r3b / abc9 |
+|---|---|---:|---|
+| `s1_sad64.v:47`, the `+ sign` chain of \|a − b\| (×2 instances) | 87f95c1 | 1,632 → 1,283 per instance (**−698**) | 7 → 8 / 7 → 8 |
+| `s1_sad64.v:46`, the borrow bit | skipped | – | – |
+| `s2_inv.v:329/330`, recon add and clip | ff7193d | 2,129 → 1,969 (**−160**) | 10 → 10 / 10 → 10 |
+| `p_me.v:134`, candidate clip | 2426477 | 1,320 → 1,227 (**−93**) | 12 → 12 / 12 → 12 |
+| `h264_mbwriter.v:134`, nC average | d2a1c6b | 1,459 → 1,377 (**−82**) | 11 → 11 / 10 → 11 (see below) |
+
+- **SAD.** The doc plan was a popcount of the signs at the end; this
+  version is close to it. With df = a − b and s its borrow:
+  - stage 1 adds (df0 ^ s0) + (df1 ^ s1) + s0 per sample pair, as a 9-bit
+    chain. The XOR sits in the S LUT, and s0 is the carry-in;
+  - stage 2 adds the two pairs of a row quad, with s1 as the carry-in;
+  - stage 3 adds the 4 left-over s3 of a group to its `gs` sum (maccmap).
+
+  The latency stays 4 cycles. The pair adder (`s1_sad_pair`) instantiates
+  LUT4 / LUT2 / CARRY4 under `SYNTHESIS`, like `p_refwin_rep`. Inferred,
+  abc9 built some S LUTs from the DI XOR, which added a second LUT level.
+  The +1 ltp is one CARRY4 hop (a 9-bit chain instead of the 8-bit `+ s`
+  chain); each stage still has 2 LUT levels. The saving is ~700 rather than
+  ~950: the pair and quad chains need their 9th / 10th (carry-out)
+  positions, and the sub chain keeps its borrow position.
+- **Borrow bit, skipped.** The sign has to be a signal. An 8-bit chain's
+  CO needs a nextpnr feed-out position (often a whole CARRY4), or a LUT3
+  ((a7 == b7) ? d7 : b7), which costs the same position. It becomes free
+  only with the CO-out packer idea.
+- **s2_inv.** u = pred + r was a 17-bit chain whose top 9 positions only
+  passed r's high bits through. Now {c, l} = pred + r[7:0], and
+  u = 256 (h + c) + l with h = r[15:8]. So u < 0 is
+  `r[15] && !(c && &r[14:8])`, and u > 255 is `!r[15] && (c || |r[14:8])`.
+- **p_me.** The bounds are always lo = −16 kl and hi = 16 kh. `kl` / `kh`
+  are registered at MB start, and `clip16` tests v[9:4] against each
+  possible k with 6-bit constant compares (LUTs). The old `clip` is kept
+  as the fallback when RX or RY is not a multiple of 16 (`CLIP16`). The
+  `in_area` compares (64 positions) are unchanged.
+- **mbwriter.** All of s[5:1] is used, not only the carry-out, so a compare
+  cannot replace the chain. Instead the availability selects move in front
+  of the adder: x = av_a ? a : av_b ? b : 0, y likewise, and nC =
+  (x + y + 1) >> 1. They fold into the S/DI LUTs, and the 5-bit output mux
+  goes.
+  - abc9's module-level ltp rose 10 → 11 on an unrelated `d_rem` cone.
+  - The nC cone alone (registered inputs with a select in front) is
+    4 → 4.
+- Not done: `s1_intra` (`pacc`, plane), `s2_ipred` and `s2_fwd`
+  (butterflies). These chains are full-width arithmetic. Narrowing them
+  needs a value-range argument, so no edit is clearly bit-exact.
+
+**Verification**
+- SAD:
+  - Verilator old-vs-new unit bench: 50M random vectors plus corners
+    (all 0, all 255, alternating, 0x80/0x7f, near-equal), 0 mismatches.
+    Injected bugs are caught.
+  - yosys SAT: the primitive branch of `s1_sad_pair` equals its
+    behavioural form, and 3 broken INIT/CYINIT variants fail.
+  - A BMC miter of the whole SAD did not finish (adder-tree SAT) and was
+    stopped.
+- s2_inv: `equiv_make` / `equiv_induct` of the whole module, 1,830 $equiv
+  cells proven.
+- p_me: `clip16` vs `clip` for every 10-bit v and every reachable bound
+  pair (1.08M cases), plus the k derivation for all 128 × 128 positions.
+- ncavg: exhaustive (4,096 cases).
+- cocotb (`H264_BUILD_ROOT=build/h264/cocotb_carry`): `p_me` 3/3,
+  `intra` 4/4, `p_s1` 2/2, `s2_xform` 6/6, `s3` 3/3, `core` 8/8.
+- Broken variants, all caught:
+  - `s2_broken.py` 5/5;
+  - `ipred_broken.py PM`;
+  - `run_variant.py p_me BUG=1, 2`;
+  - one injected bug per edited file (SAD: `p_me` and `intra` fail; s2_inv
+    clip: `s2_xform` 6/6; clip16: `p_me` 3/3; ncavg: `s3` 3/3).
+- Verilator (`build/h264/vl_core_carry`): `regress.py --quick --profile new
+  --ab build/h264/vl_core_carry_base/tb_core` (HEAD 73bb940): **54/54**,
+  with identical streams, reconstructions and FRAME lines (bytes, cycles).
+
+**Core netlist, run 6** (`build/h264/pnr_core_r6/top.json`, `TOP=core
+REV=HEAD FREQ=91 STAGE=synth`, rtl/h264 at 2426477; 251 s, 1,103 MB):
+
+| | LUT1–6 | INV | FF | CARRY4 | carry positions live + feed-out (`carry_map.py`) |
+|---|---:|---:|---:|---:|---:|
+| run 5 | 27,152 | 444 | 22,430 | 2,865 | 9,974 |
+| run 6 | 26,587 | 431 | 22,068 | 2,671 | 9,030 |
+
+Pack-only (`STAGE=pack`, fork default, carry-trim off). Run 5 was packed
+in `build/carry_rtl/pack_r5`.
+
+| | run 5 | run 6 | Δ |
+|---|---:|---:|---:|
+| SLICE_LUTX cells | 35,223 | 34,440 | −783 |
+| `lut_sites.py` upper bound | 32,596 (61.3 %) | **31,509 (59.2 %)** | **−1,087** |
+| of which carry positions | 11,525 | 10,726 | −799 |
+
+The 9-bit pair chains are padded to 12, so dead positions rise
+1,524 → 1,669. With `-o carry-trim=on` the gain is therefore about 145
+larger: about −1,230 by `carry_map.py`'s live counts. This was not packed.
