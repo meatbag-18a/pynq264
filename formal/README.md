@@ -74,9 +74,10 @@ s2_xform at 38a1c62 (before) with 0e0a5e5 (after) using yosys
 - `cut` (default): the unchanged submodules are cut (nets into them
   compared, nets out of them shared). Proven: 427 of 427 `$equiv` cells,
   about 1 min.
-- `full`: whole datapath flattened. Did not converge in ~30 min on the
-  shared 2-vCPU VM (killed during `equiv_simple`); TODO: re-run on a quiet
-  machine or with `eqy` per submodule before Phase 7.
+- `full`: whole datapath flattened. **Proven on a faster host
+  (2026-12-12): 19,736 of 19,736 `$equiv` cells, 1,852 s, peak 1.6 GB**
+  (hand-off package below; results in `docs/todo-results.md` F1). On the
+  shared 2-vCPU VM it did not converge in ~30 min.
 - Hand-off for a faster host: `formal/s2_arb/equiv/make_package.sh [tag]`
   (default `equiv_s2arb_f1`) writes `build/handoff/<tag>.tgz`: pinned
   yosys + its libraries, both revisions' `rtl/h264/s2/`, `cut.ys`,

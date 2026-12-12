@@ -5,8 +5,8 @@ by the TODO orchestration session; started 2026-12-12.
 
 ## F1: S2 quantiser-arbiter refactor equivalence
 
-Status 2026-12-12: hand-off package built, full run pending on the faster
-host.
+Status 2026-12-12: **done. The full equivalence is proven** on the faster
+host (`full PASS`, 19,736 of 19,736 `$equiv` cells).
 
 - **Path:** hand-off package (option b). eqy was not pinned.
 - **Package:** `build/handoff/equiv_s2arb_f1.tgz`, 17 MB, sha256
@@ -28,9 +28,19 @@ host.
   - Time: about 1 min each for `cut` and `cut_broken`. `full` is
     unmeasured: an estimated 0.5 h to a few hours on one idle core, up to
     ~4 GB RAM. It did not finish in ~30 min on the loaded VM.
-- **Faster host, 2026-12-12:** `cut` PASS and `cut_broken` FAIL (as
-  expected), about 2 s each. `full` is running; F1 stays open until it
-  reports `full PASS`.
+- **Faster host, 2026-12-12** (`build/handoff/equiv_s2arb_f1_results/`:
+  `RESULTS`, `run.log`, `out/*/equiv.log`; `run.sh` exit "all as
+  expected"):
+
+  | check | result | time | peak RSS | `$equiv` cells |
+  |---|---|---:|---:|---|
+  | `cut` | PASS | 2 s | – | 427 proven, 0 unproven |
+  | `cut_broken` (negative control) | FAIL, as it must | 2 s | – | 417 proven, 4 unproven |
+  | `full` | **PASS** | 1,852 s | 1,553 MB | **19,736 proven, 0 unproven** |
+
+  `full` spent most of its time in `equiv_induct`. `s2_xform` at 0e0a5e5
+  (arbiter in `s2_qarb`) is equivalent to 38a1c62, whole datapath
+  flattened. F1 is closed.
 - **VM status:** no proofs ran this session (under 0.5 GB free while the
   cp14 nextpnr ran). The `run.sh` flow was tested on an s2_qarb
   self-check: PASS 13/13; the broken build FAILed as expected.
