@@ -18,6 +18,8 @@ for d in out/*/; do
 done
 } > $S/table.txt
 cat $S/table.txt
+# router iteration 1 per job, against the expected figure where the variants file has one
+grep -E ": iteration 1: " run.log > $S/iter1.txt 2>/dev/null && cat $S/iter1.txt
 for d in out/*/; do
 	v=$(basename "$d"); [[ $v == P ]] && continue
 	grep -E "iter=|Max frequency|Program finished|ERROR" $d/pnr.log > $S/$v-router.txt 2>/dev/null

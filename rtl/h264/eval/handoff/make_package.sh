@@ -15,6 +15,15 @@
 #      "worst setup slack -3.472 ns; estimated Fmax 69.15 MHz". (nextpnr's
 #      "Checksum" lines also cover option-dependent attributes, so they only
 #      match runs with identical options.)
+#      PLACED: an existing placed.json (written by --write after placement, for this
+#      netlist, with these ROUTE_ARGS). It is shipped as out/P/placed.json and the
+#      package defaults to FLOW=reload with SKIP_PLACE=1: every variant routes it with
+#      --no-pack --no-place and nothing is placed. Needs a binary that builds the delay
+#      matrix on a reloaded design (fork 68242b5 or later, vendor/nextpnr.md).
+#      PLACED_NOTE: one line for the MANIFEST saying where the placement came from.
+#      README_EXTRA: a markdown file put at the top of the package's README.md.
+#      Variants file: stop rule stopN stops after iteration N; an optional 6th column
+#      gives the expected overused wires after iteration 1 (run.log prints PASS/DIFFERS).
 # Writes build/handoff/<tag>/ and build/handoff/<tag>.tgz (+ .sha256).
 # Needs `source pynq/env.sh` (PRJXRAY_DB_DIR) and build/chipdb/.
 set -euo pipefail
@@ -27,7 +36,13 @@ cp "$JSON" "$P/inputs/top.json"; cp "$XDC" "$P/inputs/clock.xdc"
 cp build/chipdb/chipdb-xc7z020clg400-1.bin "$P/chipdb/"
 cp rtl/h264/eval/congestion/{heatmap.py,lut_density.py,pnr_index.py} rtl/h264/eval/lut_sites.py "$P/tools/"
 cp "$PRJXRAY_DB_DIR/zynq7/xc7z020/tilegrid.json" "$P/tools/db/zynq7/xc7z020/"
-cp $H/run.sh $H/collect.sh $H/README.md "$P/"
+cp $H/run.sh $H/collect.sh "$P/"
+if [[ -n ${README_EXTRA:-} ]]; then { cat "$README_EXTRA"; echo; echo "---"; echo; cat $H/README.md; } > "$P/README.md"
+else cp $H/README.md "$P/"; fi
+if [[ -n ${PLACED:-} ]]; then
+	mkdir -p "$P/out/P"; cp "$PLACED" "$P/out/P/placed.json"
+	echo reload > "$P/FLOW"; echo 1 > "$P/SKIP_PLACE"
+fi
 echo "$TAG" > "$P/TAG"
 echo "${PLACER_ARGS---placer-heap-beta 0.5}" > "$P/PLACER_ARGS"
 cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
@@ -35,8 +50,9 @@ cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
 [[ -n ${FREQ:-} ]] && echo "$FREQ" > "$P/FREQ"
 [[ -n ${ROUTE_ARGS:-} ]] && echo "$ROUTE_ARGS" > "$P/ROUTE_ARGS"   # extra args on every variant (e.g. -o carry-trim=on)   # --freq for designs with several XDC clocks
 { echo "tag $TAG, made $(date -Is) from $(git rev-parse --short HEAD)"; echo "netlist $JSON"; echo "binary $BIN"
-  echo "placer: $(cat "$P/PLACER_ARGS")"; echo "every variant: $(cat "$P/ROUTE_ARGS" 2>/dev/null)"; [[ -f $P/FREQ ]] && echo "--freq $(cat "$P/FREQ")"; echo "router variants:"; grep -v '^#' "$P/ROUTE_VARIANTS"; } > "$P/MANIFEST"
-(cd "$P" && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
+  echo "placer: $(cat "$P/PLACER_ARGS")"; echo "every variant: $(cat "$P/ROUTE_ARGS" 2>/dev/null)"; [[ -f $P/FREQ ]] && echo "--freq $(cat "$P/FREQ")"; [[ -n ${PLACED:-} ]] && echo "placement shipped (FLOW=reload, SKIP_PLACE=1): $PLACED${PLACED_NOTE:+ ($PLACED_NOTE)}"
+  echo "router variants:"; grep -v '^#' "$P/ROUTE_VARIANTS"; } > "$P/MANIFEST"
+(cd "$P" && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json $(ls out/P/placed.json 2>/dev/null) > SHA256SUMS)
 tar czf "build/handoff/$TAG.tgz" -C build/handoff "$TAG"
 (cd build/handoff && sha256sum "$TAG.tgz" > "$TAG.tgz.sha256")
 ls -la "build/handoff/$TAG.tgz"; cat "build/handoff/$TAG.tgz.sha256"

@@ -10,6 +10,10 @@
 #                      reloaded design (it is built in prePlace), so router2 runs
 #                      on the fallback formula and converges worse: run 4's
 #                      netlist starts at 98.7k overused wires instead of 72.0k.
+#                      That is fixed in the fork from 68242b5 (the matrix is built in
+#                      preRoute too); packages made with PLACED= use reload.
+#   A package can set its own defaults: file FLOW (full|reload), file SKIP_PLACE (the
+#   package ships out/P/placed.json, see make_package.sh PLACED=). The environment wins.
 #   window ctl:        the controller (starts P, then the variants, PARALLEL at a time)
 # Everything runs in a detached GNU screen session named cp-<tag>:
 #   ./run.sh                     start (prints how to attach)
@@ -22,7 +26,9 @@
 # When run.log says "all jobs done": ./collect.sh -> results-<tag>.tgz
 set -uo pipefail
 cd "$(dirname "$0")"
-TAG=$(cat TAG); SES=cp-$TAG; export NICE=${NICE:-10}; export FLOW=${FLOW:-full}
+TAG=$(cat TAG); SES=cp-$TAG; export NICE=${NICE:-10}
+export FLOW=${FLOW:-$(cat FLOW 2>/dev/null || echo full)}
+export SKIP_PLACE=${SKIP_PLACE-$(cat SKIP_PLACE 2>/dev/null)}
 export LD_LIBRARY_PATH=$PWD/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 NP=$PWD/bin/nextpnr-himbaechel
 period() { awk '/create_clock/{for(i=1;i<=NF;i++) if($i=="-period") print $(i+1)}' "$1"; }
@@ -34,14 +40,25 @@ DEV=(--chipdb chipdb/chipdb-xc7z020clg400-1.bin --device xc7z020clg400-1 --seed 
 log() { echo "$(date -Is) $*" | tee -a run.log; }
 use_screen() { [[ -z ${NO_SCREEN:-} ]] && command -v screen >/dev/null; }
 
-# run nextpnr in the foreground of this window: <dir> <stoprule none|stop6|rule> <args...>
+# run.log line for router iteration 1 of the job in <dir>: its overused wires, and against
+# EXP1 if set: PASS within 2 %, else DIFFERS.
+it1_report() {
+	log "$(basename "$1"): $(grep -aoE "iter=1 wires=[0-9]+ overused=[0-9]+" "$1/pnr.log" | head -1 | sed -E 's/.*overused=//' | awk -v e="${EXP1:-}" '{
+		if (e == "") {print "iteration 1: " $1 " overused wires"; exit}
+		d = 100 * ($1 - e) / e; ok = (d <= 2 && d >= -2)
+		printf "iteration 1: %d overused wires, expected %d (%+.1f %%): %s\n", $1, e, d, ok ? "PASS" : "DIFFERS"}')"
+}
+
+# run nextpnr in the foreground of this window: <dir> <stoprule none|stopN|rule> <args...>
+# stopN kills it once iteration N has printed its overuse. EXP1 (set by do_route from the
+# variant's 6th column) is the expected overused-wire count after iteration 1.
 run_np() {
 	local O=$1 rule=$2; shift 2; mkdir -p "$O"; rm -f "$O/exit"
 	echo "nextpnr-himbaechel $*" > "$O/cmd"
 	local t0=$SECONDS
 	nice -n "$NICE" "$NP" "$@" > >(tee "$O/pnr.log") 2>&1 &
 	local p=$! vals r
-	local last_size=0 last_change=$SECONDS size
+	local last_size=0 last_change=$SECONDS size it1_done=""
 	while kill -0 "$p" 2>/dev/null; do
 		awk '/VmHWM/{print int($2/1024)}' /proc/"$p"/status 2>/dev/null >"$O/rss.tmp" && mv -f "$O/rss.tmp" "$O/peak_rss_mb"
 		# stall watchdog: a log that has not grown for STALL_MIN minutes (e.g. HeAP legalisation
@@ -61,8 +78,9 @@ run_np() {
 		if [[ $rule != none ]]; then
 			vals=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" "$O/pnr.log" | sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/')
 			if [[ -n $vals ]]; then
-				if [[ $rule == stop6 ]]; then
-					r=$(echo "$vals" | awk '$1>=6{print "stop: iteration 6 reached (heatmaps written)"; exit}')
+				[[ -z $it1_done ]] && { it1_done=1; it1_report "$O"; }
+				if [[ $rule == stop[0-9]* ]]; then
+					r=$(echo "$vals" | awk -v n="${rule#stop}" '$1>=n{print "stop: iteration " n " reached (heatmaps written)"; exit}')
 				else
 					r=$(echo "$vals" | awk '{it=$1; ov=$2; if (NR>1 && ov>prev) up++; else up=0; prev=ov; if (ov<min||NR==1) min=ov}
 					END {if (it>=40 && min>=500) print "stop: iteration " it ", minimum overuse " min " (not < 500)";
@@ -75,6 +93,8 @@ run_np() {
 		sleep 10
 	done
 	wait "$p"; local st=$?; sleep 1
+	# a short job can end between two polls
+	[[ $rule != none && -z $it1_done ]] && grep -aq "iter=1 wires=" "$O/pnr.log" && it1_report "$O"
 	log "$(basename "$O") end: exit $st, $((SECONDS - t0)) s, peak RSS $(cat "$O/peak_rss_mb" 2>/dev/null) MB"
 	grep -E "Max frequency" "$O/pnr.log" | tail -1 | sed "s/^/  $(basename "$O"): /" | tee -a run.log
 	echo "$st" > "$O/exit"
@@ -98,7 +118,9 @@ do_route() {
 	line=$(grep -P "^$v\t" ROUTE_VARIANTS); freq=$(cut -f2 <<<"$line"); stop=$(cut -f3 <<<"$line"); args=$(cut -f4 <<<"$line")
 	[[ $args == - ]] && args=""
 	local placer; placer=$(cut -s -f5 <<<"$line")   # optional 5th column: placer args instead of PLACER_ARGS
+	[[ $FLOW != full && -n $placer && $placer != - ]] && log "$v: WARNING: placer args '$placer' ignored, the $FLOW flow routes out/P/placed.json"
 	[[ -z $placer || $placer == - ]] && placer=$(cat PLACER_ARGS)
+	EXP1=$(cut -s -f6 <<<"$line"); [[ $EXP1 == - ]] && EXP1=""   # optional 6th column: expected overuse after iteration 1
 	mkdir -p out/$v; xdc=inputs/clock.xdc
 	local placed=out/P/placed.json
 	if [[ $freq != - ]]; then
@@ -111,7 +133,8 @@ do_route() {
 		[[ $FLOW == full ]] || sed -E "s/\"target_freq\": \"[0-9.]+\"/\"target_freq\": \"$(awk -v f="$freq" 'BEGIN{printf "%.6f", f*1e6}')\"/" out/P/placed.json > "$placed"
 	else freq=$FREQ; fi
 	local extra=(--router2-heatmap out/$v/hm)
-	[[ $stop != stop6 ]] && extra+=(--write out/$v/routed.json -o fasm=out/$v/top.fasm)
+	[[ $stop != stop[0-9]* ]] && extra+=(--write out/$v/routed.json -o fasm=out/$v/top.fasm)
+	[[ $FLOW == full ]] || placer="(reloaded placement)"
 	log "$v start ($FLOW flow): placer '$placer', router '$args', clock $freq MHz, stop rule $stop"
 	if [[ $FLOW == full ]]; then
 		run_np out/$v "$stop" --json inputs/top.json "${DEV[@]}" -o xdc="$xdc" --freq "$freq" $placer \

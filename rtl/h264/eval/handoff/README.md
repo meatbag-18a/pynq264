@@ -34,7 +34,10 @@ Options:
   smaller of the core count and RAM/3 GB, capped at the number of
   variants;
 - `SKIP_PLACE=1` skips job P (with `FLOW=reload`: reuses `out/P/placed.json`);
-- `FLOW=reload` routes every variant from one placement (see below);
+- `FLOW=reload` routes every variant from one placement (see below). A
+  package made with a shipped placement (`make_package.sh PLACED=`) has
+  `FLOW=reload` and `SKIP_PLACE=1` as its defaults (files `FLOW` and
+  `SKIP_PLACE`): it places nothing. The environment still overrides both;
 - `NICE=` sets the nice level (default 10);
 - `STALL_MIN=n` kills a job whose log has not grown for n minutes while it
   packs or places (default 25): HeAP legalisation on an over-dense design
@@ -52,15 +55,31 @@ Options:
     `collect.sh` uses for LUT density per bin.
   - Each job needs ~1.1 GB while placing and ~1.8 GB while routing; on a
     4-core, 32 GB host they all run in parallel.
-- **`FLOW=reload`:** P places once, and every variant routes `placed.json`
-  with `--no-pack --no-place`. **Don't use it for convergence
-  comparisons.** On a reloaded design the openXC7 binaries never build
-  the measured delay matrix (it is built before placement), so router2's
-  A* runs on the fallback formula. Run 4's netlist then starts at 98.7k
-  overused wires instead of 72.0k.
+- **`FLOW=reload`:** P places once (or the package ships `out/P/placed.json`),
+  and every variant routes `placed.json` with `--no-pack --no-place`.
+  - **With a binary older than fork `68242b5`, don't use it**: the openXC7
+    binary never builds the measured delay matrix on a reloaded design (it
+    is built before placement), so router2's A* runs on the fallback
+    formula and run 4's netlist starts at 98.7k overused wires instead of
+    72.0k; the fork binaries `f29e8ae` to `9935c3f` refuse a reloaded
+    design outright (carry DI check).
+  - Fork `68242b5` fixes both (vendor/nextpnr.md). On the carry test design
+    a reloaded placement starts at 2,687 overused wires against the full
+    flow's 2,666. The check on the real designs is packages `cp14r` and
+    `cp12r` (`make_cp14r.sh`); until their figures are in, `FLOW=full`
+    stays the default for packages without a shipped placement.
 
 `ROUTE_VARIANTS` (tab-separated: name, clock MHz or `-`, stop rule, router
-arguments):
+arguments; optionally placer arguments for this variant, `FLOW=full` only;
+optionally the expected number of overused wires after router iteration
+1). The stop rule is `rule` (below) or `stopN`: stop after iteration N.
+
+When a job's router finishes iteration 1, `run.log` gets one line with its
+overused wires and, if the variant has an expected figure, the difference
+and `PASS` (within 2 %) or `DIFFERS`. `collect.sh` copies these lines to
+`summary/iter1.txt`.
+
+The template:
 
 | variant | router | clock | stops |
 |---|---|---|---|
