@@ -115,9 +115,12 @@ module s2_ldc (
     // in place. The Q / D transactions send row 0 and rotate the rows; the
     // quantiser's level rows (in row order) shift in as row 3.
     reg  [1:0] hc;                  // step of the pass
-    wire       hcol = st == S_H1 || st == S_I1;
-    wire       hrow = st == S_H2 || st == S_I2;
-    wire       rnd = st == S_H2;    // encoder forward: (v + 1) >> 1 after the row pass
+    // the pass decodes of st as registers, set from the next state st_n
+    // (below): they select the 320-bit matrix update (fanout and timing,
+    // closure step 3: rnd was a high-fanout net in P&R run 4)
+    reg        hcol, hrow;          // st is S_H1 / S_I1; S_H2 / S_I2
+    reg        rnd;                 // st is S_H2: encoder forward, (v + 1) >> 1 after the row pass
+    reg  [3:0] st_n;
     wire signed [19:0] b0 = h[0];
     wire signed [19:0] b1 = hrow ? h[1] : h[4];
     wire signed [19:0] b2 = hrow ? h[2] : h[8];
@@ -130,28 +133,41 @@ module s2_ldc (
     assign ov[2] = rnd ? (o2 + 20'sd1) >>> 1 : o2;
     assign ov[3] = rnd ? (o3 + 20'sd1) >>> 1 : o3;
     wire       qe_row = st == S_WL && qe_v && qe_tag[19:17] == M_LQ;
+    always @* begin
+        st_n = st;
+        case (st)
+            S_IDLE:
+                if (coll_full) st_n = S_H1;
+            S_H1, S_H2, S_I1, S_I2:
+                if (hc == 2'd3)
+                    st_n = st == S_H1 ? S_H2 : st == S_H2 ? S_RQ : st == S_I1 ? S_I2 : S_RD;
+            S_RQ, S_RD:
+                if (p_we && row == 2'd3) st_n = st == S_RQ ? S_WL : S_WD;
+            S_WL:
+                if (qe_row && qe_tag[11:10] == 2'd3) st_n = S_I1;
+            S_WD:
+                if (dq_v && dq_tag[19:17] == M_LD && dq_tag[11:10] == 2'd3) st_n = S_IDLE;
+            default: st_n = S_IDLE;
+        endcase
+        if (rst) st_n = S_IDLE;
+    end
     always @(posedge clk) begin
+        st <= st_n;
+        hcol <= st_n == S_H1 || st_n == S_I1;
+        hrow <= st_n == S_H2 || st_n == S_I2;
+        rnd <= st_n == S_H2;
         if (rst) begin
-            st <= S_IDLE; clr_tog <= 1'b0; dcy_set_tog <= 1'b0; dcy_gen <= 1'b0; row <= 2'd0; hc <= 2'd0;
+            clr_tog <= 1'b0; dcy_set_tog <= 1'b0; dcy_gen <= 1'b0; row <= 2'd0; hc <= 2'd0;
         end else case (st)
             S_IDLE:
                 if (coll_full) begin
                     clr_tog <= ~clr_tog;
                     u_m6 <= set_m6; u_q6 <= set_q6; u_inter <= set_inter; u_gen <= set_gen;
-                    st <= S_H1;
                 end
-            S_H1, S_H2, S_I1, S_I2: begin   // H m H, H rows 1 1 1 1 / 1 1 -1 -1 / 1 -1 -1 1 / 1 -1 1 -1
+            S_H1, S_H2, S_I1, S_I2:         // H m H, H rows 1 1 1 1 / 1 1 -1 -1 / 1 -1 -1 1 / 1 -1 1 -1
                 hc <= hc + 2'd1;
-                if (hc == 2'd3)
-                    st <= st == S_H1 ? S_H2 : st == S_H2 ? S_RQ : st == S_I1 ? S_I2 : S_RD;
-            end
             S_RQ, S_RD:
-                if (p_we) begin
-                    row <= row + 1'b1;
-                    if (row == 2'd3) st <= st == S_RQ ? S_WL : S_WD;
-                end
-            S_WL:
-                if (qe_row && qe_tag[11:10] == 2'd3) st <= S_I1;
+                if (p_we) row <= row + 1'b1;
             S_WD:
                 if (dq_v && dq_tag[19:17] == M_LD) begin
                     for (j2 = 0; j2 < 4; j2 = j2 + 1)
@@ -159,10 +175,9 @@ module s2_ldc (
                     if (dq_tag[11:10] == 2'd3) begin
                         dcy_set_tog <= ~dcy_set_tog;
                         dcy_gen <= u_gen;
-                        st <= S_IDLE;
                     end
                 end
-            default: st <= S_IDLE;
+            default: ;
         endcase
         // the matrix
         if (st == S_IDLE && coll_full)

@@ -397,6 +397,7 @@ module s2_ipred #(
     // on its own feedback, so yosys cannot merge them: [0] MB record,
     // [1] I4x4 modes, [2] top-row sums / samples, [3] issue state
     reg  [3:0]  ltc;
+    reg  [1:0]  lsk;                // lseq[1:0], a copy (counts on its own) for kpar's write address
     wire        k_ret = kv[h] && &kiss[h];
     assign nx_load = nx_full && (!kv[lt] || (k_ret && lt == h));
 
@@ -425,7 +426,7 @@ module s2_ipred #(
     (* ram_style = "distributed" *) reg [105:0] kpar [0:31];
     always @(posedge clk)
         if (st == S_TOP && ns >= 5'd11)
-            kpar[{lseq[1:0], kw_ch, kw_j}] <= {kw_ts, kw_top, kw_rb + kw_b3, kw_rb + (kw_b <<< 1), kw_rb + kw_b, kw_rb};
+            kpar[{lsk, kw_ch, kw_j}] <= {kw_ts, kw_top, kw_rb + kw_b3, kw_rb + (kw_b <<< 1), kw_rb + kw_b, kw_rb};
 
     // ---------------------------------------------------------------- recon capture
     wire        cap = ro_valid && rec_ready;
@@ -847,6 +848,7 @@ module s2_ipred #(
             kv[0] <= 1'b0; kv[1] <= 1'b0;
             hseq <= 3'd0; lseq <= 3'd0;
             ltc <= 4'd0;
+            lsk <= 2'd0;
             outs <= 24'd0;
         end else begin
             if (k_ret) begin
@@ -857,6 +859,7 @@ module s2_ipred #(
                 kv[lt] <= 1'b1;
                 lseq <= lseq + 1'b1;
                 ltc <= ~ltc;
+                lsk <= lsk + 2'd1;
             end
             outs <= (outs | (p0_load ? pick_oh : 24'd0)) & ~(cap ? (24'd1 << ro_blk) : 24'd0);
         end

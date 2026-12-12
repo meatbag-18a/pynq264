@@ -100,7 +100,9 @@ run() {
 }
 
 if [[ ${STAGE:-all} != pnr && ${STAGE:-all} != pack ]]; then
+	# the Xilinx cell library first: the core instantiates FDRE (p_refwin_rep)
 	cat >"$B/synth.ys" <<EOT
+read_verilog -lib -specify +/xilinx/cells_sim.v
 read_verilog -I$RTL $FILES
 read_verilog rtl/h264/eval/h264_core_timing_top.v
 hierarchy -check -top h264_core_timing_top

@@ -244,24 +244,33 @@ module p_refwin #(
         w1_q <= wq3;
         w1_m <= wq - {wq3[6:0], 1'b0} - wq3;
     end
-    // write stage 2: bank address
-    reg         w2_v, w2_luma, w2_cr, w2_last;
-    reg  [63:0] w2_d;
-    reg  [1:0]  w2_j, w2_k;         // luma row bank, column bank (chroma: k[0])
-    reg  [10:0] w2_a;
+    // write stage 2: bank address (luma row bank j = line & 3 = (b >> 1) & 3,
+    // column bank k = w1_m; chroma bank k = word & 1) and data, below
+    reg         w2_v, w2_last;
     wire [3:0]  w1_lq = {w1_s, w1_b[4:3]};      // (line mod 48) >> 2 = 4 slot + (b >> 3)
     wire [4:0]  w1_cl = {w1_s, 3'd0} + w1_b[2:0];   // chroma line mod 24 = 8 slot + row
     always @(posedge clk) begin
         w2_v <= !rst && !start && w1_v;
         w2_last <= w1_last;
-        w2_d <= w1_d;
-        w2_luma <= w1_luma;
-        w2_cr <= w1_cr;
-        w2_j <= w1_b[2:1];                      // line & 3 = (b >> 1) & 3
-        w2_k <= w1_luma ? w1_m : {1'b0, w1_c[0]};
-        w2_a <= w1_luma ? w1_lq * wpl + w1_q : {w1_cl, w1_c[6:1]};
     end
     assign tile_done = (BUG == 4) ? (w1_v && w1_b == 6'd0) : (w2_v && w2_last);
+    // Per bank, its write enable, registered (= w2_v and the bank decode
+    // below); per bank group (luma row bank j: 3 banks, 6 BRAM36; chroma
+    // component: 2 banks, 6 BRAM36) a copy of the data and address, so each
+    // group's BRAM inputs come from nearby flip-flops (w2_a / w2_d spanned
+    // the die to every BRAM column in P&R run 4; closure step 3)
+    reg  [15:0] w2_we;              // luma bank 3j + k at [3j + k], chroma 2 comp + k at [12 + ...]
+    integer jw;
+    always @(posedge clk)
+        for (jw = 0; jw < 16; jw = jw + 1)
+            w2_we[jw] <= !rst && !start && w1_v
+                         && (jw < 12 ? w1_luma && w1_b[2:1] == jw / 3 && w1_m == jw % 3
+                                     : !w1_luma && w1_cr == (jw - 12) / 2 && w1_c[0] == (jw - 12) % 2);
+    wire [6*75-1:0] w2_ad;          // group g: {address, data} at [75g +: 75]
+    p_refwin_rep #(.W(75), .N(6)) u_w2rep (
+        .clk(clk),
+        .d({w1_luma ? w1_lq * wpl + w1_q : {w1_cl, w1_c[6:1]}, w1_d}),
+        .q(w2_ad));
 
     // ---------------------------------------------------------------- arrival pointer, win_ok
     reg  [6:0]  ac, ar;             // next tile to arrive
@@ -296,8 +305,9 @@ module p_refwin #(
         for (gj = 0; gj < 12; gj = gj + 1) begin : lb
             reg [63:0] m [0:LDEPTH-1];
             reg [63:0] q, q2;
+            wire [74:0] ad = w2_ad[75 * (gj / 3) +: 75];
             always @(posedge clk) begin
-                if (w2_v && w2_luma && w2_j == gj / 3 && w2_k == gj % 3) m[w2_a] <= w2_d;
+                if (w2_we[gj]) m[ad[74:64]] <= ad[63:0];
                 q <= m[l_ra[gj]];
                 q2 <= q;
             end
@@ -306,8 +316,9 @@ module p_refwin #(
         for (gj = 0; gj < 4; gj = gj + 1) begin : cb
             reg [63:0] m [0:CDEPTH-1];
             reg [63:0] q, q2;
+            wire [74:0] ad = w2_ad[75 * (4 + gj / 2) +: 75];
             always @(posedge clk) begin
-                if (w2_v && !w2_luma && w2_cr == gj / 2 && w2_k[0] == gj % 2) m[w2_a] <= w2_d;
+                if (w2_we[12 + gj]) m[ad[74:64]] <= ad[63:0];
                 q <= m[c_ra[gj]];
                 q2 <= q;
             end
@@ -373,24 +384,32 @@ module p_refwin #(
     // EVEN: x and y even (v1: even MVs, 4q, 16 mby), so s takes 4 values
     // and the row rotation 2 (constant-zero select bits, removed in synthesis).
     reg  [191:0] l5_r [0:3];
-    reg  [1:0]  l5_m, l5_y2;
+    // {l5_m, l5_y2 (EVEN: bit 1 only, bit 0 is 0)}, one copy per output
+    // row i6 at [(2 + YW) i6 +: 2 + YW] (fanout, closure step 3). Only the
+    // bits that vary are copied: yosys cannot see a constant through an
+    // FDRE. (Copies of l4_s per row bank, 897 LUT inputs in run 4, cost
+    // ~255 LUTs in yosys and were left out.)
+    localparam YW = EVEN ? 1 : 2;
+    wire [4*(2+YW)-1:0] l5_c;
+    reg  [2+YW-1:0] l5_ci;
     wire [2:0]  l4_s = EVEN ? {l4_x[2:1], 1'b0} : l4_x;
     reg  [383:0] v2;
-    always @(posedge clk) begin
+    always @(posedge clk)
         for (i5 = 0; i5 < 4; i5 = i5 + 1) begin
             v2 = {2{l_q[3 * i5 + 2], l_q[3 * i5 + 1], l_q[3 * i5]}};
             l5_r[i5] <= v2 >> {l4_s, 3'd0};
         end
-        l5_m <= l4_m;
-        l5_y2 <= EVEN ? {l4_y2[1], 1'b0} : l4_y2;
-    end
+    p_refwin_rep #(.W(2 + YW), .N(4)) u_l5rep (.clk(clk), .d({l4_m, l4_y2[1 -: YW]}), .q(l5_c));
     // stage 6: row i from bank (y + i) mod 4, output word u = R word (m + u) mod 3
     reg  [TW-1:0] lt [1:6];
     reg  [6:1]  lv;
     reg  [191:0] rj;
-    reg  [1:0]  wu;
+    reg  [1:0]  wu, l5_m, l5_y2;
     always @(posedge clk) begin
         for (i6 = 0; i6 < 4; i6 = i6 + 1) begin
+            l5_ci = l5_c[(2 + YW) * i6 +: 2 + YW];
+            l5_m = l5_ci[YW +: 2];
+            l5_y2 = EVEN ? {l5_ci[0], 1'b0} : l5_ci[1:0];
             rj = l5_r[(l5_y2 + i6) & 3];
             for (k6 = 0; k6 < 2; k6 = k6 + 1) begin
                 wu = (l5_m + k6) % 3;
@@ -474,5 +493,32 @@ module p_refwin #(
             n_err = n_err + 1;
         end
     end
+`endif
+endmodule
+
+// N registered copies of a W-bit value, copy i at q[W i +: W], for fanout:
+// each copy drives one group of loads and the placer puts it near them.
+// Xilinx FDRE primitives in synthesis, because yosys merges identical
+// inferred flip-flops (keep does not stop opt_merge); plain registers in
+// simulation.
+module p_refwin_rep #(
+    parameter W = 1,
+    parameter N = 2
+) (
+    input              clk,
+    input  [W-1:0]     d,
+    output [N*W-1:0]   q
+);
+`ifdef SYNTHESIS
+    genvar i;
+    generate
+        for (i = 0; i < N * W; i = i + 1) begin : f
+            FDRE #(.INIT(1'b0)) r (.C(clk), .CE(1'b1), .R(1'b0), .D(d[i % W]), .Q(q[i]));
+        end
+    endgenerate
+`else
+    reg  [N*W-1:0] r;
+    always @(posedge clk) r <= {N{d}};
+    assign q = r;
 `endif
 endmodule
