@@ -145,3 +145,60 @@ Prototype diffs: `build/cap_area/p4_hdmi.diff`, `p4_ps7.diff`; benches in
    into `msys`.
 4. If still short: iii1 (static EDID or pump-side filter) is the biggest remaining single
    item.
+
+## 6. Implemented (production RTL)
+
+Adopted: i1–i5 behind `DEBUG`, ii1 + ii3 in `rx_lane_align`, the `msys`/`mcore` merge.
+Not adopted: ii2 (SRL deskew: on the repeater's data path, timing unchecked), ii5, ii6,
+(iii). Function unchanged.
+
+- **`DEBUG`** (`hdmi_rx_board`, `hdmi_audio`, `ps7_capture`; `cap_audio` `STATS`): default
+  1, so every bring-up top is unchanged. Checked: the coarse yosys netlist (`synth -run
+  :fine; opt -full`, `stat -width`) of `hdmi_rx_top`, `hdmi_passthrough_top` and
+  `hdmi_capture_top` is identical to 73bb940; after `synth_xilinx` FF, CARRY4 and BRAM are
+  identical and the LUT count moves by abc noise only (capture top 10,477 → 10,475).
+  `DEBUG = 0` (mode A): what i1–i5 list goes; the LED3 error blink comes from a registered
+  per-clock flag (`hdmi_rx_core.err_any`), BTN0–2 stay; the video tap and the mode
+  detector are exported as `vid_*` ports for the colour converter. Register effects:
+  docs/capture-interface.md, "Mode A build". `sw/pump` reads none of the removed registers.
+- **Eye map** (`rx_lane_align.v`, both DEBUG settings): one 32 × 10 memory `gm[tap]`
+  (all ten offsets written together at the window end, one address: `tap` while
+  counting, `sp` while searching). yosys maps it to 2 RAM32M per lane (8 positions)
+  instead of P4's ten 1-bit memories (10 RAM32M, 40 positions). ii4 (RAM32X1S) was tried
+  instead: the fork's packer has no RAM32X1S path (`pack_dram.cc`), and RAM32X1D with SPO
+  only would take 10 positions, so the 10-bit memory is the smallest.
+  Equivalence: `sim/hdmi/lane_align_eq.sh` (new; old module kept as
+  `sim/hdmi/tb/rx_lane_align_ref.v`), every output compared every clock, reset during
+  the first scan, lock, `rescan`, bit slip → monitor rescan, relock, narrower eye:
+  **8 seeds × 160k clocks, 4 locks each, 0 mismatches**; a mutant (search reads offset 0
+  only) fails at the first lock. All `sim/hdmi/run.py` benches pass.
+- **MMCMs** (`MSYS_CORE = 1`, used by `rtl/top/mode_a_draft_top.v`): `msys` at DIVCLK 5,
+  MULT_F 43 (PFD 25 MHz, VCO 1075 MHz; −1 range 600–1200 MHz, PFD 10–450 MHz),
+  CLKOUT0_DIVIDE_F 5.375 (fractional, 1/8 steps, allowed on CLKOUT0 only; 43/8) =
+  200.0 MHz, CLKOUT1_DIVIDE 15 = 71.67 MHz on `clk_core` (BUFG). The 200 MHz drives only
+  the IDELAYCTRL (IDELAYE2 `REFCLK_FREQUENCY` 200.0; tolerance ±10 MHz): exact. The fork's
+  FASM writer has the fractional CLKOUT0 encoding (`fasm.cc` `write_mmcm_clkout`; CLKOUT5
+  then carries the fraction, unused here). `mcore` is gone; the XDC needed no change.
+
+Results (yosys `synth_xilinx -flatten -abc9`, fork nextpnr `--pack-only`, sha256
+4f2ea851…; positions = `lut_sites.py` upper bound, T1 = nextpnr's lower bound):
+
+| design | LUT positions (upper) | T1 lower | LUT (flat) | FF | CARRY4 (packed) | BRAM36 eq. | MMCM | BUFG |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `hdmi_capture_top` 73bb940 | 13,774 (25.9 %) | 8,218 | 10,477 | 12,907 | 1,003 | 4.5 | 2 | 8 |
+| `hdmi_capture_top` now (DEBUG=1, eye map only) | 12,242 (23.0 %) | 7,236 | 8,945 | 11,854 | 994 | 4.5 | 2 | 8 |
+| **mode A capture** (`cap_modea_top`: DEBUG=0, MSYS_CORE=1, tap sink) | **7,733 (14.5 %)** | **4,832** | 5,615 | 5,506 | 657 | 4.5 | 2 | 6 |
+| combined draft, before (rtl/h264 b610d7d) | 46,719 (87.8 %) | 28,199 | | 34,839 | 4,008 | 61 | 3 | 9 |
+| **combined draft now** (same core) | **40,386 (75.9 %)** | **24,674** | | 27,438 | 3,664 | 61 | 2 | 7 |
+
+Capture design −6,041 positions (−44 %); P4's 7,793 included ii2 (+33 without it) and
+ten RAM32M per lane (−96 with the 10-bit memory). Combined −6,333 (87.8 → 75.9 %). With
+the fork's `carry-trim=on` and the core changes since b610d7d it would be lower again.
+Reruns: `EXTRA=rtl/hdmi/tools/area/cap_modea_top.v PACK=1 rtl/hdmi/tools/area/cap_area.sh
+cap_modea_top`; `REV=b610d7d VARIANTS="new=pynq/opt/bin/nextpnr-himbaechel" rtl/top/area.sh`.
+
+**Board check needed:** the eye-map change touches the passthrough's lane alignment
+(all bring-up tops): rebuild `hdmi_capture_top` (or `hdmi_passthrough_top`) and check
+lock, LED1/LED2 and a bit-exact picture through the repeater, incl. BTN0 rescan and a
+replug. The `DEBUG=0` and fractional `msys` builds are not board-tested (draft top is
+area-only).

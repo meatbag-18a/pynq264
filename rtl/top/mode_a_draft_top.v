@@ -1,12 +1,16 @@
 // Mode A draft top, for area only (closure plan step 4; rtl/top/area.sh): not a functional
 // design and not the final integration.
-//  - Everything hdmi_capture_top has, unchanged: hdmi_rx_board with the passthrough
-//    repeater, audio, EDID proxy and the PS7 capture engine (rtl/ps7/ps7_capture.v).
+//  - hdmi_capture_top's hdmi_rx_board (passthrough repeater, audio, EDID proxy, PS7 capture
+//    engine) with DEBUG = 0: no JTAG status chains, frame CRC, error counters, capture
+//    statistics or Gate A registers (docs/phases/07-capture-area.md, "Implemented").
+//  - Its video tap and mode detector registered into a kept sink, a stand-in for mode A's
+//    colour converter (so their logic is counted, not pruned).
 //  - Plus the mode A core h264_core, driven like rtl/h264/eval/h264_core_timing_top.v
 //    (LFSR inputs, every output registered and XOR-reduced to two pins, so nothing is
-//    optimised away), on its own clock: an MMCM from sysclk, 125 * 43 / 5 / 15 =
-//    71.67 MHz, with a reset synchroniser on the MMCM's lock. The passthrough path does
-//    not see any of it: the core's only outputs are two PMOD JA pins.
+//    optimised away), on clk_core: hdmi_rx_board's msys with MSYS_CORE = 1 (VCO 1075 MHz,
+//    200.0 MHz for the IDELAYCTRL on CLKOUT0, 125 * 43 / 5 / 15 = 71.67 MHz on CLKOUT1), with
+//    a reset synchroniser on its lock; no MMCM of its own. The passthrough path does not
+//    see any of it: the core's only outputs are two PMOD JA pins.
 module mode_a_draft_top (
 	input wire sysclk, input wire hdmi_in_clk_p, hdmi_in_clk_n, input wire [2:0] hdmi_in_data_p, hdmi_in_data_n,
 	output wire hdmi_in_hpd, inout wire hdmi_in_scl, inout wire hdmi_in_sda, input wire hdmi_out_hpd,
@@ -15,20 +19,26 @@ module mode_a_draft_top (
 	input wire [3:0] btn, output wire [3:0] led, output wire [5:0] rgb,
 	output wire [1:0] ja	// XOR of every core output (PMOD JA1, JA2)
 );
-	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(1)) b (
+	wire cclk, clocked, vclk;
+	wire [27:0] vtap;
+	wire [52:0] vmode;
+	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(1), .DEBUG(0), .MSYS_CORE(1)) b (
 		.sysclk(sysclk), .hdmi_in_clk_p(hdmi_in_clk_p), .hdmi_in_clk_n(hdmi_in_clk_n),
 		.hdmi_in_data_p(hdmi_in_data_p), .hdmi_in_data_n(hdmi_in_data_n), .hdmi_in_hpd(hdmi_in_hpd),
 		.hdmi_in_scl(hdmi_in_scl), .hdmi_in_sda(hdmi_in_sda), .hdmi_out_hpd(hdmi_out_hpd),
 		.hdmi_out_scl(hdmi_out_scl), .hdmi_out_sda(hdmi_out_sda), .hdmi_out_clk_p(hdmi_out_clk_p),
 		.hdmi_out_clk_n(hdmi_out_clk_n), .hdmi_out_data_p(hdmi_out_data_p), .hdmi_out_data_n(hdmi_out_data_n),
-		.btn(btn), .led(led), .rgb(rgb));
+		.btn(btn), .led(led), .rgb(rgb), .clk_core(cclk), .clk_core_locked(clocked),
+		.vid_clk(vclk), .vid_rst(), .vid_tap(vtap), .vid_mode(vmode));
 
-	// core clock: VCO 1075 MHz (PFD 25 MHz), /15
-	wire cclk_u, cclk, clocked;
-	xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(5), .MULT_F(43.0), .DIV0_F(15.0)) mcore (
-		.clkin(sysclk), .rst(1'b0), .clk0(cclk_u), .clk1(), .clk2(), .locked(clocked),
-		.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
-	xil_bufg bcore (.i(cclk_u), .o(cclk));
+	// stand-in for the colour converter: keeps the video tap and the mode detector
+	(* keep *) reg [27:0] vtap_sink = 28'd0;
+	(* keep *) reg [52:0] vmode_sink = 53'd0;
+	always @(posedge vclk) begin
+		vtap_sink  <= vtap;
+		vmode_sink <= vmode;
+	end
+
 	wire crst;
 	reset_sync rcore (.clk(cclk), .arst(~clocked), .rst(crst));
 

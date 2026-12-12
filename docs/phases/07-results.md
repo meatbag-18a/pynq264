@@ -299,6 +299,12 @@ Notes:
   pin; the packer put them at X178Y147 and X178Y43. Not checked through
   placement.
 
+**Capture-side cuts (implemented, docs/phases/07-capture-area.md §6):** `DEBUG=0` in the
+draft top (no JTAG status/statistics/Gate A), eye map in LUT-RAM, `msys` makes the core's
+71.67 MHz (MMCM 3 → 2, BUFG 9 → 7). Same core (b610d7d), fork pack-only: **46,719 →
+40,386 positions (87.8 → 75.9 %)**, T1 28,199 → 24,674, FF 34,839 → 27,438, CARRY4
+4,008 → 3,664, BRAM unchanged. Capture design alone 13,774 → 7,733.
+
 ## Carry chains (closure plan step 4)
 
 Goal: fewer LUT positions taken by carry chains, without changing function.

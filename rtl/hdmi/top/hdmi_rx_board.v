@@ -32,13 +32,20 @@
 //   capture statistics and no Gate A registers (ps7_capture DEBUG). The LEDs and BTN0-2
 //   stay; LED3's error blink then comes from a per-clock invalid-symbol flag. The repeater,
 //   audio, EDID proxy and capture engine are the same in both. docs/capture-interface.md.
+// MSYS_CORE = 1: msys runs at VCO 1075 MHz (125 MHz x 43 / 5): CLKOUT0 / 5.375 = 200.0 MHz
+//   for the IDELAYCTRL (its only load; 200 +- 10 MHz), CLKOUT1 / 15 = 71.67 MHz on clk_core
+//   (BUFG) for mode A's encoder core, so the core needs no MMCM of its own. MSYS_CORE = 0:
+//   VCO 1000 MHz, / 5 = 200 MHz, clk_core = 0.
+// vid_*: the capture tap's decoded video and the mode detector, in the recovered clock
+//   (vid_clk), for mode A's colour converter; unused (pruned) in the bring-up tops.
 module hdmi_rx_board #(
 	parameter integer PASSTHROUGH = 0,
 	parameter integer AUDIO       = 0,
 	parameter integer EDID_PROXY  = 0,
 	parameter integer CAPTURE     = 0,      // needs AUDIO
 	parameter integer INIT_CLASS  = 0,     // RX MMCM class in the bitstream (rx_clock_ctrl)
-	parameter integer DEBUG       = 1      // JTAG status chains and statistics (see above)
+	parameter integer DEBUG       = 1,     // JTAG status chains and statistics (see above)
+	parameter integer MSYS_CORE   = 0      // msys also makes clk_core (see above)
 ) (
 	input  wire       sysclk,
 	input  wire       hdmi_in_clk_p, hdmi_in_clk_n,
@@ -53,14 +60,32 @@ module hdmi_rx_board #(
 	output wire [2:0] hdmi_out_data_p, hdmi_out_data_n,
 	input  wire [3:0] btn,
 	output wire [3:0] led,
-	output wire [5:0] rgb
+	output wire [5:0] rgb,
+	// mode A
+	output wire        clk_core,         // MSYS_CORE: 71.67 MHz (BUFG), else 0
+	output wire        clk_core_locked,  // msys locked
+	output wire        vid_clk,          // recovered pixel clock
+	output wire        vid_rst,          // its reset
+	output wire [27:0] vid_tap,          // {de, hsync, vsync, hdmi, rgb[23:0]}
+	output wire [52:0] vid_mode          // {interlaced, h_pol, v_pol, v_active, v_total, h_active, h_total}
 );
 	// ---------------- system clock domain (125 MHz)
 	wire c200_u, c200, l200;
-	xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(1), .MULT_F(8.0), .DIV0_F(5.0), .DIV1(8), .DIV2(8))
-		msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(), .clk2(), .locked(l200),
-			.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+	generate if (MSYS_CORE) begin : mcore
+		// VCO 1075 MHz (PFD 25 MHz); CLKOUT0 fractional / 5.375 = 200.0 MHz, CLKOUT1 / 15
+		wire ccore_u;
+		xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(5), .MULT_F(43.0), .DIV0_F(5.375), .DIV1(15), .DIV2(8))
+			msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(ccore_u), .clk2(), .locked(l200),
+				.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+		xil_bufg bcore (.i(ccore_u), .o(clk_core));
+	end else begin : nomcore
+		xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(1), .MULT_F(8.0), .DIV0_F(5.0), .DIV1(8), .DIV2(8))
+			msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(), .clk2(), .locked(l200),
+				.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+		assign clk_core = 1'b0;
+	end endgenerate
 	xil_bufg b200 (.i(c200_u), .o(c200));
+	assign clk_core_locked = l200;
 	wire idc_rdy;
 	xil_idelayctrl idc (.refclk(c200), .rst(~l200), .rdy(idc_rdy));
 
@@ -151,6 +176,11 @@ module hdmi_rx_board #(
 		.delays(delays), .relocks(relocks), .err_invalid(err_inv), .err_disp(err_disp),
 		.err_any(err_any), .h_total(h_total), .h_active(h_active), .v_total(v_total), .v_active(v_active),
 		.h_pol(h_pol), .v_pol(v_pol), .interlaced(interlaced), .frames(frames));
+
+	assign vid_clk  = rx1;
+	assign vid_rst  = rx_rst;
+	assign vid_tap  = {tap_de, tap_hs, tap_vs, tap_hdmi, tap_rgb};
+	assign vid_mode = {interlaced, h_pol, v_pol, v_active, v_total, h_active, h_total};
 
 	wire [31:0] crc;
 	wire [15:0] islands;

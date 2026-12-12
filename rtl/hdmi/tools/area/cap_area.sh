@@ -9,6 +9,8 @@
 #   srcdir (default .): a tree with rtl/hdmi, rtl/ps7 (a scratch copy for prototypes)
 #   OUT=<dir> (default build/cap_area/<top>), FLAT=0 / HIER=0 to skip one run,
 #   KEEP="mod ..." module name patterns kept as hierarchy (default below; KEEP=* = all).
+#   EXTRA="file.v ..." more sources (e.g. rtl/hdmi/tools/area/cap_modea_top.v, the mode A
+#   capture design: DEBUG=0, MSYS_CORE=1, video-tap sink).
 # Needs `source pynq/env.sh`. Runs at nice 19 and waits for 1.5 GB MemAvailable.
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
@@ -21,6 +23,7 @@ B=$(readlink -f "$B")
 export TMPDIR=$R/build/cap_area/tmp
 SRC=""
 for f in "$S"/rtl/hdmi/*.v "$S"/rtl/hdmi/xil/*.v "$S"/rtl/ps7/*.v "$S"/rtl/hdmi/top/*.v; do SRC="$SRC $f"; done
+for f in ${EXTRA:-}; do SRC="$SRC $(readlink -f "$f")"; done
 cp "$S"/rtl/hdmi/*.hex "$B/"
 wait_mem() {
 	local av
