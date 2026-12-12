@@ -197,8 +197,19 @@ the fork's `carry-trim=on` and the core changes since b610d7d it would be lower 
 Reruns: `EXTRA=rtl/hdmi/tools/area/cap_modea_top.v PACK=1 rtl/hdmi/tools/area/cap_area.sh
 cap_modea_top`; `REV=b610d7d VARIANTS="new=pynq/opt/bin/nextpnr-himbaechel" rtl/top/area.sh`.
 
-**Board check needed:** the eye-map change touches the passthrough's lane alignment
-(all bring-up tops): rebuild `hdmi_capture_top` (or `hdmi_passthrough_top`) and check
-lock, LED1/LED2 and a bit-exact picture through the repeater, incl. BTN0 rescan and a
-replug. The `DEBUG=0` and fractional `msys` builds are not board-tested (draft top is
+**Board check of the eye map (2026-12-11, user + JTAG status), passed for alignment:**
+`hdmi_passthrough_top` rebuilt at 70fe0fa (`build/hdmi/hdmi_passthrough_top_eyemap/`).
+- 1080p60 from the NUC: all three lanes and deskew locked. Eyes 7/7/7 taps, at the same
+  centres as the known-good bitstream (lane 1 differs by one tap).
+- 1,264 frames with 0 framing, parity or packet errors, apart from 1 audio "B" error at
+  the rescan.
+- A JTAG rescan (BTN0 equivalent) relocks at once, and a cable replug relocks too
+  (user).
+- Picture and audio present. The user found the picture quality poor during this session.
+  The frame CRC matched the known-good bitstream's reading of the same source earlier
+  (`f9ddd200`), and the NUC had just recovered from an output fault, so the source is the
+  suspect. An A/B against the known-good bitstream was in progress.
+
+An earlier "nothing works" run turned out to be the NUC not driving its output: RX clock
+0, no EDID read, and the known-good bitstream failed the same way. The `DEBUG=0` and fractional `msys` builds are not board-tested (draft top is
 area-only).

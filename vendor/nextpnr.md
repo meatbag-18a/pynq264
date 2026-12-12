@@ -75,8 +75,11 @@ attributed to meatbag-18a, set in the submodule's local git config.
     each): 19 positions dropped, 21 of the 22 unconnected positions hold
     other logic in their LUTs after placement (`rtl/h264/eval/carry/freed_luts.py`);
     `check_carry_di.py` OK; bit2fasm round trip identical.
-  - **Board check pending** (`build/carry/carry_test_trim/carry_test_top.bit`).
-    The option stays off by default until it passes.
+  - **Hardware check passed** (2026-12-11, user, on the PYNQ-Z1):
+    `build/carry/carry_test_trim/carry_test_top.bit`. Self-checks clean (LD1 on,
+    LD2 off); the injected error (BTN0) is caught; BTN1 clears it. The option
+    stays off by default in the fork. The mode A P&R packages pass
+    `-o carry-trim=on` explicitly.
 
 ## Status
 
