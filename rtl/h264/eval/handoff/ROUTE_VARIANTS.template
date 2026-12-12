@@ -1,0 +1,6 @@
+# name<TAB>clock MHz (- = netlist XDC)<TAB>stop rule (stop6|rule)<TAB>router args (- = none)
+A	-	stop6	-
+B	-	rule	--router2-cong-mult 0.5 --router2-bb-expand-max 3
+C	-	rule	--router2-cong-mult 1.0 --router2-bb-expand-max 3
+D	75	rule	--router2-cong-mult 0.5 --router2-bb-expand-max 3
+E	-	rule	--router2-cong-mult 0.5 --router2-bb-budget

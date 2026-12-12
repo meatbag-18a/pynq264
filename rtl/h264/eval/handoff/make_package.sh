@@ -2,8 +2,11 @@
 # Build a self-contained P&R hand-off package (closure plan steps 1 and 2,
 # docs/phases/06b-results.md) for running on a faster host.
 #   rtl/h264/eval/handoff/make_package.sh <tag> <top.json> <clock.xdc> <nextpnr binary> [lib dir]
-# Env: PLACER_ARGS (default "--placer-heap-beta 0.5"),
-#      ROUTER_B_ARGS (default "--router2-cong-mult 0.5 --router2-bb-expand-max 3").
+# Env: PLACER_ARGS (default "--placer-heap-beta 0.5");
+#      VARIANTS_FILE (default rtl/h264/eval/handoff/ROUTE_VARIANTS.template): the
+#      router variants, all routed from one placement;
+#      EXPECT: a string the placement log must contain (e.g. a known
+#      "Checksum: 0x..." line) to confirm the placement reproduced.
 # Writes build/handoff/<tag>/ and build/handoff/<tag>.tgz (+ .sha256).
 # Needs `source pynq/env.sh` (PRJXRAY_DB_DIR) and build/chipdb/.
 set -euo pipefail
@@ -19,9 +22,10 @@ cp "$PRJXRAY_DB_DIR/zynq7/xc7z020/tilegrid.json" "$P/tools/db/zynq7/xc7z020/"
 cp $H/run.sh $H/collect.sh $H/README.md "$P/"
 echo "$TAG" > "$P/TAG"
 echo "${PLACER_ARGS---placer-heap-beta 0.5}" > "$P/PLACER_ARGS"
-echo "${ROUTER_B_ARGS---router2-cong-mult 0.5 --router2-bb-expand-max 3}" > "$P/ROUTER_B_ARGS"
+cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
+[[ -n ${EXPECT:-} ]] && echo "$EXPECT" > "$P/EXPECT"
 { echo "tag $TAG, made $(date -Is) from $(git rev-parse --short HEAD)"; echo "netlist $JSON"; echo "binary $BIN"
-  echo "placer: $(cat "$P/PLACER_ARGS")"; echo "router B: $(cat "$P/ROUTER_B_ARGS")"; } > "$P/MANIFEST"
+  echo "placer: $(cat "$P/PLACER_ARGS")"; echo "router variants:"; grep -v '^#' "$P/ROUTE_VARIANTS"; } > "$P/MANIFEST"
 (cd "$P" && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
 tar czf "build/handoff/$TAG.tgz" -C build/handoff "$TAG"
 (cd build/handoff && sha256sum "$TAG.tgz" > "$TAG.tgz.sha256")

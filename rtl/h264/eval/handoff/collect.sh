@@ -1,30 +1,40 @@
 #!/usr/bin/env bash
-# Summarise the jobs and pack what to bring back: results-<tag>.tgz (small).
-# routed.json / top.fasm (large) are only listed; bring them separately if B routed.
+# Summarise the jobs and pack results-<tag>.tgz (small). Large routed.json /
+# top.fasm files are only listed; bring top.fasm of any variant that routed.
 set -uo pipefail
 cd "$(dirname "$0")"
 TAG=$(cat TAG); S=summary; mkdir -p $S
 export PRJXRAY_DB_DIR=$PWD/tools/db
-for j in A B; do
-	[[ -f out/$j/pnr.log ]] || continue
-	grep -E "iter=|Max frequency|Critical path|Program finished|ERROR" out/$j/pnr.log > $S/$j-router.txt
-	last=$(ls out/$j/hm_congestion_by_wiretype_*.csv 2>/dev/null | sed -E 's/.*_([0-9]+)\.csv/\1/' | sort -n | tail -1)
-	for it in 1 5 6 $last; do
-		[[ -f out/$j/hm_congestion_by_wiretype_$it.csv ]] &&
-			python3 tools/heatmap.py out/$j/hm "$it" > $S/$j-heatmap-iter$it.txt 2>&1
-	done
+{
+printf '%-3s %-8s %-6s %-9s %-9s %-9s %-8s %s\n' var iters min@it min last routed fmax args
+for d in out/*/; do
+	v=$(basename "$d"); [[ $v == P ]] && continue; [[ -f $d/pnr.log ]] || continue
+	c=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" $d/pnr.log | sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/' |
+		awk '{if(NR==1||$2<m){m=$2;mi=$1} l=$2; it=$1} END{printf "%-8s %-6s %-9s %-9s", it, mi, m, l}')
+	r=no; grep -q "Program finished normally" $d/pnr.log && [[ -f $d/top.fasm ]] && r=yes
+	f=$(grep "Max frequency" $d/pnr.log | tail -1 | grep -oE "[0-9.]+ MHz" | head -1)
+	printf '%-3s %s %-9s %-8s %s\n' "$v" "$c" $r "${f:--}" "$(grep -P "^$v\t" ROUTE_VARIANTS | cut -f2,4 | tr '\t' ' ')"
 done
-if [[ -f out/P/placed.json ]]; then
+} > $S/table.txt
+cat $S/table.txt
+for d in out/*/; do
+	v=$(basename "$d"); [[ $v == P ]] && continue
+	grep -E "iter=|Max frequency|Program finished|ERROR" $d/pnr.log > $S/$v-router.txt 2>/dev/null
+	last=$(ls $d/hm_congestion_by_wiretype_*.csv 2>/dev/null | sed -E 's/.*_([0-9]+)\.csv/\1/' | sort -n | tail -1)
+	for it in 1 5 6 $last; do
+		[[ -f $d/hm_congestion_by_wiretype_$it.csv ]] && python3 tools/heatmap.py $d/hm "$it" > $S/$v-heatmap-iter$it.txt 2>&1
+	done
+	[[ -f $d/top.fasm ]] && grep -q "Program finished normally" $d/pnr.log && {
+		grep -A80 "Critical path report" $d/pnr.log | head -160 > $S/$v-timing.txt
+		sha256sum $d/top.fasm > $S/$v-fasm.sha256; }
+done
+if [[ -f out/P/placed.json && ! -f $S/P-lut-density.txt ]]; then
 	python3 tools/pnr_index.py out/P/placed.json out/P/placed.pkl && python3 tools/lut_density.py out/P/placed.pkl > $S/P-lut-density.txt 2>&1
 	python3 tools/lut_sites.py out/P/placed.json > $S/P-lut-sites.txt 2>&1
 fi
-if [[ -f out/B/routed.json ]]; then
-	grep -A60 "Max frequency" out/B/pnr.log | head -120 > $S/B-timing.txt
-	sha256sum out/B/routed.json out/B/top.fasm > $S/B-routed.sha256
-fi
-files=(run.log $S out/*/pnr.log out/*/peak_rss_mb out/*/place_metrics.txt out/*/place_hops.txt)
-for j in A B; do ls out/$j/hm_*_{1,5,6}.csv >/dev/null 2>&1 && files+=(out/$j/hm_*_{1,5,6}.csv); done
-tar czf results-$TAG.tgz --ignore-failed-read "${files[@]}" 2>/dev/null
+files=(run.log $S $(ls out/*/pnr.log out/*/cmd out/*/peak_rss_mb out/P/place_metrics.txt out/P/place_hops.txt 2>/dev/null))
+files+=($(ls out/*/hm_*_{1,5,6}.csv 2>/dev/null))
+tar czf results-$TAG.tgz "${files[@]}"
 ls -la results-$TAG.tgz
-[[ -f out/B/top.fasm ]] && echo "B routed: also bring out/B/top.fasm and out/B/routed.json (see summary/B-routed.sha256)"
+ls out/*/top.fasm 2>/dev/null | while read f; do grep -q "Program finished normally" "$(dirname $f)/pnr.log" && echo "routed: bring $f too"; done
 exit 0

@@ -1,86 +1,141 @@
 #!/usr/bin/env bash
 # Closure plan steps 1 and 2 (docs/phases/06b-results.md, Run 4 diagnosis).
-# Runs up to three nextpnr jobs on the same netlist, seed and binary, so all
-# three produce the identical placement; only the routing differs.
-#   P  place only, write placed.json (LUT density per bin, post-placement Fmax)
-#   A  CP#1: default router2 + --router2-heatmap; stopped after iteration 6
-#      (run 4's overuse floor was at iteration 5)
-#   B  CP#2: --router2-cong-mult 0.5 --router2-bb-expand-max 3 (+ heatmap);
-#      runs to completion, or is stopped by the stop rule below
-# Usage: ./run.sh            jobs P A B, concurrency chosen from cores/RAM
-#        JOBS="A B" ./run.sh  a subset;  PARALLEL=1|2|3 to force concurrency
-# Then:  ./collect.sh        -> results-<tag>.tgz to bring back
+#   window P:          place once (--no-route), write out/P/placed.json
+#   one window/variant: route each ROUTE_VARIANTS entry from that placed design
+#                      (--no-pack --no-place); all route the identical placement
+#   window ctl:        the controller (starts P, then the variants, PARALLEL at a time)
+# Everything runs in a detached GNU screen session named cp-<tag>:
+#   ./run.sh                     start (prints how to attach)
+#   screen -r cp-<tag>           watch; Ctrl-a " lists windows, Ctrl-a d detaches
+#   VARIANTS="A B" ./run.sh      a subset;  PARALLEL=n concurrent routers
+#   SKIP_PLACE=1 ./run.sh        reuse an existing out/P/placed.json
+#   NO_SCREEN=1 ./run.sh         no screen: everything in the background, logs only
+# When run.log says "all jobs done": ./collect.sh -> results-<tag>.tgz
 set -uo pipefail
 cd "$(dirname "$0")"
-HERE=$PWD
-TAG=$(cat TAG)
-JOBS=${JOBS:-P A B}
-NICE=${NICE:-10}
-export LD_LIBRARY_PATH=$HERE/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-NP=$HERE/bin/nextpnr-himbaechel
-FREQ=$(awk '/create_clock/{for(i=1;i<=NF;i++) if($i=="-period") printf "%.3f", 1000/$(i+1)}' inputs/clock.xdc)
+TAG=$(cat TAG); SES=cp-$TAG; export NICE=${NICE:-10}
+export LD_LIBRARY_PATH=$PWD/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+NP=$PWD/bin/nextpnr-himbaechel
+period() { awk '/create_clock/{for(i=1;i<=NF;i++) if($i=="-period") print $(i+1)}' "$1"; }
+FREQ=$(awk -v p="$(period inputs/clock.xdc)" 'BEGIN{printf "%.3f", 1000/p}')
+DEV=(--chipdb chipdb/chipdb-xc7z020clg400-1.bin --device xc7z020clg400-1 --seed 1)
+log() { echo "$(date -Is) $*" | tee -a run.log; }
+use_screen() { [[ -z ${NO_SCREEN:-} ]] && command -v screen >/dev/null; }
 
-sha256sum -c --quiet SHA256SUMS || { echo "checksum mismatch: package damaged" >&2; exit 1; }
-"$NP" --version >/dev/null 2>&1 || { echo "the binary does not start (glibc too old? see README)" >&2; exit 1; }
-
-if [[ -z ${PARALLEL:-} ]]; then
-	cores=$(nproc); avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
-	PARALLEL=1
-	(( cores >= 4 && avail >= 4500 )) && PARALLEL=2
-	(( cores >= 6 && avail >= 6500 )) && PARALLEL=3
-fi
-echo "$(date -Is) tag $TAG, jobs: $JOBS, concurrency $PARALLEL, clock ${FREQ} MHz" | tee -a run.log
-
-common=(--json inputs/top.json --chipdb chipdb/chipdb-xc7z020clg400-1.bin --device xc7z020clg400-1
-	-o xdc=inputs/clock.xdc --freq "$FREQ" --seed 1 $(cat PLACER_ARGS))
-
-# watcher: stop rule for job $1, log $2, pid $3
-watch_job() {
-	local j=$1 L=$2 p=$3 vals r
+# run nextpnr in the foreground of this window: <dir> <stoprule none|stop6|rule> <args...>
+run_np() {
+	local O=$1 rule=$2; shift 2; mkdir -p "$O"; rm -f "$O/exit"
+	echo "nextpnr-himbaechel $*" > "$O/cmd"
+	local t0=$SECONDS
+	nice -n "$NICE" "$NP" "$@" > >(tee "$O/pnr.log") 2>&1 &
+	local p=$! vals r
 	while kill -0 "$p" 2>/dev/null; do
-		vals=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" "$L" 2>/dev/null |
-			sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/')
-		if [[ -n $vals ]]; then
-			if [[ $j == A ]]; then
-				r=$(echo "$vals" | awk '$1>=6{print "stop: iteration 6 reached (heatmaps written)"; exit}')
-			else
-				r=$(echo "$vals" | awk '{it=$1; ov=$2; if (NR>1 && ov>prev) up++; else up=0; prev=ov; if (ov<min||NR==1) min=ov}
-				END {if (it>=40 && min>=500) print "stop: iteration " it ", minimum overuse " min " (not < 500)";
-				     else if (up>=8) print "stop: overuse rising " up " iterations in a row, at iteration " it " (" ov ")"}')
+		awk '/VmHWM/{print int($2/1024)}' /proc/"$p"/status 2>/dev/null >"$O/rss.tmp" && mv -f "$O/rss.tmp" "$O/peak_rss_mb"
+		if [[ $rule != none ]]; then
+			vals=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" "$O/pnr.log" | sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/')
+			if [[ -n $vals ]]; then
+				if [[ $rule == stop6 ]]; then
+					r=$(echo "$vals" | awk '$1>=6{print "stop: iteration 6 reached (heatmaps written)"; exit}')
+				else
+					r=$(echo "$vals" | awk '{it=$1; ov=$2; if (NR>1 && ov>prev) up++; else up=0; prev=ov; if (ov<min||NR==1) min=ov}
+					END {if (it>=40 && min>=500) print "stop: iteration " it ", minimum overuse " min " (not < 500)";
+					     else if (up>=8) print "stop: overuse rising " up " iterations in a row, at iteration " it " (" ov ")";
+					     else if (it>=150) print "stop: iteration cap 150 (overuse " ov ")"}')
+				fi
+				[[ -n $r ]] && { log "$(basename "$O"): $r"; kill "$p"; }
 			fi
-			if [[ -n $r ]]; then echo "$(date -Is) $j: $r" | tee -a run.log; kill "$p"; return; fi
 		fi
 		sleep 10
 	done
+	wait "$p"; local st=$?; sleep 1
+	log "$(basename "$O") end: exit $st, $((SECONDS - t0)) s, peak RSS $(cat "$O/peak_rss_mb" 2>/dev/null) MB"
+	grep -E "Max frequency" "$O/pnr.log" | tail -1 | sed "s/^/  $(basename "$O"): /" | tee -a run.log
+	echo "$st" > "$O/exit"
 }
 
-job() {
-	local j=$1 O=out/$1; mkdir -p "$O"
-	local args=("${common[@]}" -o place-metrics="$O/place_metrics.txt" -o place-metrics-paths=200
-		-o place-metrics-hops="$O/place_hops.txt" -o place-metrics-hops-paths=40)
-	case $j in
-		P) args+=(--no-route --write "$O/placed.json") ;;
-		A) args+=(--router2-heatmap "$O/hm") ;;
-		B) args+=($(cat ROUTER_B_ARGS) --router2-heatmap "$O/hm" --write "$O/routed.json" -o fasm="$O/top.fasm") ;;
-	esac
-	echo "$(date -Is) $j start: nextpnr-himbaechel ${args[*]}" | tee -a run.log
-	local t0=$SECONDS
-	nice -n "$NICE" "$NP" "${args[@]}" >"$O/pnr.log" 2>&1 &
-	local p=$!
-	( while kill -0 "$p" 2>/dev/null; do
-		awk '/VmHWM/{print int($2/1024)}' /proc/"$p"/status 2>/dev/null >"$O/peak_rss_mb.tmp" &&
-			mv -f "$O/peak_rss_mb.tmp" "$O/peak_rss_mb"; sleep 5; done ) &
-	[[ $j != P ]] && watch_job "$j" "$O/pnr.log" "$p" &
-	wait "$p"; local st=$?
-	echo "$(date -Is) $j end: exit $st, $((SECONDS - t0)) s, peak RSS $(cat "$O/peak_rss_mb" 2>/dev/null) MB" | tee -a run.log
-	grep -E "Max frequency" "$O/pnr.log" | sed "s/^/  $j: /" | tee -a run.log
+do_place() {
+	log "P start (placement, ~10-20 min)"
+	run_np out/P none --json inputs/top.json "${DEV[@]}" -o xdc=inputs/clock.xdc --freq "$FREQ" $(cat PLACER_ARGS) \
+		-o place-metrics=out/P/place_metrics.txt -o place-metrics-paths=200 \
+		-o place-metrics-hops=out/P/place_hops.txt -o place-metrics-hops-paths=40 \
+		--no-route --write out/P/placed.json
+	if [[ -f EXPECT ]]; then e=$(cat EXPECT)
+		if grep -qF "$e" out/P/pnr.log; then log "P: placement matches the reference ($e)"
+		else log "P: WARNING: placement differs from the reference ($e not in the log)"; fi
+	fi
 }
 
-running=0
-for j in $JOBS; do
-	job "$j" &
-	running=$((running + 1))
-	if (( running >= PARALLEL )); then wait -n; running=$((running - 1)); fi
-done
-wait
-echo "$(date -Is) all jobs done; now run ./collect.sh" | tee -a run.log
+do_route() {
+	local v=$1 line freq stop args xdc
+	line=$(grep -P "^$v\t" ROUTE_VARIANTS); freq=$(cut -f2 <<<"$line"); stop=$(cut -f3 <<<"$line"); args=$(cut -f4 <<<"$line")
+	[[ $args == - ]] && args=""
+	mkdir -p out/$v; xdc=inputs/clock.xdc
+	local placed=out/P/placed.json
+	if [[ $freq != - ]]; then
+		# A reloaded design skips packing, where the XDC clock reaches the clock
+		# net; the router then times against the JSON's target_freq setting.
+		# So a clock override gets its own copy with target_freq rewritten.
+		xdc=out/$v/clock.xdc
+		sed -E "s/-period [0-9.]+/-period $(awk -v f="$freq" 'BEGIN{printf "%.3f", 1000/f}')/" inputs/clock.xdc > "$xdc"
+		placed=out/$v/placed.json
+		sed -E "s/\"target_freq\": \"[0-9.]+\"/\"target_freq\": \"$(awk -v f="$freq" 'BEGIN{printf "%.6f", f*1e6}')\"/" out/P/placed.json > "$placed"
+	else freq=$FREQ; fi
+	local extra=(--router2-heatmap out/$v/hm)
+	[[ $stop != stop6 ]] && extra+=(--write out/$v/routed.json -o fasm=out/$v/top.fasm)
+	log "$v start: router args '$args', clock $freq MHz, stop rule $stop"
+	run_np out/$v "$stop" --json "$placed" "${DEV[@]}" -o xdc="$xdc" --freq "$freq" \
+		--no-pack --no-place $(cat ROUTE_ARGS 2>/dev/null) $args "${extra[@]}"
+}
+
+# start <name> <subcommand...>: a screen window (kept open afterwards) or a background job
+start() {
+	local name=$1; shift
+	if use_screen; then
+		screen -S "$SES" -X screen -t "$name" bash -c "./run.sh $*; echo; echo '[$name finished: Ctrl-a k closes this window]'; exec bash"
+	else
+		nohup ./run.sh "$@" > "out/$name.console" 2>&1 &
+	fi
+}
+wait_exit() { while [[ ! -f $1/exit ]]; do sleep 5; done; }
+
+controller() {
+	mapfile -t ALL < <(grep -vE '^\s*(#|$)' ROUTE_VARIANTS | cut -f1)
+	local vs=(${VARIANTS:-${ALL[*]}}) par=${PARALLEL:-}
+	if [[ -z $par ]]; then
+		local cores avail; cores=$(nproc); avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
+		par=$(( cores < avail / 3 ? cores : avail / 3 )); (( par > ${#vs[@]} )) && par=${#vs[@]}; (( par < 1 )) && par=1
+	fi
+	log "tag $TAG, netlist clock ${FREQ} MHz, variants: ${vs[*]}, $par at a time, $(use_screen && echo "screen session $SES" || echo "no screen")"
+	mkdir -p out
+	if [[ -n ${SKIP_PLACE:-} && -f out/P/placed.json ]]; then log "P: reusing out/P/placed.json"
+	else rm -f out/P/exit; start P _place; wait_exit out/P
+		[[ $(cat out/P/exit) == 0 && -f out/P/placed.json ]] || { log "placement failed, see out/P/pnr.log"; exit 1; }
+	fi
+	local queue=("${vs[@]}") active=() v
+	for v in "${vs[@]}"; do rm -f out/$v/exit; done
+	while (( ${#queue[@]} + ${#active[@]} > 0 )); do
+		local still=(); for v in "${active[@]}"; do [[ -f out/$v/exit ]] || still+=("$v"); done; active=("${still[@]}")
+		while (( ${#active[@]} < par && ${#queue[@]} > 0 )); do
+			v=${queue[0]}; queue=("${queue[@]:1}"); start "$v" _route "$v"; active+=("$v")
+		done
+		sleep 10
+	done
+	log "all jobs done; now run ./collect.sh"
+}
+
+case ${1:-} in
+	_place) do_place ;;
+	_route) do_route "$2" ;;
+	_ctl) controller ;;
+	*)
+		sha256sum -c --quiet SHA256SUMS || { echo "checksum mismatch: package damaged" >&2; exit 1; }
+		"$NP" --version >/dev/null 2>&1 || { echo "the binary does not start (glibc too old? see README)" >&2; exit 1; }
+		if use_screen; then
+			screen -ls "$SES" >/dev/null 2>&1 && { echo "screen session $SES already exists (screen -r $SES)" >&2; exit 1; }
+			screen -dmS "$SES" -t ctl bash -c "./run.sh _ctl; echo '[controller finished]'; exec bash"
+			echo "started in screen session $SES: attach with  screen -r $SES   (Ctrl-a \" lists windows, Ctrl-a d detaches)"
+			echo "progress: tail -f run.log"
+		else
+			controller
+		fi ;;
+esac
