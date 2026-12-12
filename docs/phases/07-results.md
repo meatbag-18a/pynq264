@@ -1028,4 +1028,63 @@ the capture engine's GP0 registers, not a reduced JTAG chain.
   its DSP48E1s and dual-clock block RAMs without errors.
 - Neither netlist has been placed yet.
 
+### cp14r: router variants on the CP14 placement (host, reload flow)
+
+Files: `build/handoff/cp14r_results/` (not in git). One placement (CP14, beta 0.45,
+no regions, the netlist before A4), three routers, fork 68242b5. The user stopped
+each job by hand once its trend was clear, so nothing ran to the stop rule.
+
+Overused wires per router iteration:
+
+| iteration | A: default | B: `--router2-cong-mult 0.5 --router2-bb-expand-max 3` | E: `--router2-cong-mult 0.5 --router2-bb-budget` |
+|---:|---:|---:|---:|
+| 1 | 86,367 | 86,367 | 87,432 |
+| 2 | 37,847 | 60,285 | 57,118 |
+| 4 | 15,654 | 30,735 | 27,442 |
+| 6 | **13,528** (floor) | 18,237 | 14,673 |
+| 8 | 14,381 | 12,261 | 9,128 |
+| 10 | 17,279 (stopped) | 9,765 | 6,274 |
+| 12 | | 8,997 | 5,051 |
+| 14 | | **8,633** (floor) | 4,133 |
+| 16 | | 9,199 | 3,750 |
+| 18 | | 10,472 (stopped) | 3,449 |
+| 19 | | | **3,251** |
+| 20 | | | 3,281 (stopped) |
+
+- **A** repeats V5 (floor 13,898 at iteration 6 there, 13,528 here), so the reload
+  flow reproduces the full flow beyond iteration 1 as well.
+- **B** (bounded box) lowers the floor by 36 % and then diverges like A.
+- **E** (box sized from timing) is the first router to keep falling on the combined
+  design: 3,251 at iteration 19, a quarter of A's floor. Its gain per iteration had
+  shrunk to ~150–200 wires and iteration 20 rose by 30, so it was flattening near 3k,
+  not converging. Peak RSS 1,956 MB; 20 iterations took about 2 h 20 min on the host.
+- At E's iteration 6, 57 % of the overuse is on LUT inputs and their pin feeds, 30 %
+  on SINGLE/DOUBLE wires (A at its floor: 38 % and 43 %). The box budget removes
+  short-wire detours; what is left is LUT-pin contention, which is the placement's
+  local density.
+- The nets with the most overuse at E's iteration 6 are the ones A4 has since given
+  copies: `u_x.u_ldc.hcol` (214), `hrow` (181), `u_s1.u_sad.in_tag[5]` (130),
+  `b.aud.a.dec.ecc.done` (130), `u_win.l4_s[2]` (106), `u_x.u_ldc.rnd` (78). The
+  others in the top ten are anonymous abc LUT outputs.
+- Heatmaps exist for iterations 1, 5 and 6 of each job (and E's later ones only in
+  its log), so there is no per-net list at E's floor.
+
+**Reading:** on a placement packed to 90–100 % per bin, with the old netlist and no
+regions, the box-budget router already comes within reach of the plan's routing
+gate (a floor below ~3k and falling). Density relief (A3), the capture region (A2)
+and the fanout copies (A4) each attack what is left. `cp15` takes E's settings as
+its main router and keeps the default router as the baseline; B is dropped.
+
+### A5 follow-up: the user's answers (2026-12-12)
+
+- **Which HP port carries what:** not decided by the user. It stays an
+  implementation decision for the Phase 7 PL task; the estimate's assumption stands
+  (input-frame writes on FCLK0, feeder, reference store and NAL writer on the core
+  clock).
+- **1080 → 1088 padding rows and YCbCr 4:2:2 input:** be conservative: budget the
+  colour converter as handling both. They are inside the 144-LUT allowance of the
+  estimate, not in the sketch, so the stand-in already carries them as filler.
+- **PLAN.md §9** now carries the A5 estimate, until the real blocks give a
+  measurement.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).

@@ -18,6 +18,58 @@ host nor any result that is still on it. Phase B is the host work; it starts
 only when the user says the host is free, and **step A1 must be done before
 any further host run** (user's rule).
 
+## Status, 2026-12-12 midday: read this first
+
+Phase A is done except the `cp15` package. The host has been available since
+the morning; long runs go there as hand-off packages (user). Numbers and
+details are in `docs/phases/07-results.md` (sections V3, A1, A2/A3, A4, A5,
+A6, cp14r). Where this section and the plan below differ, this section wins.
+
+| step | state |
+|---|---|
+| B0 | V3 read: it was stopped by the old stall rule at iteration 1; placement figures only |
+| A1 | **done and verified on the host**: fork 878a25e + 68242b5; reload matches the full flow (72,066 / 72,014 core, 86,367 / 86,849 combined). `reload` is the runner's default |
+| A2 | **done**, fork 0a56d91: `-o region=<prefix>:x0,y0,x1,y1`, `:none`, longest prefix wins. Capture region `b.:128,0,183,103` (the HDMI I/O is at x = 185, on the right edge). Verified on the capture design alone; the combined check is `cp14d` |
+| A3 | **committed, not verified**, fork 95024cd: `-o lut-density=F`. It is a spreader target, an average, not a per-bin limit (capture alone at 0.70: mean 67 %, 16 of 68 bins still above 80 %). Core and combined checks are `cp12d` and `cp14d` |
+| A4 | **done** except the CAVLC V→S stage (skipped: it would change cycle counts). 54-case regression identical. Not yet placed or routed |
+| A5 | **done**: stand-in `rtl/top/fe_standin.v` (`FE_STANDIN=1`), status words on GP0 (`STATUS_GP0=1`, read with `mirrorctl status` or `jtag/bringup.sh hdmist`). Not tried on the board |
+| A6 | resynthesised: `build/mode_a_fe0/` (70.3 % pack upper bound) and `build/mode_a_fe1/` with the stand-in (75.8 %). **`cp15` not built**: it waits for the host results below |
+
+**On the host / to come back** (packages in `build/handoff/`):
+- `cp12d`: core alone, placement only: K50 (baseline), K72, K65, K78.
+- `cp14d`: combined CP14 netlist, placement only: D75, D70, D65 (density + region),
+  C70 (density only), D70X (region with `b.aud.cap.` exempt).
+- Bring back `results-<tag>.tgz` and `placements-<tag>.tgz`.
+
+**Already back:** `cp14r` (`build/handoff/cp14r_results/`): on the CP14 placement the
+box-budget router (`--router2-cong-mult 0.5 --router2-bb-budget`) fell to 3,251
+overused wires at iteration 19 and was flattening; the default router's floor is
+13,528 and the bounded-box router's 8,633. The nets with the most overuse are the
+ones A4 has since fixed.
+
+**Next steps, in order:**
+1. Read `cp12d` and `cp14d`: post-placement clocks against the gates (`clk_px` ≥ 155,
+   `clk_sys` ≥ 130, `clk_core` ≥ ~82 MHz), the density maps, HeAP time. Choose the
+   density setting and whether `b.aud.cap.` is exempt. If bins still sit above 90 %,
+   the density option needs a carry-chain target or a legaliser check first (fork).
+2. Build `cp15` (A6) from `build/mode_a_fe0` **and** `build/mode_a_fe1`, with the
+   chosen region and density. Router variants: the box-budget router as the main
+   one, the default router as the baseline, one `-o carry-di-bypass=fit` placement;
+   the bounded-box variant is dropped. The returned `cp14d` placements can also be
+   routed directly with the reload flow (old netlist) if a router answer is wanted
+   before `cp15`.
+3. Phase B as below.
+
+**User's answers on A5 (2026-12-12):** HP port assignment is undecided and stays with
+the Phase 7 PL task; budget the colour converter conservatively (1080 → 1088 padding
+and YCbCr 4:2:2 input included); PLAN.md §9 carries the A5 estimate until there is a
+measurement.
+
+**VM state:** memory is the limit (5.8 GB, swap full, 1.1–1.8 GB available with the
+other sessions open). Whole-design synthesis fits (1.5 GB, ~5 min). Placements of the
+core or the combined design do not belong on the VM any more. Test binaries must be
+named `nextpnr-himbaechel`, or `pgrep -x nextpnr-himbaec` misses them.
+
 ## Done when
 
 All of these hold for one bitstream of the combined design:
