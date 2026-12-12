@@ -5,6 +5,8 @@
 # Env: PLACER_ARGS (default "--placer-heap-beta 0.5");
 #      VARIANTS_FILE (default rtl/h264/eval/handoff/ROUTE_VARIANTS.template): the
 #      router variants, all routed from one placement;
+#      ROUTE_ARGS: extra nextpnr args for every variant (with FLOW=full they apply to
+#      pack and place too, e.g. "-o carry-trim=on").
 #      FREQ: --freq in MHz, for a design whose XDC has several create_clocks
 #      (the clocks the XDC does not constrain, e.g. FCLK0, are timed at it);
 #      clock-override variants are then not supported.
@@ -30,9 +32,10 @@ echo "$TAG" > "$P/TAG"
 echo "${PLACER_ARGS---placer-heap-beta 0.5}" > "$P/PLACER_ARGS"
 cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
 [[ -n ${EXPECT:-} ]] && echo "$EXPECT" > "$P/EXPECT"
-[[ -n ${FREQ:-} ]] && echo "$FREQ" > "$P/FREQ"   # --freq for designs with several XDC clocks
+[[ -n ${FREQ:-} ]] && echo "$FREQ" > "$P/FREQ"
+[[ -n ${ROUTE_ARGS:-} ]] && echo "$ROUTE_ARGS" > "$P/ROUTE_ARGS"   # extra args on every variant (e.g. -o carry-trim=on)   # --freq for designs with several XDC clocks
 { echo "tag $TAG, made $(date -Is) from $(git rev-parse --short HEAD)"; echo "netlist $JSON"; echo "binary $BIN"
-  echo "placer: $(cat "$P/PLACER_ARGS")"; echo "router variants:"; grep -v '^#' "$P/ROUTE_VARIANTS"; } > "$P/MANIFEST"
+  echo "placer: $(cat "$P/PLACER_ARGS")"; echo "every variant: $(cat "$P/ROUTE_ARGS" 2>/dev/null)"; [[ -f $P/FREQ ]] && echo "--freq $(cat "$P/FREQ")"; echo "router variants:"; grep -v '^#' "$P/ROUTE_VARIANTS"; } > "$P/MANIFEST"
 (cd "$P" && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
 tar czf "build/handoff/$TAG.tgz" -C build/handoff "$TAG"
 (cd build/handoff && sha256sum "$TAG.tgz" > "$TAG.tgz.sha256")

@@ -76,6 +76,7 @@ run_np() {
 do_place() {
 	log "P start (placement, ~10-20 min)"
 	run_np out/P none --json inputs/top.json "${DEV[@]}" -o xdc=inputs/clock.xdc --freq "$FREQ" $(cat PLACER_ARGS) \
+		$(cat ROUTE_ARGS 2>/dev/null) \
 		-o place-metrics=out/P/place_metrics.txt -o place-metrics-paths=200 \
 		-o place-metrics-hops=out/P/place_hops.txt -o place-metrics-hops-paths=40 \
 		--no-route --write out/P/placed.json
