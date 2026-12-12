@@ -5,8 +5,14 @@
 // samples, channel status, ACR (N/CTS, sample rate) and the AVI and Audio
 // InfoFrames. All in the recovered pixel clock domain; ref_khz is
 // quasi-static (synchronise or hold it in the integrating top).
-// Sample latency: ~8 clocks after the packet's last character.
-module hdmi_island_dec (
+// The tap, rst and clr go through one register stage here (in hdmi_pkt_ecc
+// for the tap, with the fanout copies that need the values a clock ahead;
+// closure plan A4).
+// Sample latency: ~9 clocks after the packet's last character.
+// BUG: bench self-test variants, see hdmi_pkt_ecc (1, 2) and hdmi_pkt_parse (3, 4).
+module hdmi_island_dec #(
+	parameter integer BUG = 0
+) (
 	input  wire         clk,
 	input  wire         rst,
 	input  wire         clr,            // clear all counters
@@ -66,14 +72,21 @@ module hdmi_island_dec (
 	wire [23:0]  ph;
 	wire [223:0] ps;
 	wire [3:0]   sok;
+	wire [7:0]   pvg;
+	reg          rst_q = 1'b1, clr_q = 1'b0;
+	always @(posedge clk) begin
+		rst_q <= rst;
+		clr_q <= clr;
+	end
 
-	hdmi_pkt_ecc ecc (.clk(clk), .rst(rst), .clr(clr), .isl(isl), .isl_start(isl_start), .isl_nib(isl_nib),
-		.pkt_valid(pv), .pkt_hdr(ph), .pkt_sub(ps), .pkt_hdr_ok(hok), .pkt_sub_ok(sok),
+	hdmi_pkt_ecc #(.BUG(BUG)) ecc (.clk(clk), .rst(rst_q), .rst_nx(rst), .clr(clr_q),
+		.isl_nx(isl), .isl_start_nx(isl_start), .isl_nib_nx(isl_nib),
+		.pkt_valid(pv), .pkt_valid_g(pvg), .pkt_hdr(ph), .pkt_sub(ps), .pkt_hdr_ok(hok), .pkt_sub_ok(sok),
 		.cnt_pkt(cnt_pkt), .cnt_frm(cnt_frm), .cnt_nomark(cnt_nomark), .cnt_hdr_corr(cnt_hdr_corr), .cnt_hdr_bad(cnt_hdr_bad),
 		.cnt_sub_corr(cnt_sub_corr), .cnt_sub_bad(cnt_sub_bad));
 
-	hdmi_pkt_parse parse (.clk(clk), .rst(rst), .clr(clr), .ref_khz(ref_khz),
-		.pkt_valid(pv), .pkt_hdr(ph), .pkt_sub(ps), .pkt_hdr_ok(hok), .pkt_sub_ok(sok),
+	hdmi_pkt_parse #(.BUG(BUG)) parse (.clk(clk), .rst(rst_q), .clr(clr_q), .ref_khz(ref_khz),
+		.pkt_valid(pv), .pkt_valid_g(pvg), .pkt_hdr(ph), .pkt_sub(ps), .pkt_hdr_ok(hok), .pkt_sub_ok(sok),
 		.aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .aud_flags(aud_flags),
 		.cs_l(cs_l), .cs_r(cs_r), .cs_valid(cs_valid),
 		.acr_n(acr_n), .acr_cts(acr_cts), .acr_valid(acr_valid), .fs_hz(fs_hz), .fs_code(fs_code),

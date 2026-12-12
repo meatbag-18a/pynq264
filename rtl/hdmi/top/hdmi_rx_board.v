@@ -119,7 +119,12 @@ module hdmi_rx_board #(
 	wire [7:0]  reprograms, mmcm_relocks;
 	reg  [3:0]  sys_rst_cnt = 0;
 	always @(posedge sysclk) if (sys_rst_cnt != 4'hf) sys_rst_cnt <= sys_rst_cnt + 4'd1;
-	rx_clock_ctrl #(.INIT_CLASS(INIT_CLASS)) clkctl (.clk(sysclk), .rst(sys_rst_cnt != 4'hf),
+	// sys_rst_cnt != 4'hf as a register (set from the next count, so the same value in
+	// every clock): the supervisor's reset comes from a flop, not from a decode of the
+	// counter (closure plan A4: sys_rst_cnt started long reset paths in CP14)
+	reg         sys_rst = 1'b1;
+	always @(posedge sysclk) sys_rst <= sys_rst_cnt < 4'he;
+	rx_clock_ctrl #(.INIT_CLASS(INIT_CLASS)) clkctl (.clk(sysclk), .rst(sys_rst),
 		.tclk_tog(tclk_tog), .locked_async(rx_locked), .mmcm_rst(mmcm_rst),
 		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .den(drp_en), .dwe(drp_we), .drdy(drp_rdy),
 		.tmds_khz(rx_khz), .cls(rx_cls), .cls_valid(rx_cls_valid), .locked(rx_locked_s),
@@ -265,7 +270,7 @@ module hdmi_rx_board #(
 	xil_iobuf_od poscl (.pad(hdmi_out_scl), .oe_low(oscl_low), .i(oscl_i));
 	xil_iobuf_od posda (.pad(hdmi_out_sda), .oe_low(osda_low), .i(osda_i));
 	generate if (EDID_PROXY) begin : ep
-		edid_proxy px (.clk(sysclk), .rst(sys_rst_cnt != 4'hf), .sink_hpd(sink_hpd), .rescan(edid_rescan),
+		edid_proxy px (.clk(sysclk), .rst(sys_rst), .sink_hpd(sink_hpd), .rescan(edid_rescan),
 			.src_hpd(hpd_out), .i2c_addr(edid_addr), .i2c_busy(edid_busy), .ext_en(edid_xen),
 			.ext_data(edid_xdata), .scl_in(oscl_i), .sda_in(osda_i), .scl_low(oscl_low), .sda_low(osda_low),
 			.hold(edid_hold), .replug(edid_replug), .changed(edid_changed), .status(edid_status));

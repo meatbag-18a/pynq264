@@ -24,13 +24,19 @@
 // Counters are 16-bit saturating (cnt_smp: 32-bit, wraps), cleared by clr
 // only: they keep counting across RX resets (mode changes), while rst
 // clears the valid flags (they describe the stream since the last reset).
-module hdmi_pkt_parse (
+//
+// BUG (bench self-test, sim/hdmi/run.py BENCH_PARAMS): 3 sb of subpacket 1 is
+// not loaded, 4 pbs of subpacket 0 is not loaded (one fanout copy wrong).
+module hdmi_pkt_parse #(
+	parameter integer BUG = 0
+) (
 	input  wire         clk,
 	input  wire         rst,
 	input  wire         clr,
 	input  wire [19:0]  ref_khz,        // TMDS clock in kHz (quasi-static), 0 = unknown
 	// from hdmi_pkt_ecc (at least 32 clocks apart)
 	input  wire         pkt_valid,
+	input  wire [7:0]   pkt_valid_g,    // copies of pkt_valid: [i] loads sb, [4 + i] pbs, subpacket i
 	input  wire [23:0]  pkt_hdr,
 	input  wire [223:0] pkt_sub,
 	input  wire         pkt_hdr_ok,
@@ -163,9 +169,7 @@ module hdmi_pkt_parse (
 				t_if   <= pkt_hdr[7:0] == 8'h82 || pkt_hdr[7:0] == 8'h84;
 				t_avi  <= pkt_hdr[7:0] == 8'h82;
 				t_null <= pkt_hdr[7:0] == 8'h00;
-				sb   <= pkt_sub;
-				pbs  <= pkt_sub;
-				st28 <= 1'b0;
+				st28 <= 1'b0;                 // (sb and pbs: loaded below)
 				ok   <= pkt_sub_ok;
 				step <= 0;
 				sum  <= pkt_hdr[7:0] + pkt_hdr[15:8] + pkt_hdr[23:16];
@@ -173,7 +177,6 @@ module hdmi_pkt_parse (
 			end
 		end else begin
 			step <= step + 5'd1;
-			pbs  <= pbs >> 8;
 			st28 <= step == 5'd27;
 			case (1'b1)
 			t_aud: begin    // audio sample packet
@@ -240,6 +243,25 @@ module hdmi_pkt_parse (
 			endcase
 		end
 	end
+
+	// The packet's 448 subpacket flops (sb, pbs), per subpacket on a copy of
+	// pkt_valid (closure plan A4: the one load enable had 250 sinks and
+	// started the worst pixel-clock paths in CP14). Same updates as in the
+	// sequencer above: load when a good packet is taken (not in reset, not
+	// busy), pbs shifts a byte per step while busy.
+	wire       ld_q = !rst && !busy && pkt_hdr_ok;
+	wire [7:0] ld_g = pkt_valid_g & {8{ld_q}} & ~((BUG == 3) ? 8'h02 : (BUG == 4) ? 8'h10 : 8'h00);
+	wire [223:0] pbs_sh = pbs >> 8;
+	integer gi;
+	always @(posedge clk)
+		for (gi = 0; gi < 4; gi = gi + 1) begin
+			if (ld_g[gi])
+				sb[56*gi +: 56] <= pkt_sub[56*gi +: 56];
+			if (ld_g[4 + gi])
+				pbs[56*gi +: 56] <= pkt_sub[56*gi +: 56];
+			else if (!rst && busy)
+				pbs[56*gi +: 56] <= pbs_sh[56*gi +: 56];
+		end
 
 	// ---- per-sample bookkeeping, one clock after the sample, from the registered
 	// sample and flags only (timing: keeps the subpacket mux off these enables):
