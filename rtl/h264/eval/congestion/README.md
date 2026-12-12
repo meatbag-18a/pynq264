@@ -15,6 +15,7 @@ instead of loading 70–120 MB of JSON whole.
 | `heatmap.py` | `--router2-heatmap` prefix + iteration | overuse by wire type, by location, by net |
 | `carry_di.py` | packed pickle | CARRY4 DI source classes (T2 analysis) |
 | `ff_bypass.py` | placed pickle | FFs in carry slices that use the AX–DX bypass |
+| `hier_labels.py` | placed pickle | hierarchy label per cell (name, driven net, neighbours); LUT positions and spread per label |
 
 Example (run 2):
 
