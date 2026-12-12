@@ -1087,4 +1087,64 @@ its main router and keeps the default router as the baseline; B is dropped.
 - **PLAN.md §9** now carries the A5 estimate, until the real blocks give a
   measurement.
 
+### cp12d: density target on the core alone (host, placement only)
+
+Files: `build/handoff/cp12d_results/` (not in git). Run 4's core netlist, fork 95024cd,
+`--placer-heap-beta 0.5`, `--freq 91`, no carry options.
+
+| job | `-o lut-density` | HeAP iterations | best legal wirelength (iteration) | `core.clk` after placement | HeAP time | LUT positions | occupied bins at 90 %+ / 80 %+ |
+|---|---|---:|---:|---:|---:|---:|---:|
+| K65 | 0.65 | 29 | 1.36M (24) | **83.27 MHz** | 3,494 s | 29,252 (55.0 %) | 69 / 115 of 214 |
+| K50 | none | 28 | 1.47M (23) | **79.59 MHz** | 3,995 s | 29,084 (54.7 %) | 68 / 134 of 215 |
+| K72 | 0.72 | 10 | 1.77M (5) | 66.94 MHz | 2,978 s | 28,411 (53.4 %) | 131 / 154 of 187 |
+| K78 | 0.78 | 10 | 1.91M (5) | 63.36 MHz | 3,106 s | 27,972 (52.6 %) | 128 / 144 of 181 |
+| Run 4 (openXC7 binary, for reference) | none | 11 | 1.76M (6) | 69.51 MHz | 1,101 s (VM) | – | – |
+
+"Occupied bins" are the 8×8-tile bins at least 30 % full, read from the one-digit
+density maps (`summary/K*-lut-density.txt`).
+
+- **Fmax follows the legal wirelength, and the wirelength follows the number of HeAP
+  iterations.** HeAP ends after 5 iterations without a better legal placement
+  (`placer_heap.cc:317`, `stalled < 5`). K72 and K78 ended that way at iteration 10.
+  K50 passed the same plateau by 1.5 % at iteration 8 (2,035,499 against 2,067,048)
+  and then improved until iteration 23; K65 likewise until 24. Iterations after the
+  12th took 5–60 s each, against 100–1,000 s for the first ones.
+- **The density target does not lower the local density.** K65 has as many bins above
+  90 % as K50. "No occupied bin above ~80 %" fails in all four. K72 and K78 are denser
+  only because they stopped at an early, compact placement.
+- Whether 0.65 helps timing (83.27 against 79.59 MHz) or K65 was luckier with the stop
+  rule cannot be told from one run each.
+- K50 and K65 fill the left block and the bottom rows and leave the right-hand block
+  (x from 136, y 0–103) nearly empty: the rectangle planned for the capture region.
+- The 69.51 MHz gate in the package was Run 4's figure, a placement that stopped at
+  iteration 11.
+
+### cp14d: capture region and density target on the combined design (host)
+
+Files: `build/handoff/cp14d_results/` (not in git). CP14 netlist, fork 95024cd,
+`--freq 100`, `-o carry-trim=on`, placer beta at its default. **No placement came back.**
+
+| job | options | result |
+|---|---|---|
+| D75 / D70 / D65 | `-o lut-density` 0.75 / 0.70 / 0.65, `-o region=b.:128,0,183,103` | error in HeAP iteration 1 after ~1,530–1,600 s |
+| D70X | as D70, `-o region=b.aud.cap.:none` | the same error after 1,074 s |
+| C70 | `-o lut-density=0.70`, no region | stopped by the user: 5 iterations (480–890 s each), legal wirelength 4.30M → 2.57M; the user saw it diverge after that |
+
+- The error: `Unable to find legal placement for cell ... CARRY4 after 656614442
+  attempts`. The cell is a capture-side carry chain, so one the region constrains:
+  `rtl/ps7/cap_fifo.v:25` in D65/D70/D75, `rtl/hdmi/edid_proxy.v:509` in D70X (where
+  `cap_fifo` is exempt).
+- The capture design alone placed with the same region and density (A2/A3 above), so
+  the failure needs the core.
+- Reading, from the source, not reproduced: the region is not exclusive, core chains
+  are legalised into the rectangle, and a placed chain is ripped up only as a last
+  resort (`placer_heap.cc`, `chain_ripup_radius`), while the constrained chain's
+  search is clamped to the rectangle.
+
+**Consequences:** `cp15` waits for two fork changes: a settable HeAP stall limit and
+a region legalisation that works next to unconstrained chains. The density option
+gets no more work for now; 0.65 stays as one variant. Package `cp12dr`
+(`rtl/h264/eval/handoff/make_cp12dr.sh`) routes the K65 and K50 placements with the
+box-budget router (and K65 with the default router) in the reload flow.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).

@@ -18,7 +18,39 @@ host nor any result that is still on it. Phase B is the host work; it starts
 only when the user says the host is free, and **step A1 must be done before
 any further host run** (user's rule).
 
-## Status, 2026-12-12 midday: read this first
+## Status, 2026-12-12 afternoon: read this first
+
+`cp12d` and `cp14d` are back (07-results, sections "cp12d" and "cp14d"). This
+section wins over the midday status below and over the plan.
+
+- **Core alone, `cp12d`:** K65 (`-o lut-density=0.65`) 83.27 MHz and K50 (no target)
+  79.59 MHz after placement; K72 and K78 66.94 and 63.36 MHz. The difference is
+  HeAP's stop rule (5 iterations without a better legal placement): the slow two
+  ended at iteration 10, the fast two ran 28–29. The density option does not lower
+  the per-bin density (as many bins above 90 % with it as without).
+- **Combined, `cp14d`:** every job with `-o region` failed in HeAP iteration 1 (a
+  region-constrained capture carry chain finds no legal place next to the core's
+  chains). No combined placement exists with the new options.
+- **Out on the host:** `cp12dr`: K65 and K50 routed with the box-budget router,
+  K65 also with the default router (reload flow). One file comes back:
+  `results-cp12dr.tgz`, into `build/handoff/cp12dr_results/`.
+- **In work on the VM (fork):** a settable HeAP stall limit (`-o heap-patience=N`,
+  default 5), and the region legalisation fix with a fast, informative failure.
+
+**Next steps, in order:**
+1. Read `cp12dr`: does a good core placement route with the box-budget router, and
+   at what Fmax. A floor near 3k again means local density still blocks routing
+   (then B2, more area, or the density option after all).
+2. When the fork changes pass their VM checks: build `cp15` from `build/mode_a_fe0`
+   and `build/mode_a_fe1` with a higher patience (10–12); placements with the
+   capture region and without (control), density 0.65 and none; the box-budget
+   router as the main one, the default router as the baseline.
+3. Phase B as below.
+
+`collect.sh` now writes one file, `results-<tag>.tgz`, which includes the
+placements made on the host and the `top.fasm` of every routed job.
+
+## Status, 2026-12-12 midday (superseded where the section above differs)
 
 Phase A is done except the `cp15` package. The host has been available since
 the morning; long runs go there as hand-off packages (user). Numbers and
