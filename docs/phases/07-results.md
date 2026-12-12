@@ -705,9 +705,11 @@ binary. Details: `vendor/nextpnr.md`.
 |---|---:|---:|---:|
 | carry test design (VM) | 2,666 | 3,091 | 2,687 (+0.8 %) |
 | 1: core alone, cp12f placement (host, package `cp12r`) | 72,014 | 98,726 | **72,066 (+0.1 %)** |
-| 2: combined, CP14 beta 0.45 placement (host, package `cp14r`, job A) | 86,849 | – | pending |
+| 2: combined, CP14 beta 0.45 placement (host, package `cp14r`, job A) | 86,849 | – | **86,367 (−0.6 %)** |
 
 - Check 1: 141 s on the host, peak RSS 1,889 MB (`build/handoff/cp12r_results/`).
+- Check 2's figure is the user's reading of the host's `run.log` (PASS); the files are
+  not on the VM yet.
 - The small residue is not explained (the matrix depends only on the chipdb).
 - `cp14r` also routes the same placement with the bounded-box and box-budget
   routers (jobs B, E).
