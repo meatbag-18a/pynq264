@@ -187,6 +187,10 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   427/427 `$equiv` cells. No per-cycle trace compare was done. Re-run the
   full check on a quiet machine (or with `eqy` per submodule) before
   Phase 7 puts S2 on hardware.
+  *Status 2026-12-12:* hand-off package built
+  (`build/handoff/equiv_s2arb_f1.tgz`,
+  `formal/s2_arb/equiv/make_package.sh`); the `full.ys` run is pending
+  on the faster host. See `docs/todo-results.md` F1.
 - **Formal proofs of the arbiters and schedulers** (spec
   `docs/h264-core.md` §5; tooling pinned, toy proof in `formal/toy/`).
   Deferred 2026-12-11 (user): the first job, the S2 quantiser arbiter
