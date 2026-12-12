@@ -62,14 +62,76 @@ def pat(cc):
     return psi_packet(0, cc, b.bytes())
 
 
-def pmt(cc, version, hz):
+def pmt(cc, version, hz, video=False):
+    """video: the H.264 stream (stream_type 0x1B, PID 0x100, no descriptors) comes first"""
     desc = bytes([0x05, 4]) + b"BSSD" + bytes([0xE5, 8]) + b"PMAI" + struct.pack(">I", hz)
+    v = Bits()
+    if video:
+        v.put(8, 0x1B); v.put(3, 7); v.put(13, 0x100); v.put(4, 15); v.put(12, 0)
+    vb = v.bytes() if video else b""
     b = Bits()
-    b.put(8, 2); b.put(1, 1); b.put(1, 0); b.put(2, 3); b.put(12, 9 + 5 + len(desc) + 4)
+    b.put(8, 2); b.put(1, 1); b.put(1, 0); b.put(2, 3); b.put(12, 9 + len(vb) + 5 + len(desc) + 4)
     b.put(16, 1); b.put(2, 3); b.put(5, version); b.put(1, 1); b.put(8, 0); b.put(8, 0)
     b.put(3, 7); b.put(13, 0x101); b.put(4, 15); b.put(12, 0)
-    b.put(8, 6); b.put(3, 7); b.put(13, 0x101); b.put(4, 15); b.put(12, len(desc))
-    return psi_packet(0x1000, cc, b.bytes() + desc)
+    a = Bits()
+    a.put(8, 6); a.put(3, 7); a.put(13, 0x101); a.put(4, 15); a.put(12, len(desc))
+    return psi_packet(0x1000, cc, b.bytes() + vb + a.bytes() + desc)
+
+
+def h264hdr_mod():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                    "sim", "hardh264"))
+    import h264hdr
+    return h264hdr
+
+
+def video_pes(pts, idr, hdr, nal):
+    """H.264 PES of one access unit: stream_id 0xE0, PES_packet_length 0, alignment, PTS only,
+    0-3 stuffing bytes so that (first packet's adaptation field + PES header + AUD + SPS/PPS)
+    is a multiple of 4, then AUD, SPS/PPS (IDR) and the slice NAL."""
+    aud = h264hdr_mod().aud(idr)
+    stuff = -((2 if idr else 0) + 14 + len(aud) + len(hdr)) % 4
+    b = Bits()
+    b.put(24, 1); b.put(8, 0xE0); b.put(16, 0)
+    b.put(2, 2); b.put(2, 0); b.put(1, 0); b.put(1, 1); b.put(1, 0); b.put(1, 0)
+    b.put(2, 2); b.put(6, 0); b.put(8, 5 + stuff)
+    return b.bytes() + pts_field(pts) + b"\xff" * stuff + aud + hdr + nal
+
+
+def video_packets(cc, pes, idr):
+    """TS packets of one video PES: RAI in the first packet's adaptation field for an IDR,
+    stuffing in the adaptation field of the last packet"""
+    out = []
+    off = 0
+    while off < len(pes):
+        first = off == 0
+        rai = first and idr
+        room = 184 - (2 if rai else 0)
+        take = min(room, len(pes) - off)
+        af_len = 184 - take                         # incl. its length byte
+        b = Bits()
+        ts_hdr(b, 0x100, 1 if first else 0, 3 if af_len else 1, cc)
+        h = b.bytes()
+        if af_len == 1:
+            h += bytes([0])
+        elif af_len:
+            h += bytes([af_len - 1, 0x40 if rai else 0]) + b"\xff" * (af_len - 2)
+        out.append(h + pes[off:off + take])
+        assert len(out[-1]) == 188
+        off += take
+        cc = (cc + 1) & 15
+    return out, cc
+
+
+# video access units for ts_test.c: (idr, slice NAL length, PTS); the lengths make the last
+# packet's adaptation field 1 byte, 2 bytes, long, and the whole AU fit one packet
+VIDEO_AUS = [(1, 1000, 0x1ABCDEF01), (0, 500, 0x1ABCDF6B9), (0, 184 + 183 - 20, 3000),
+             (0, 184 + 182 - 20, 6000), (0, 10, 9000), (1, 5000, 12000), (0, 163, 15000)]
+
+
+def video_nal(idr, n, seed):
+    body = bytes(((i * 7 + seed) & 0xFF) | 1 for i in range(n - 5))
+    return b"\x00\x00\x00\x01" + bytes([0x65 if idr else 0x41]) + body
 
 
 def pcr_field(base, ext=0):
@@ -202,8 +264,49 @@ def gen_header(path):
             pts_field(1) + data
         out.append(c_bytes(name, p))
         out.append(c_bytes(name.replace("pes", "ts"), b"".join(ts_packets(0x101, 0, p))))
+    out.append(h264_vectors())
+    out.append(c_bytes("v_pmt_video_cc7", pmt(7, 0, 48000, video=True)))
+    hh = h264hdr_mod()
+    hdr = hh.sps(1920, 1080, num_ref_frames=1) + hh.pps(deblocking_off=True)
+    pk = []
+    cc = 0
+    for k, (idr, n, pts) in enumerate(VIDEO_AUS):
+        p, cc = video_packets(cc, video_pes(pts, idr, hdr if idr else b"", video_nal(idr, n, k)),
+                              idr)
+        pk += p
+    out.append("#define V_VIDEO_AUS %d\nstatic const uint32_t v_video_au[][3] = {%s};\n" % (
+        len(VIDEO_AUS), ", ".join("{%d, %d, 0x%xu}" % (i, n, p & 0xFFFFFFFF)
+                                   for i, n, p in VIDEO_AUS)))
+    out.append("#define V_VIDEO_AU_PTS_HI {%s}\n" % ", ".join(str(p >> 32) for _, _, p in VIDEO_AUS))
+    out.append(c_bytes("v_video_ts", b"".join(pk)))
     with open(path, "w") as f:
         f.write("".join(out))
+
+
+# SPS/PPS/AUD configurations checked against sw/pump/h264hdr.c (Phase 7): width, height,
+# full_range, bt709, deblocking_off. 1920x1080 crops 8 rows; 640x360 and 320x180 crop 8 and
+# 12; 1366x768 crops 10 columns; 16x16 is the smallest picture.
+H264_CFGS = [(1920, 1080, 1, 1, 1), (1920, 1080, 0, 1, 1), (1920, 1080, 1, 0, 0),
+             (1280, 720, 1, 1, 1), (640, 360, 0, 0, 1), (320, 180, 1, 1, 1),
+             (1366, 768, 1, 1, 0), (176, 144, 0, 1, 1), (16, 16, 1, 1, 1),
+             (1920, 2032, 1, 1, 1)]
+
+
+def h264_vectors():
+    """SPS+PPS bytes from sim/hardh264/h264hdr.py, the reference the C writer must match"""
+    h264hdr = h264hdr_mod()
+    s = ["struct h264_vec { uint16_t w, h; uint8_t full, bt709, dbk; uint8_t len; "
+         "uint8_t b[64]; };\nstatic const struct h264_vec v_h264[] = {\n"]
+    for w, h, full, bt, dbk in H264_CFGS:
+        b = h264hdr.sps(w, h, full_range=bool(full), bt709=bool(bt), num_ref_frames=1) + \
+            h264hdr.pps(deblocking_off=bool(dbk))
+        assert len(b) <= 64
+        s.append("\t{ %d, %d, %d, %d, %d, %d, { %s } },\n" % (
+            w, h, full, bt, dbk, len(b), ", ".join("0x%02x" % x for x in b)))
+    s.append("};\n")
+    s.append(c_bytes("v_aud_idr", h264hdr.aud(True)))
+    s.append(c_bytes("v_aud_p", h264hdr.aud(False)))
+    return "".join(s)
 
 
 def ffmpeg_check():

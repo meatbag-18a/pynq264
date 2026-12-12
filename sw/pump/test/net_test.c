@@ -115,7 +115,7 @@ static uint32_t now;
 
 static int udp_rx(void *ctx, const struct net_udp_meta *m, const uint8_t *d, unsigned len)
 {
-	char r[300];
+	char r[600];
 	(void)ctx;
 	if (m->dst_port != CTRL_PORT)
 		return 0;
@@ -134,7 +134,7 @@ static void input(const uint8_t *f, unsigned len)
 
 static const char *req(uint32_t ip, const char *cmd)
 {
-	static char r[300];
+	static char r[600];
 	struct net_udp_meta m = { ip, BOARD_IP, 40000, CTRL_PORT, { 0 } };
 	unsigned n = ctrl_request(&ctl, &m, (const uint8_t *)cmd, (unsigned)strlen(cmd), now, r,
 	                          sizeof r - 1);
@@ -154,8 +154,8 @@ static void ctrl_tests(void)
 	ctrl_init(&ctl, &ops);
 	started = stopped = 0;
 	now = 1000;
-	REPLY(PC_IP, "status", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=100 synth_fs=48000");
-	REPLY(PC_IP, "status\r\n", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=100 synth_fs=48000");
+	REPLY(PC_IP, "status", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=auto synth_fs=48000 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full");
+	REPLY(PC_IP, "status\r\n", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=auto synth_fs=48000 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full");
 	REPLY(PC_IP, "keepalive", "err idle");
 	REPLY(PC_IP, "stop", "ok stop idle");
 	REPLY(PC_IP, "bogus", "err unknown-command");
@@ -186,7 +186,7 @@ static void ctrl_tests(void)
 	REPLY(PC_IP, "keepalive", "err idle");
 	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004 ts");
 	now += 3000;
-	REPLY(PC_IP, "status", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=100 synth_fs=48000"); /* any request from the peer counts */
+	REPLY(PC_IP, "status", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=auto synth_fs=48000 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full"); /* any request from the peer counts */
 	now += 3000;
 	EQU("status kept it alive", 0, ctrl_poll(&ctl, now));
 	REPLY(PC_IP, "stop", "ok stop");
@@ -215,9 +215,39 @@ static void ctrl_tests(void)
 	REPLY(PC_IP, "set port=6000 format=rtx ts_rate=20000000 rtx_mbps=100 delay_ms=250 "
 	      "synth_fs=44100 source=pl",
 	      "ok set port=6000 format=rtx source=pl ts_rate=20000000 rtx_mbps=100 delay_ms=250 "
-	      "synth_fs=44100");
+	      "synth_fs=44100 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full");
 	REPLY(PC_IP, "set source=synth", "ok set port=6000 format=rtx source=synth ts_rate=20000000 "
-	      "rtx_mbps=100 delay_ms=250 synth_fs=44100");
+	      "rtx_mbps=100 delay_ms=250 synth_fs=44100 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full");
+	/* Phase 7: mode A keys */
+	REPLY(PC_IP, "set mode=b", "err bad-value mode (mode b is parked)");
+	REPLY(PC_IP, "set mode=x", "err bad-value mode");
+	REPLY(PC_IP, "set bitrate=999999", "err bad-value bitrate");
+	REPLY(PC_IP, "set bitrate=241M", "err bad-value bitrate");
+	REPLY(PC_IP, "set bitrate=5000000000", "err bad-value bitrate");
+	REPLY(PC_IP, "set bitrate=M", "err bad-value bitrate");
+	REPLY(PC_IP, "set rc=abr", "err bad-value rc");
+	REPLY(PC_IP, "set qp_min=52", "err bad-value qp_min");
+	REPLY(PC_IP, "set qp_max=-1", "err bad-value qp_max");
+	REPLY(PC_IP, "set qp_min=30 qp_max=20", "err bad-value qp_min>qp_max");
+	REPLY(PC_IP, "set idr=0", "err bad-value idr");
+	REPLY(PC_IP, "set idr=601", "err bad-value idr");
+	REPLY(PC_IP, "set range=tv", "err bad-value range");
+	REPLY(PC_IP, "set delay_ms=9", "err bad-value delay_ms");
+	EQU("mode A errors change nothing", CFG_MODE_AUDIO, ctl.cfg.mode);
+	REPLY(PC_IP, "set mode=a bitrate=20M rc=vbr qp_min=18 qp_max=40 idr=1 range=limited "
+	      "delay_ms=auto",
+	      "ok set port=6000 format=rtx source=synth ts_rate=20000000 rtx_mbps=100 delay_ms=auto "
+	      "synth_fs=44100 mode=a bitrate=20000000 rc=vbr qp_min=18 qp_max=40 idr=1 range=limited");
+	REPLY(PC_IP, "set bitrate=500k", "err bad-value bitrate");
+	REPLY(PC_IP, "set bitrate=1500k idr=30 rc=cbr range=full mode=audio delay_ms=250",
+	      "ok set port=6000 format=rtx source=synth ts_rate=20000000 rtx_mbps=100 delay_ms=250 "
+	      "synth_fs=44100 mode=audio bitrate=1500000 rc=cbr qp_min=18 qp_max=40 idr=30 range=full");
+	REPLY(PC_IP, "set bitrate=240000000 qp_min=51 qp_max=51",
+	      "ok set port=6000 format=rtx source=synth ts_rate=20000000 rtx_mbps=100 delay_ms=250 "
+	      "synth_fs=44100 mode=audio bitrate=240000000 rc=cbr qp_min=51 qp_max=51 idr=30 range=full");
+	REPLY(PC_IP, "set qp_min=10 qp_max=51 idr=10",
+	      "ok set port=6000 format=rtx source=synth ts_rate=20000000 rtx_mbps=100 delay_ms=250 "
+	      "synth_fs=44100 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full");
 	REPLY(PC_IP, "nack 5", "err idle");
 	REPLY(PC_IP, "start", "ok start 192.168.1.10:6000 rtx");
 	EQU("start uses set format", CFG_FMT_RTX, st_fmt);

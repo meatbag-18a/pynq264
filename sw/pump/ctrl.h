@@ -27,12 +27,24 @@
 #define CFG_FMT_TEST        2
 #define CFG_SRC_SYNTH       0
 #define CFG_SRC_PL          1
+#define CFG_MODE_AUDIO      0       /* audio-only TS (Phase 5) */
+#define CFG_MODE_A          1       /* H.264 + audio (Phase 7) */
+#define CFG_RC_CBR          0       /* = RC_CBR (rc.h) */
+#define CFG_RC_VBR          1
+#define CFG_DELAY_AUTO      0u      /* delay_ms=auto: 100 ms audio only, 500 ms mode A */
 
 #define TS_RATE_MIN         3500000u    /* audio needs ~3.04 Mb/s of TS at 48 kHz */
 #define TS_RATE_MAX         900000000u
 #define TS_RATE_DEFAULT     4000000u
 #define RTX_MBPS_DEFAULT    300u
-#define DELAY_MS_DEFAULT    100u
+#define DELAY_MS_DEFAULT    CFG_DELAY_AUTO
+#define BITRATE_MIN         1000000u
+#define BITRATE_MAX         240000000u  /* H.264 Level 5.1 MaxBR (Baseline, VCL) */
+#define BITRATE_DEFAULT     240000000u
+#define QP_MIN_DEFAULT      10u
+#define QP_MAX_DEFAULT      51u
+#define IDR_DEFAULT         10u
+#define IDR_MAX             600u
 
 struct ctrl_cfg {
 	uint16_t port;              /* default stream port */
@@ -40,8 +52,15 @@ struct ctrl_cfg {
 	uint8_t source;             /* audio: synthetic or PL capture */
 	uint32_t ts_rate;           /* TS bits/s (constant, null-padded) */
 	uint32_t rtx_mbps;          /* retransmission rate limit */
-	uint32_t delay_ms;          /* PCR behind the capture clock */
+	uint32_t delay_ms;          /* PCR behind the capture clock; 0 = auto */
 	uint32_t synth_fs;          /* synthetic source sample rate */
+	/* mode A (Phase 7) */
+	uint8_t mode;               /* CFG_MODE_AUDIO / CFG_MODE_A */
+	uint8_t rc;                 /* CFG_RC_CBR / CFG_RC_VBR */
+	uint8_t qp_min, qp_max;
+	uint8_t full_range;         /* 1 full (default), 0 limited */
+	uint16_t idr;               /* IDR interval in frames, 1 = all intra */
+	uint32_t bitrate;           /* video b/s (CBR target, VBR cap) */
 };
 
 struct ctrl_ops {

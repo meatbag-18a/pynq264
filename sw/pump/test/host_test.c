@@ -1,6 +1,6 @@
 /* Host-side check of sw/pump's pure code (make pump-test): fmt.c against the C library's
  * snprintf, clk.c on the register values the vendored ps7_init programs, and the network
- * logic (net_test.c). */
+ * logic (net_test.c), the stream (ts_test.c) and mode A video (video_test.c). */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,6 +10,7 @@
 int fails, checks;
 void net_tests(void);
 void ts_tests(void);
+void video_tests(void);
 
 #define FMT(...) do {                                                          \
 	char want[256], got[256];                                                  \
@@ -92,6 +93,7 @@ int main(void)
 
 	net_tests();
 	ts_tests();
+	video_tests();
 
 	printf("pump host test: %d checks, %d failures\n", checks, fails);
 	return fails != 0;

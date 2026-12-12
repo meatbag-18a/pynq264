@@ -65,7 +65,11 @@ build/pump/pump.bin: build/pump/pump.elf
 	@ls -l $@
 PUMP_PURE = sw/pump/fmt.c sw/pump/clk.c sw/pump/util.c sw/pump/inet.c sw/pump/mii.c sw/pump/ctrl.c \
 	sw/pump/ts.c sw/pump/s302m.c sw/pump/mux.c sw/pump/rtx.c sw/pump/tss.c sw/pump/synth.c \
-	sw/pump/capture.c
+	sw/pump/capture.c sw/pump/h264hdr.c sw/pump/rc.c sw/pump/venc.c
+PUMP_VES = sw/pump/test/data/core_320x192_q32.264
+PUMP_VMD5 = sw/pump/test/data/core_320x192_q32.md5
+PUMP_RCSIM = --trace sw/pump/test/data/rc_trace_1080p.txt \
+	--scenario crowd_run:10,static:5,old_town:10,minecraft:10,graphics:5,crowd_run:5
 PUMP_HOST_CC = cc -std=c11 -O2 -Wall -Wextra -Werror -DPUMP_HOST -Isw/pump -Ibuild/pump
 # Unit tests, then the host build of the stream side (pumphost): TS files checked by
 # check_ts.py (and ffmpeg if installed), and the UDP loopback test of both formats with
@@ -75,7 +79,7 @@ pump-test:
 	python3 sw/pump/test/gen_vectors.py build/pump/vectors.h
 	python3 sw/pump/test/ts_model.py --ffmpeg-check build/pump/ts_vectors.h
 	$(PUMP_HOST_CC) -o build/pump/host_test sw/pump/test/host_test.c sw/pump/test/net_test.c \
-		sw/pump/test/ts_test.c $(PUMP_PURE)
+		sw/pump/test/ts_test.c sw/pump/test/video_test.c $(PUMP_PURE) -lm
 	build/pump/host_test
 	$(PUMP_HOST_CC) -o build/pump/pumphost sw/pump/test/pumphost.c $(PUMP_PURE)
 	build/pump/pumphost file build/pump/t48.ts --seconds 10 --fs 48000
@@ -85,5 +89,19 @@ pump-test:
 	python3 sw/pump/test/check_ts.py build/pump/t44.ts --rate 20000000 --min-seconds 4.9 --ffmpeg
 	build/pump/pumphost file build/pump/t32.ts --seconds 5 --fs 32000 --rate 3500000 --delay 40
 	python3 sw/pump/test/check_ts.py build/pump/t32.ts --rate 3500000 --min-seconds 4.9 --ffmpeg
+	build/pump/pumphost file build/pump/va.ts --seconds 5 --video $(PUMP_VES) --width 320 \
+		--height 180 --bitrate 2000000
+	python3 sw/pump/test/check_ts.py build/pump/va.ts --rate 5535478 --min-seconds 4.9 --ffmpeg \
+		--video --video-md5 $(PUMP_VMD5) --min-video-frames 145
+	build/pump/pumphost file build/pump/vb.ts --seconds 5 --video $(PUMP_VES) --width 320 \
+		--height 180 --bitrate 2000000 --rc vbr --range limited --start90 8589800000
+	python3 sw/pump/test/check_ts.py build/pump/vb.ts --min-seconds 4.9 --ffmpeg --video \
+		--video-md5 $(PUMP_VMD5) --min-video-frames 145
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 240000000 --check-cbr 3
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --check-cbr 3
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 20000000 --check-cbr 3
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --idr 1 --check-cbr 3
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --idr 30 --check-cbr 3
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --rc vbr --check-cbr 6
 	sw/pump/test/loopback.sh build/pump
 FORCE:

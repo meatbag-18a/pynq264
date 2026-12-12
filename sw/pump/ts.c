@@ -45,9 +45,9 @@ void ts_pat(uint8_t *p, unsigned cc)
 	psi_packet(p, PID_PAT, cc, s, sizeof s);
 }
 
-void ts_pmt(uint8_t *p, unsigned cc, unsigned version, uint32_t audio_hz)
+void ts_pmt(uint8_t *p, unsigned cc, unsigned version, uint32_t audio_hz, int video)
 {
-	uint8_t s[40];
+	uint8_t s[48];
 	unsigned n = 0;
 	s[n++] = 0x02;                      /* table_id: TS_program_map_section */
 	n += 2;                             /* section_length, below */
@@ -60,6 +60,13 @@ void ts_pmt(uint8_t *p, unsigned cc, unsigned version, uint32_t audio_hz)
 	n += 2;
 	put16(s + n, 0xF000u);              /* program_info_length 0 */
 	n += 2;
+	if (video) {
+		s[n++] = STREAM_TYPE_H264;
+		put16(s + n, 0xE000u | PID_VIDEO);
+		n += 2;
+		put16(s + n, 0xF000u);          /* ES_info_length 0 */
+		n += 2;
+	}
 	s[n++] = STREAM_TYPE_PRIVATE_PES;
 	put16(s + n, 0xE000u | PID_AUDIO);
 	n += 2;
@@ -74,7 +81,7 @@ void ts_pmt(uint8_t *p, unsigned cc, unsigned version, uint32_t audio_hz)
 	n += 4;
 	put32(s + n, audio_hz);
 	n += 4;
-	put16(s + 1, 0xB000u | (n - 3 + 4)); /* syntax 1, '0', reserved; length incl. CRC = 34 */
+	put16(s + 1, 0xB000u | (n - 3 + 4)); /* syntax 1, '0', reserved; length incl. CRC: 34/39 */
 	psi_packet(p, PID_PMT, cc, s, n);
 }
 
@@ -124,6 +131,22 @@ unsigned pes_header(uint8_t *p, unsigned sid, unsigned payload_len, uint64_t pts
 	p[8] = 5;                           /* PES_header_data_length */
 	ts_put_pts(p + 9, pts);
 	return PES_HDR_LEN;
+}
+
+unsigned pes_header_video(uint8_t *p, uint64_t pts, unsigned stuff)
+{
+	p[0] = 0;
+	p[1] = 0;
+	p[2] = 1;
+	p[3] = PES_SID_VIDEO;
+	p[4] = 0;                           /* PES_packet_length 0: unbounded */
+	p[5] = 0;
+	p[6] = 0x84;                        /* '10', not scrambled, data_alignment_indicator */
+	p[7] = 0x80;                        /* PTS only */
+	p[8] = (uint8_t)(5 + stuff);        /* PES_header_data_length */
+	ts_put_pts(p + 9, pts);
+	mem_set(p + 14, 0xFF, stuff);
+	return PES_HDR_LEN + stuff;
 }
 
 unsigned ts_pes_packet(uint8_t *p, unsigned pid, unsigned cc, const uint8_t *pes, unsigned len,

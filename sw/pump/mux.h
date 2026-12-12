@@ -1,7 +1,19 @@
 /* MPEG-TS multiplexer for the stream (docs/protocol.md "MPEG-TS"): one program, PAT + PMT
  * every 100 ms, SMPTE 302M audio on PID_AUDIO (one PES per audio block, PTS = the block's PL
  * PTS), PCR on the audio PID, and null packets that pad the output to a constant TS rate.
- * Video (Phase 7) gets PID_VIDEO.
+ *
+ * Video (mode A, Phase 7, mux_set_video): H.264 on PID_VIDEO, one PES per access unit
+ * (PES_packet_length 0, PTS only = the frame's PL PTS, data_alignment_indicator), the AU
+ * being an access unit delimiter, SPS + PPS before every IDR, then the core's slice NAL
+ * (struct vid_au, up to two spans of the NAL ring). The first packet of an IDR access unit
+ * has random_access_indicator = 1 in its adaptation field. A few PES header stuffing bytes
+ * put the slice bytes at the same word alignment in the packets as in the ring (fast copy).
+ * Packet priority: PAT/PMT, audio, a due PCR-only packet, video, null. The PCR stays on the
+ * audio PID (decision, docs/protocol.md): one rule for both modes, its spacing independent of
+ * the video's packet bursts, and the PCR-only fallback already covers a missing source.
+ * drop_nulls (capped VBR): null packets are left out of the datagrams (the packet clock still
+ * advances, so the PCRs stay exact), except where a datagram would otherwise span more than
+ * MUX_VBR_SPAN_90 of packet time.
  *
  * Timing: packet k of a stream has the time t0 + k * 1504 / rate (90 kHz units, exact
  * rational accumulation), where t0 is the 90 kHz capture clock (the PL's PTS counter) when
@@ -25,6 +37,8 @@
 #define MUX_PCR_90      1800u   /* PCR in an audio packet after 20 ms */
 #define MUX_PCR_MAX_90  2700u   /* adaptation-only PCR packet after 30 ms */
 #define TS_PKT_BITS     (TS_PKT * 8u)
+#define MUX_VBR_SPAN_90 900u    /* VBR: a datagram spans at most 10 ms of packet time */
+#define MUX_VPRE_MAX    (PES_HDR_LEN + 3u + 6u + 64u)   /* PES hdr + stuffing + AUD + SPS/PPS */
 
 /* One audio block as the capture path delivers it: index fields and the sample words
  * (headers excluded), in up to two spans (the ring wraps). */
@@ -43,12 +57,37 @@ struct mux_src {
 	void (*release)(void *ctx);
 };
 
+/* One H.264 access unit for the mux: the slice NAL in up to two spans (the ring wraps) and,
+ * for an IDR, the SPS + PPS to put in front of it. */
+struct vid_au {
+	uint64_t pts;
+	uint8_t idr;
+	const uint8_t *hdr;
+	uint32_t hdr_len;
+	const uint8_t *p[2];
+	uint32_t n[2];
+};
+
+struct mux_vsrc {
+	void *ctx;
+	/* 1: the next AU is in *a and stays valid until release(); 0: none ready */
+	int (*get)(void *ctx, struct vid_au *a);
+	void (*release)(void *ctx);
+};
+
 struct mux_counters {
 	uint32_t blocks, samples, skipped_fs, truncated, disc, seq_gaps, dropped_samples;
 	uint32_t late;                 /* blocks whose PTS was already behind the PCR */
 	int32_t min_lead90;            /* smallest PTS - PCR seen (90 kHz) */
 	uint32_t rate_changes;
 	uint64_t pkts, null_pkts, aud_pkts, psi_pkts, pcr_pkts, pcrs;
+	/* video */
+	uint32_t v_aus, v_idrs;
+	uint32_t v_late;               /* AUs whose last packet left after PTS - delay (PCR) */
+	int32_t v_min_lead90;          /* smallest PTS - PCR at an AU's last packet */
+	int32_t v_max_lead90;          /* largest PTS - PCR at an AU's first packet */
+	uint64_t v_pkts, v_bytes;      /* TS packets, slice NAL bytes */
+	uint64_t null_dropped;         /* VBR: null packets left out */
 };
 
 struct mux {
@@ -69,12 +108,24 @@ struct mux {
 	uint8_t last_seq;
 	uint32_t pes_len, pes_off;
 	uint8_t pes[PES_MAX];
+	/* video */
+	int video, drop_nulls;
+	struct mux_vsrc vsrc;
+	uint8_t cc_vid;
+	int v_active, v_first, v_idr;
+	uint64_t v_pts;
+	uint8_t vpre[MUX_VPRE_MAX];
+	uint32_t vpre_len, vpre_off;
+	const uint8_t *vp[2];
+	uint32_t vn[2], vseg, voff;
 	struct mux_counters c;
 };
 
 /* rate: TS bits/s (> 0); delay_ms: PCR behind the capture clock; t0: capture clock now */
 void mux_init(struct mux *m, const struct mux_src *src, uint32_t rate, uint32_t delay_ms,
               uint64_t t0);
+/* Mode A: add the H.264 stream (before the first datagram). drop_nulls: capped VBR. */
+void mux_set_video(struct mux *m, const struct mux_vsrc *vsrc, int drop_nulls);
 /* 90 kHz capture-clock time of the next packet (33-bit) */
 uint64_t mux_next_time(const struct mux *m);
 /* Fill one datagram payload: TS_PER_DGRAM packets */

@@ -27,7 +27,7 @@ python3 sw/pump/test/gen_vectors.py "$B/vectors.h" > /dev/null
 cc -std=c11 -O2 -Wall -Wextra -Werror -DPUMP_HOST -Isw/pump -I"$B" -o "$B/pumphost" \
 	sw/pump/test/pumphost.c sw/pump/fmt.c sw/pump/clk.c sw/pump/util.c sw/pump/inet.c \
 	sw/pump/mii.c sw/pump/ctrl.c sw/pump/ts.c sw/pump/s302m.c sw/pump/mux.c sw/pump/rtx.c \
-	sw/pump/tss.c sw/pump/synth.c sw/pump/capture.c
+	sw/pump/tss.c sw/pump/synth.c sw/pump/capture.c sw/pump/h264hdr.c sw/pump/rc.c sw/pump/venc.c
 
 FAIL=0
 # case name format hz ts_rate seconds loss nack_loss [sigint_after]

@@ -38,4 +38,9 @@
 #define AUD_RING_BASE   0x0A000000u
 #define AUD_RING_BYTES  0x00100000u   /* 1 MiB: ~1.4 s of 48 kHz blocks */
 
+/* H.264 NAL ring written by the PL encoder (mode A), docs/encoder-interface.md (DRAFT):
+ * 16 MiB = 0.55 s at 240 Mb/s, >= 2 frames at the rate control's frame cap */
+#define NAL_RING_BASE   0x0B000000u
+#define NAL_RING_BYTES  0x01000000u
+
 #endif

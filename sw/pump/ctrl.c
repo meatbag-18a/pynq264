@@ -22,6 +22,13 @@ void ctrl_init(struct ctrl *c, const struct ctrl_ops *ops)
 	c->cfg.rtx_mbps = RTX_MBPS_DEFAULT;
 	c->cfg.delay_ms = DELAY_MS_DEFAULT;
 	c->cfg.synth_fs = 48000;
+	c->cfg.mode = CFG_MODE_AUDIO;
+	c->cfg.rc = CFG_RC_CBR;
+	c->cfg.qp_min = QP_MIN_DEFAULT;
+	c->cfg.qp_max = QP_MAX_DEFAULT;
+	c->cfg.full_range = 1;
+	c->cfg.idr = IDR_DEFAULT;
+	c->cfg.bitrate = BITRATE_DEFAULT;
 }
 
 /* fmt_snprintf returns the untruncated length */
@@ -41,11 +48,20 @@ static unsigned reply_str(char *r, unsigned cap, const char *s)
 
 unsigned ctrl_cfg_str(const struct ctrl_cfg *cfg, char *buf, unsigned cap)
 {
+	char d[12];
+	if (cfg->delay_ms == CFG_DELAY_AUTO)
+		mem_copy(d, "auto", 5);
+	else
+		fmt_snprintf(d, sizeof d, "%u", (unsigned)cfg->delay_ms);
 	return clamp(fmt_snprintf(buf, cap, "port=%u format=%s source=%s ts_rate=%u rtx_mbps=%u "
-	                          "delay_ms=%u synth_fs=%u", (unsigned)cfg->port,
+	                          "delay_ms=%s synth_fs=%u mode=%s bitrate=%u rc=%s qp_min=%u "
+	                          "qp_max=%u idr=%u range=%s", (unsigned)cfg->port,
 	                          ctrl_format_name(cfg->format), src_names[cfg->source & 1],
-	                          (unsigned)cfg->ts_rate, (unsigned)cfg->rtx_mbps,
-	                          (unsigned)cfg->delay_ms, (unsigned)cfg->synth_fs), cap);
+	                          (unsigned)cfg->ts_rate, (unsigned)cfg->rtx_mbps, d,
+	                          (unsigned)cfg->synth_fs, cfg->mode == CFG_MODE_A ? "a" : "audio",
+	                          (unsigned)cfg->bitrate, cfg->rc == CFG_RC_VBR ? "vbr" : "cbr",
+	                          (unsigned)cfg->qp_min, (unsigned)cfg->qp_max, (unsigned)cfg->idr,
+	                          cfg->full_range ? "full" : "limited"), cap);
 }
 
 /* word w (length n) equals s */
@@ -66,6 +82,23 @@ static int format_of(const char *w, size_t n)
 static int word_uint(const char *w, size_t n, uint32_t *v)
 {
 	return n && parse_uint(w, v) == n;
+}
+
+/* bits/s: a number with an optional k or M suffix (240M, 500k, 240000000) */
+static int word_rate(const char *w, size_t n, uint32_t *v)
+{
+	uint32_t mul = 1, x;
+	if (n > 1 && (w[n - 1] == 'M' || w[n - 1] == 'm')) {
+		mul = 1000000;
+		n--;
+	} else if (n > 1 && (w[n - 1] == 'k' || w[n - 1] == 'K')) {
+		mul = 1000;
+		n--;
+	}
+	if (!n || parse_uint(w, &x) != n || (mul > 1 && x > 0xFFFFFFFFu / mul))
+		return 0;
+	*v = x * mul;
+	return 1;
 }
 
 /* One key=value into cfg; NULL if fine, else the error reply */
@@ -104,9 +137,50 @@ static const char *set_one(struct ctrl_cfg *cfg, const char *w, size_t n)
 			return "err bad-value rtx_mbps";
 		cfg->rtx_mbps = x;
 	} else if (eqn(w, k, "delay_ms")) {
-		if (!word_uint(v, vn, &x) || x < 10 || x > 2000)
+		if (eqn(v, vn, "auto"))
+			x = CFG_DELAY_AUTO;
+		else if (!word_uint(v, vn, &x) || x < 10 || x > 2000)
 			return "err bad-value delay_ms";
 		cfg->delay_ms = x;
+	} else if (eqn(w, k, "mode")) {
+		if (eqn(v, vn, "audio"))
+			cfg->mode = CFG_MODE_AUDIO;
+		else if (eqn(v, vn, "a"))
+			cfg->mode = CFG_MODE_A;
+		else if (eqn(v, vn, "b"))
+			return "err bad-value mode (mode b is parked)";
+		else
+			return "err bad-value mode";
+	} else if (eqn(w, k, "bitrate")) {
+		if (!word_rate(v, vn, &x) || x < BITRATE_MIN || x > BITRATE_MAX)
+			return "err bad-value bitrate";
+		cfg->bitrate = x;
+	} else if (eqn(w, k, "rc")) {
+		if (eqn(v, vn, "cbr"))
+			cfg->rc = CFG_RC_CBR;
+		else if (eqn(v, vn, "vbr"))
+			cfg->rc = CFG_RC_VBR;
+		else
+			return "err bad-value rc";
+	} else if (eqn(w, k, "qp_min")) {
+		if (!word_uint(v, vn, &x) || x > 51)
+			return "err bad-value qp_min";
+		cfg->qp_min = (uint8_t)x;
+	} else if (eqn(w, k, "qp_max")) {
+		if (!word_uint(v, vn, &x) || x > 51)
+			return "err bad-value qp_max";
+		cfg->qp_max = (uint8_t)x;
+	} else if (eqn(w, k, "idr")) {
+		if (!word_uint(v, vn, &x) || x == 0 || x > IDR_MAX)
+			return "err bad-value idr";
+		cfg->idr = (uint16_t)x;
+	} else if (eqn(w, k, "range")) {
+		if (eqn(v, vn, "full"))
+			cfg->full_range = 1;
+		else if (eqn(v, vn, "limited"))
+			cfg->full_range = 0;
+		else
+			return "err bad-value range";
 	} else if (eqn(w, k, "synth_fs")) {
 		if (!word_uint(v, vn, &x) || (x != 32000 && x != 44100 && x != 48000))
 			return "err bad-value synth_fs";
@@ -132,6 +206,10 @@ static unsigned do_set(struct ctrl *c, const char *a, char *r, unsigned cap)
 			return reply_str(r, cap, e);
 		}
 		a = skip_ws(a + n);
+	}
+	if (t.qp_min > t.qp_max) {
+		c->n_err++;
+		return reply_str(r, cap, "err bad-value qp_min>qp_max");
 	}
 	c->cfg = t;
 	unsigned n = reply_str(r, cap, "ok set ");

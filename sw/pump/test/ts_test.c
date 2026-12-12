@@ -48,7 +48,7 @@ static void vector_tests(void)
 	EQU("CRC-32/MPEG-2 of 123456789", V_CRC_123456789, ts_crc32((const uint8_t *)"123456789", 9));
 	ts_pat(p, 3);
 	bytes_eq("PAT", v_pat_cc3, sizeof v_pat_cc3, p, 188);
-	ts_pmt(p, 5, 2, 44100);
+	ts_pmt(p, 5, 2, 44100, 0);
 	bytes_eq("PMT", v_pmt_cc5_v2_44k, sizeof v_pmt_cc5_v2_44k, p, 188);
 	EQU("PMT CRC over the section is 0", 0, ts_crc32(p + 5, 3 + (((p[6] & 15) << 8) | p[7])));
 	ts_null(p);

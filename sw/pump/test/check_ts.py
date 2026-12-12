@@ -24,22 +24,38 @@ Checks, written from ISO/IEC 13818-1 and SMPTE 302M (not from pump's code):
     script's decode sample for sample;
   - --strict-end: the file ends on a PES boundary, and (with --ffmpeg) ffmpeg's decode
     prints nothing (no invalid frame).
+  Mode A (Phase 7, --video, or whenever the PMT lists a video stream), from ISO/IEC 13818-1
+  (2.14: H.264 in a TS) and H.264 Annex B:
+  - PMT: H.264 (stream_type 0x1B) on PID 0x100, then the 302M audio; PCR PID 0x101;
+  - PES on PID 0x100: stream_id 0xE0, PTS, data_alignment_indicator; each PES is one access
+    unit that starts with an access unit delimiter; an IDR access unit (slice NAL type 5)
+    has SPS and PPS before its slice and random_access_indicator = 1 in the adaptation
+    field of its first packet, and only IDR access units have that flag;
+  - PTS strictly increasing (33-bit wrap allowed);
+  - every access unit is complete before its PTS on the PCR time line (PTS - PCR > 0 at its
+    last packet; PCR interpolated between the PCRs around the packet);
+  - --video-md5 FILE: ffmpeg's decode of the video, frame by frame, equals the MD5 list
+    (cycled: the host test loops a short stream); with --ffmpeg ffmpeg must decode the video
+    without a message.
 
   check_ts.py FILE.ts [--rate BPS] [--allow-gaps] [--no-synth] [--ffmpeg] [--strict-end]
-              [--min-seconds S] [--wav OUT.wav]
+              [--min-seconds S] [--wav OUT.wav] [--video] [--video-md5 FILE]
+              [--min-video-frames N] [--no-video-decode]
 """
+import hashlib
 import argparse
 import os
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "jtag"))
 
-PID_PAT, PID_PMT, PID_AUDIO, PID_NULL = 0, 0x1000, 0x101, 0x1FFF
+PID_PAT, PID_PMT, PID_VIDEO, PID_AUDIO, PID_NULL = 0, 0x1000, 0x100, 0x101, 0x1FFF
 MASK33 = (1 << 33) - 1
 
 
@@ -96,6 +112,11 @@ class Checker:
         self.pmt_versions = set()
         self.cc_errors = 0
         self.truncated_tail = False
+        self.video = False           # the PMT lists H.264
+        self.vbuf = None             # [bytes, first packet index, rai]
+        self.vaus = []               # (pts, payload after the PES header, first idx, last idx, rai)
+        self.vlast = None
+        self.vtail = None            # first packet of an access unit the file end cut
 
     def soft(self, msg):
         """an error that loss explains: counted only with --allow-gaps"""
@@ -127,10 +148,26 @@ class Checker:
             ver = (sec[5] >> 1) & 0x1F
             pcr_pid = struct.unpack(">H", sec[8:10])[0] & 0x1FFF
             pil = struct.unpack(">H", sec[10:12])[0] & 0xFFF
-            es = sec[12 + pil:-4]
-            st, epid, eil = es[0], struct.unpack(">H", es[1:3])[0] & 0x1FFF, \
-                struct.unpack(">H", es[3:5])[0] & 0xFFF
-            desc = es[5:5 + eil]
+            loop = sec[12 + pil:-4]
+            streams = []
+            i = 0
+            while i + 5 <= len(loop):
+                st, epid = loop[i], struct.unpack(">H", loop[i + 1:i + 3])[0] & 0x1FFF
+                eil = struct.unpack(">H", loop[i + 3:i + 5])[0] & 0xFFF
+                streams.append((st, epid, loop[i + 5:i + 5 + eil]))
+                i += 5 + eil
+            if i != len(loop):
+                self.e("PMT ES loop length %s" % sec.hex())
+                return
+            video = [x for x in streams if x[1] == PID_VIDEO]
+            audio = [x for x in streams if x[1] == PID_AUDIO]
+            if video and (video[0][0] != 0x1B or streams[0][1] != PID_VIDEO):
+                self.e("PMT video stream %s" % sec.hex())
+            self.video = bool(video)
+            if len(audio) != 1 or len(streams) != 1 + len(video):
+                self.e("PMT streams %s" % sec.hex())
+                return
+            st, epid, desc = audio[0]
             d = {}
             i = 0
             while i + 2 <= len(desc):
@@ -139,10 +176,10 @@ class Checker:
             hz = None
             if 0xE5 in d and d[0xE5][:4] == b"PMAI":
                 hz = struct.unpack(">I", d[0xE5][4:8])[0]
-            if pcr_pid != PID_AUDIO or st != 0x06 or epid != PID_AUDIO or d.get(5) != b"BSSD" \
-                    or hz not in (32000, 44100, 48000) or len(es) != 5 + eil:
+            if pcr_pid != PID_AUDIO or st != 0x06 or d.get(5) != b"BSSD" \
+                    or hz not in (32000, 44100, 48000):
                 self.e("PMT content %s" % sec.hex())
-            self.pmt = {"version": ver, "audio_hz": hz}
+            self.pmt = {"version": ver, "audio_hz": hz, "video": bool(video)}
             self.pmt_versions.add((ver, hz))
 
     def packet(self, p, idx):
@@ -158,11 +195,13 @@ class Checker:
             return
         k = 4
         disc = False
+        rai = False
         if afc & 2:
             al = p[4]
             if al:
                 flags = p[5]
                 disc = bool(flags & 0x80)
+                rai = bool(flags & 0x40)
                 if flags & 0x10:
                     b = p[6:12]
                     base = (b[0] << 25) | (b[1] << 17) | (b[2] << 9) | (b[3] << 1) | (b[4] >> 7)
@@ -188,11 +227,22 @@ class Checker:
             if pusi:
                 self.psi(pid, payload, idx)
         elif pid == PID_AUDIO:
+            if rai:
+                self.e("packet %d: random_access_indicator on the audio PID" % idx)
             if pusi:
                 self.flush_pes()
                 self.pes_buf = [bytearray(payload), idx]
             elif self.pes_buf is not None:
                 self.pes_buf[0] += payload
+        elif pid == PID_VIDEO:
+            if rai and not pusi:
+                self.e("packet %d: random_access_indicator not at an access unit start" % idx)
+            if pusi:
+                self.flush_video()
+                self.vbuf = [bytearray(payload), idx, rai]
+            elif self.vbuf is not None:
+                self.vbuf[0] += payload
+            self.vlast = idx
         else:
             self.e("packet %d: unexpected PID 0x%x" % (idx, pid))
 
@@ -217,6 +267,25 @@ class Checker:
             return
         self.pes.append((pts, bytes(b[9 + hl:]), idx))
 
+    def flush_video(self):
+        if self.vbuf is None:
+            return
+        b, idx, rai = self.vbuf
+        self.vbuf = None
+        if b[:4] != b"\x00\x00\x01\xe0":
+            self.e("video PES at packet %d: start code/stream id %s" % (idx, b[:4].hex()))
+            return
+        if struct.unpack(">H", b[4:6])[0] != 0:
+            self.e("video PES at packet %d: PES_packet_length not 0" % idx)
+        if (b[6] & 0xC4) != 0x84 or (b[7] & 0xC0) != 0x80:
+            self.e("video PES at packet %d: flags %02x %02x (want alignment, PTS only)" % (
+                idx, b[6], b[7]))
+            return
+        t = b[9:14]
+        pts = ((t[0] >> 1) & 7) << 30 | (struct.unpack(">H", t[1:3])[0] >> 1) << 15 | \
+            (struct.unpack(">H", t[3:5])[0] >> 1)
+        self.vaus.append((pts, bytes(b[9 + b[8]:]), idx, self.vlast, rai))
+
     def finish(self):
         """the file may end inside a PES (a recording is cut anywhere): drop that one"""
         if self.pes_buf is not None:
@@ -225,6 +294,9 @@ class Checker:
                 self.pes_buf = None
                 self.truncated_tail = True
         self.flush_pes()
+        if self.vbuf is not None:          # cut anywhere: the last AU may be incomplete
+            self.vtail = self.vbuf[1]      # its first packet
+            self.vbuf = None
 
 
 def pcr_checks(c, rate, allow_gaps):
@@ -249,6 +321,89 @@ def pcr_checks(c, rate, allow_gaps):
     return out
 
 
+def nal_units(es):
+    """Annex B byte stream -> list of NAL units (without start codes)"""
+    out = []
+    i = es.find(b"\x00\x00\x01")
+    while i >= 0:
+        j = es.find(b"\x00\x00\x01", i + 3)
+        n = es[i + 3:j if j >= 0 else len(es)]
+        if j >= 0 and n.endswith(b"\x00"):
+            n = n[:-1]                     # the 4-byte start code's leading zero
+        out.append(n)
+        i = j
+    return out
+
+
+def pcr_at(c, idx):
+    """PCR base at packet idx, interpolated between the PCRs around it (or extrapolated
+    from the last two)"""
+    ps = c.pcrs
+    if len(ps) < 2:
+        return None
+    lo, hi = 0, len(ps) - 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if ps[mid][0] <= idx:
+            lo = mid
+        else:
+            hi = mid
+    (i0, p0), (i1, p1) = ps[lo], ps[hi]
+    d = (p1 - p0) & MASK33
+    return p0 + d * (idx - i0) / (i1 - i0)
+
+
+def video_checks(c, a):
+    info = []
+    if not c.vaus:
+        c.e("no video access units")
+        return info
+    idrs = 0
+    min_lead = None
+    last = None
+    for k, (pts, es, first, lastidx, rai) in enumerate(c.vaus):
+        nals = nal_units(es)
+        types = [n[0] & 0x1F for n in nals if n]
+        if not types or types[0] != 9:
+            c.e("AU %d (packet %d): does not start with an AUD (NAL types %s)" % (k, first, types))
+            continue
+        slices = [t for t in types if t in (1, 5)]
+        if len(slices) != 1:
+            c.e("AU %d: %d slices (NAL types %s)" % (k, len(slices), types))
+            continue
+        idr = slices[0] == 5
+        if idr:
+            idrs += 1
+            if not (7 in types and 8 in types and types.index(7) < types.index(8) <
+                    types.index(5)):
+                c.e("AU %d (IDR): no SPS/PPS before the slice (NAL types %s)" % (k, types))
+            if not rai:
+                c.e("AU %d (IDR, packet %d): random_access_indicator not set" % (k, first))
+        elif rai:
+            c.e("AU %d (P, packet %d): random_access_indicator set" % (k, first))
+        elif 7 in types or 8 in types:
+            c.e("AU %d (P): SPS/PPS in a non-IDR access unit" % k)
+        if last is not None:
+            d = (pts - last) & MASK33
+            if d == 0 or d >= 1 << 32:
+                c.e("AU %d: PTS %d not after the previous %d" % (k, pts, last))
+        last = pts
+        pcr = pcr_at(c, lastidx)
+        if pcr is not None and not a.allow_gaps:
+            lead = (pts - int(pcr)) & MASK33
+            lead = lead - (1 << 33) if lead >= 1 << 32 else lead
+            min_lead = lead if min_lead is None else min(min_lead, lead)
+    info.append("video: %d access units, %d IDR, PTS increasing, RAI on the IDRs only" % (
+        len(c.vaus), idrs))
+    if min_lead is not None:
+        info.append("video PTS - PCR at an AU's last packet: min %.1f ms" % (min_lead / 90))
+        if min_lead <= 0:
+            c.e("an access unit completes after its PTS (PTS - PCR = %d)" % min_lead)
+    if len(c.vaus) < a.min_video_frames:
+        c.e("only %d video access units" % len(c.vaus))
+    return info
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("file")
@@ -261,6 +416,11 @@ def main():
                     help="the file must end on a PES boundary and ffmpeg must decode it silently")
     ap.add_argument("--min-seconds", type=float, default=0, help="require this much audio")
     ap.add_argument("--wav", help="write the decoded audio (24-bit WAV)")
+    ap.add_argument("--video", action="store_true", help="require the H.264 stream (mode A)")
+    ap.add_argument("--video-md5", help="per-frame MD5s of the expected decoded video (cycled)")
+    ap.add_argument("--min-video-frames", type=int, default=0)
+    ap.add_argument("--no-video-decode", action="store_true",
+                    help="the video is filler (rate-control simulation): no ffmpeg video decode")
     a = ap.parse_args()
 
     data = open(a.file, "rb").read()
@@ -283,6 +443,10 @@ def main():
         info.append("%d CC/PES-length errors from lost datagrams (allowed), CC errors %d" % (
             c.soft_errors, c.cc_errors))
     info += pcr_checks(c, a.rate, a.allow_gaps)
+    if a.video and not c.video:
+        c.e("no H.264 stream in the PMT")
+    if c.video:
+        info += video_checks(c, a)
 
     # PES: AES3 header, PTS vs PCR, samples
     pcr_by_pkt = c.pcrs
@@ -411,13 +575,29 @@ def main():
         else:
             pr = subprocess.run(["ffprobe", "-v", "error", "-show_streams", a.file],
                                 capture_output=True, text=True)
-            st = dict(x.split("=", 1) for x in pr.stdout.splitlines() if "=" in x)
+            streams = []
+            for blk in pr.stdout.split("[STREAM]")[1:]:
+                streams.append(dict(x.split("=", 1) for x in blk.splitlines() if "=" in x))
+            st = next((x for x in streams if x.get("codec_type") == "audio"), {})
             info.append("ffprobe: codec %s, %s Hz, %s ch, %s bits" % (
                 st.get("codec_name"), st.get("sample_rate"), st.get("channels"),
                 st.get("bits_per_raw_sample")))
             if st.get("codec_name") != "s302m" or st.get("channels") != "2" \
                     or st.get("bits_per_raw_sample") != "24":
                 c.e("ffprobe: %s" % pr.stdout.replace("\n", " ")[:300])
+            vs = next((x for x in streams if x.get("codec_type") == "video"), None)
+            if c.video:
+                if not vs or vs.get("codec_name") != "h264":
+                    c.e("ffprobe: no H.264 video stream")
+                else:
+                    info.append("ffprobe: %s %s, %sx%s, level %s, range %s, %s/%s/%s" % (
+                        vs.get("codec_name"), vs.get("profile"), vs.get("width"),
+                        vs.get("height"), vs.get("level"), vs.get("color_range"),
+                        vs.get("color_primaries"), vs.get("color_transfer"),
+                        vs.get("color_space")))
+                    if vs.get("profile") != "Constrained Baseline" or vs.get("level") != "51" \
+                            or vs.get("color_space") != "bt709":
+                        c.e("ffprobe video: %s" % vs)
             dec = subprocess.run(["ffmpeg", "-v", "error", "-i", a.file, "-map", "0:a:0",
                                   "-f", "s32le", "-"], capture_output=True)
             n = len(dec.stdout) // 8
@@ -433,6 +613,43 @@ def main():
                 info.append("ffmpeg said: %s" % dec.stderr.decode(errors="replace")[:300])
                 if a.strict_end:
                     c.e("ffmpeg reported errors decoding the file (--strict-end)")
+            if c.video and not a.no_video_decode:
+                # the last access unit may be cut by the end of the file (a recording ends
+                # anywhere): decode the file up to its first packet
+                vin = a.file
+                tmp = None
+                if c.vtail is not None:
+                    tmp = tempfile.NamedTemporaryFile(suffix=".ts", delete=False)
+                    tmp.write(data[:188 * c.vtail])
+                    tmp.close()
+                    vin = tmp.name
+                    info.append("video: the last access unit (packet %d on) is cut by the end of "
+                                "the file: not decoded" % c.vtail)
+                vd = subprocess.run(["ffmpeg", "-v", "error", "-i", vin, "-map", "0:v:0",
+                                     "-f", "framemd5", "-"], capture_output=True)
+                if tmp:
+                    os.unlink(tmp.name)
+                md5 = [x.split(",")[-1].strip() for x in vd.stdout.decode().splitlines()
+                       if x and not x.startswith("#")]
+                info.append("ffmpeg video decode: %d frames%s" % (
+                    len(md5), ", ffmpeg said: " + vd.stderr.decode(errors="replace")[:200]
+                    if vd.stderr.strip() else ", no messages"))
+                if vd.stderr.strip():
+                    c.e("ffmpeg reported errors decoding the video")
+                if len(md5) < len(c.vaus) - 1:
+                    c.e("ffmpeg decoded %d frames of %d access units" % (len(md5), len(c.vaus)))
+                if a.video_md5:
+                    want = [x.split()[0] for x in open(a.video_md5) if x.strip()
+                            and not x.startswith("#")]
+                    if not want:
+                        c.e("%s holds no MD5s" % a.video_md5)
+                        want = [""]
+                    bad = sum(1 for i, m in enumerate(md5) if m != want[i % len(want)])
+                    info.append("video frames vs %s: %d of %d differ%s" % (
+                        os.path.basename(a.video_md5), bad, len(md5),
+                        " -> BIT-EXACT" if not bad and md5 else ""))
+                    if bad or not md5:
+                        c.e("%d decoded frames differ from %s" % (bad, a.video_md5))
 
     for x in info:
         print(x)

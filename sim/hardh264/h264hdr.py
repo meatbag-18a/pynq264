@@ -17,7 +17,14 @@ filter off): `--num-ref-frames N` (default 1) and `--deblocking-off`
 disable_deblocking_filter_idc = 1). Without options the output is the old
 core's, byte for byte.
 
-The PS writes the same bytes in the real system (PLAN.md section 3).
+VUI options (Phase 7): `--limited-range` (video_full_range_flag = 0; the
+default is full range) and `--no-colour-desc` (no colour description; the
+default signals BT.709 primaries, transfer and matrix).
+
+The PS writes the same bytes in the real system (PLAN.md section 3):
+sw/pump/h264hdr.c, checked byte for byte against this file by make
+pump-test (sw/pump/test/ts_model.py). aud() is the access unit delimiter
+that pump puts in front of every access unit in the TS.
 """
 
 
@@ -124,6 +131,14 @@ def sps(width, height, level_idc=51, full_range=True, bt709=True, num_ref_frames
     return nal(7, w.bytes())
 
 
+def aud(idr):
+    """Access unit delimiter: primary_pic_type 0 (I) for an IDR, 1 (I or P) otherwise."""
+    w = BitWriter()
+    w.u(3, 0 if idr else 1)
+    w.trailing()
+    return nal(9, w.bytes(), ref_idc=0)
+
+
 def pps(deblocking_off=False):
     w = BitWriter()
     w.ue(0)             # pic_parameter_set_id
@@ -154,6 +169,11 @@ if __name__ == "__main__":
     ap.add_argument("--num-ref-frames", type=int, default=1)
     ap.add_argument("--deblocking-off", action="store_true",
                     help="PPS deblocking_filter_control_present_flag = 1 (slices disable the filter)")
+    ap.add_argument("--limited-range", action="store_true",
+                    help="VUI video_full_range_flag = 0 (default: full range)")
+    ap.add_argument("--no-colour-desc", action="store_true",
+                    help="VUI without the BT.709 colour description")
     a = ap.parse_args()
-    sys.stdout.buffer.write(sps(a.width, a.height, num_ref_frames=a.num_ref_frames)
+    sys.stdout.buffer.write(sps(a.width, a.height, num_ref_frames=a.num_ref_frames,
+                                full_range=not a.limited_range, bt709=not a.no_colour_desc)
                             + pps(deblocking_off=a.deblocking_off))

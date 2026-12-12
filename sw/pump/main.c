@@ -103,7 +103,7 @@ static void rx_frame(void *ctx, const uint8_t *frame, unsigned len)
 
 static int udp_rx(void *ctx, const struct net_udp_meta *m, const uint8_t *data, unsigned len)
 {
-	static char reply[1400];
+	static char reply[UDP_MAX_PAYLOAD];
 	(void)ctx;
 	if (m->dst_ip != netif.ip)
 		return 0;                       /* no broadcast services */
