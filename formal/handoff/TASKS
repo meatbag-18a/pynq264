@@ -1,0 +1,24 @@
+# job          task            timeout (minutes)   F2 formal hand-off: one sby task per line, quick ones first
+s2_arb         prove           30
+s2_arb         cover           30
+s2_arb         prove_broken    30
+pack_arb       prove           30
+pack_arb       prove_any       30
+pack_arb       cover           30
+pack_arb       cover_any       30
+pack_arb       prove_broken    30
+ipred_sched    bmc             60
+ipred_sched    cover           60
+ipred_sched    prove_broken    60
+core_sched     bmc             60
+core_sched     cover           60
+core_sched     prove_broken    60
+core_sched     prove           480
+ipred_sched    prove           480
+core_sched     bmc_deep        600
+core_sched     cover_deep      600
+core_sched     bmc_broken_fifo 600
+ipred_sched    bmc_deep        600
+ipred_sched    live            600
+ipred_sched    cover_deep      600
+ipred_sched    bmc_broken_ovl  600

@@ -1,0 +1,63 @@
+# S2 I4x4 wavefront issue scheduler (the issue side of rtl/h264/s2/s2_ipred.v)
+# in the port-level harness ipred_sched_fv.v (F2; docs/h264-core.md
+# sections 3.2, 5). The RTL is read unchanged; flattening drops the data
+# paths the harness does not look at.
+#   bmc            safety (block rows held, one owner per s2_xform slot, issue
+#                  only for an accepted MB with its source and its intra
+#                  inputs reconstructed, recon MB position, mb_done order),
+#                  shallow: the first MB's setup and first blocks (VM)
+#   prove          the same, unbounded: abc pdr (IC3; port-level properties,
+#                  so no hand-written induction invariants) (host)
+#   bmc_deep       the same, BMC over ~2 MBs of handshakes (host)
+#   live           bounded liveness under a fair environment (F_LIVE): while
+#                  an accepted MB has blocks left, one is issued at least
+#                  every N_ISS cycles; BMC over ~2 MBs (host)
+#   cover          shallow cover: an I4x4 block that waits for its left
+#                  neighbour's recon is issued (VM)
+#   cover_deep     first MB done, two MBs issuing, a one-MB-wide picture, an
+#                  x = 0 block of MB 1 next to MB 0 (host)
+#   prove_broken   the RTL's IP_BROKEN_DEP (left neighbour inside the MB
+#                  ignored); must FAIL (shallow)
+#   bmc_broken_ovl the RTL's IP_BROKEN_OVL (x = 0 block of the newer MB waits
+#                  only for the older MB's (3, y) to be issued); must FAIL (host)
+# Default tasks (`sby -f ipred_sched.sby`, formal/run.sh): the shallow ones.
+[tasks]
+bmc default
+prove
+bmc_deep bmc
+live bmc
+cover default
+cover_deep cover
+prove_broken bmc default
+bmc_broken_ovl bmc
+
+[options]
+bmc: mode bmc
+bmc: depth 40
+bmc_deep: depth 200
+live: depth 200
+bmc_broken_ovl: depth 200
+prove: mode prove
+cover: mode cover
+cover: depth 40
+cover_deep: depth 200
+prove_broken: expect fail
+bmc_broken_ovl: expect fail
+
+[engines]
+prove: abc pdr
+bmc: smtbmc z3
+cover: smtbmc z3
+
+[script]
+prove_broken: read -define IP_BROKEN_DEP
+bmc_broken_ovl: read -define IP_BROKEN_OVL
+live: read -define F_LIVE
+cover_deep: read -define F_COVER_DEEP
+read -formal s2_ipred.v
+read -formal ipred_sched_fv.v
+prep -flatten -top ipred_sched_fv
+
+[files]
+../../rtl/h264/s2/s2_ipred.v
+ipred_sched_fv.v

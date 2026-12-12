@@ -1,0 +1,87 @@
+# Core scheduler: the glue of rtl/h264/h264_core.v (frame control, input
+# framing and broadcast, S1 row adapter FIFO, MB-record join S1 -> S2 + S3,
+# frame end, watchdog) in the harness core_sched_fv.v (F2; docs/h264-core.md
+# section 5). h264_core.v is read unchanged; its blocks are read as
+# blackboxes and everted (`expose -evert`): their ports become ports of
+# h264_core, driven / checked by the harness (abstract blocks).
+#   bmc             safety: record join, valid/ready on S2's and S1's inputs,
+#                   pixel broadcast, S1 rows in order (adapter FIFO), frame
+#                   done/busy, normal frame end = W x H MBs in and done;
+#                   watchdog bound; shallow (VM)
+#   prove           the same without the S1 row data check (F_NO_DATA: the
+#                   32 x 128 FIFO memory), unbounded: abc pdr (host)
+#   bmc_deep        bmc over a one-MB frame and more (host)
+#   cover           shallow: S1 takes a row through the FIFO, watchdog abort,
+#                   framing abort (VM)
+#   cover_deep      a frame ends normally, S1 takes a chroma row (host)
+#   prove_broken    ip_mb_valid tied to S1's mb_valid (S2 takes a record
+#                   without P's half / without room in the S3 record FIFO);
+#                   must FAIL (shallow)
+#   bmc_broken_fifo the adapter's FIFO-full check removed (s1a_ok = 1): rows
+#                   overwritten; must FAIL (host, > 32 rows deep)
+# Default tasks (`sby -f core_sched.sby`, formal/run.sh): the shallow ones.
+[tasks]
+bmc default
+prove
+bmc_deep bmc
+cover default
+cover_deep cover
+prove_broken bmc default
+bmc_broken_fifo bmc
+
+[options]
+bmc: mode bmc
+bmc: depth 24
+bmc_deep: depth 160
+bmc_broken_fifo: depth 160
+prove: mode prove
+cover: mode cover
+cover: depth 24
+cover_deep: depth 160
+prove_broken: expect fail
+bmc_broken_fifo: expect fail
+
+[engines]
+prove: abc pdr
+bmc: smtbmc z3
+cover: smtbmc z3
+
+[script]
+prove: read -define F_NO_DATA
+cover_deep: read -define F_COVER_DEEP
+read_verilog -lib s1_intra.v s1_sad64.v p_s1.v p_refwin.v p_recwr.v s2_ipred.v s2_xform.v
+read_verilog -lib h264_coefbuf.v h264_slicehdr.v h264_mbwriter.v h264_coef_feed.v h264_cavlc.v
+read_verilog -lib h264_pack_arb.v h264_packer.v
+read -formal h264_core.v
+hierarchy -top h264_core
+proc
+prove_broken: cd h264_core
+prove_broken: connect -set ip_mb_valid m_valid
+prove_broken: cd ..
+bmc_broken_fifo: cd h264_core
+bmc_broken_fifo: connect -set s1a_ok 1'b1
+bmc_broken_fifo: cd ..
+expose -evert -sep __ h264_core/c:u_*
+expose h264_core/w:in_run
+read -formal core_sched_fv.v
+prep -flatten -top core_sched_fv
+
+[files]
+../../rtl/h264/h264_core.v
+../../rtl/h264/s1/s1_intra.v
+../../rtl/h264/s1/s1_sad64.v
+../../rtl/h264/p/p_s1.v
+../../rtl/h264/p/p_refwin.v
+../../rtl/h264/p/p_recwr.v
+../../rtl/h264/s2/s2_ipred.v
+../../rtl/h264/s2/s2_xform.v
+s2/s2_func.vh ../../rtl/h264/s2/s2_func.vh
+../../rtl/h264/h264_coefbuf.v
+../../rtl/h264/h264_slicehdr.v
+../../rtl/h264/h264_mbwriter.v
+../../rtl/h264/h264_coef_feed.v
+../../rtl/h264/h264_cavlc.v
+../../rtl/h264/h264_cavlc_tables.vh
+../../rtl/h264/h264_pack_arb.v
+../../rtl/h264/h264_packer.v
+core_sched_fv.v

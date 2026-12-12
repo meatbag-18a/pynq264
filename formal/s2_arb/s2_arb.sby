@@ -1,5 +1,3 @@
-# WORK IN PROGRESS (unfinished, see formal/README.md). Named .sby.wip so
-# formal/run.sh (formal/*/*.sby) skips it. Run: sby -f s2_arb.sby.wip prove
 # S2 quantiser port arbiter (rtl/h264/s2/s2_qarb.v) in the abstract
 # requester harness s2_arb_fv.v (Phase 6b; docs/h264-core.md section 5).
 #   prove        k-induction: one-hot grant, grant only to a requester, grant

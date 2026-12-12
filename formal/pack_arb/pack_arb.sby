@@ -1,0 +1,50 @@
+# S3 packer input arbiter (rtl/h264/h264_pack_arb.v, N = 3 as in h264_core)
+# in the abstract source/sequencer harness pack_arb_fv.v (F2; docs/h264-core.md
+# section 5). The RTL file is read unchanged; the script exposes its lock
+# register `own` as a port for the induction helper invariants.
+#   prove        k-induction, sequencer environment (allow one-hot, changes
+#                only after a last word): all safety assertions and bounded
+#                response (a valid, allowed source transfers within K_RDY)
+#   prove_any    k-induction, allow completely free: one-hot grant, held for
+#                the whole transaction, master side valid/ready, mux
+#   cover        sequencer environment reaches a stalled 3-word transaction
+#                and back-to-back transactions of sources 1 and 2
+#   cover_any    the same with free allow, plus a higher-priority source
+#                allowed and valid during another source's transaction
+#   prove_broken prove_any with the lock register tied to 0 (grant re-picked
+#                every cycle, so it can be revoked mid-transaction); must FAIL
+[tasks]
+prove
+prove_any prove
+cover
+cover_any cover
+prove_broken prove
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 16
+prove_broken: expect fail
+
+[engines]
+smtbmc z3
+
+[script]
+prove_any: read -define F_ANY_ALLOW
+cover_any: read -define F_ANY_ALLOW
+prove_broken: read -define F_ANY_ALLOW
+read -formal h264_pack_arb.v
+hierarchy -top h264_pack_arb
+proc
+prove_broken: cd h264_pack_arb
+prove_broken: connect -set own 3'b000
+prove_broken: cd ..
+expose h264_pack_arb/w:own
+read -formal pack_arb_fv.v
+hierarchy -top pack_arb_fv
+prep -top pack_arb_fv
+
+[files]
+../../rtl/h264/h264_pack_arb.v
+pack_arb_fv.v

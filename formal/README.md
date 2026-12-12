@@ -28,7 +28,13 @@ checks that the assertions can catch the bug. Work directories
 
 ## Conventions
 - Assertions sit in the RTL under `` `ifdef FORMAL `` (`read -formal`
-  defines it). Start in reset with an `assume` in the first cycle.
+  defines it), except for `rtl/h264/**`: there they live in a harness
+  module under `formal/<job>/` that instantiates the RTL unchanged. Where a
+  harness needs an internal signal, the `.sby` script exposes it with yosys
+  (`expose`; `expose -evert` turns submodule instances into ports, so the
+  harness plays the submodules), and broken variants are made the same way
+  (`connect -set`) or with the RTL's own `` `ifdef `` variants. Start in
+  reset with an `assume` in the first cycle.
 - Prefer `mode prove` (k-induction): a basecase/induction pass is a proof for
   all reachable states, not just to the BMC depth. If induction fails on an
   unreachable state, add assertions that tie the state together rather than
@@ -45,30 +51,20 @@ checks that the assertions can catch the bug. Work directories
 | Job | What | Result |
 |---|---|---|
 | `toy/toy.sby` | 2-requester round-robin arbiter (`rr_arb2.v`): grant ⊆ request, one-hot-or-zero, work conserving, no starvation under contention | `prove` passes by k-induction (depth 4); `cover` reaches alternating grants at step 4; `prove_broken` (fixed priority) fails the fairness assertion with a 4-step counterexample (steps 0–3) |
+| `s2_arb/s2_arb.sby` | S2 quantiser port arbiter (`rtl/h264/s2/s2_qarb.v`) in `s2_arb_fv.v`: abstract AC / DC requesters with fairness bounds; one-hot grant, grant only to a requester, held to the owner's done, writes only from the owner, bounded response | see F2 in `docs/todo-results.md` |
+| `pack_arb/pack_arb.sby` | S3 packer input arbiter (`rtl/h264/h264_pack_arb.v`, N = 3) in `pack_arb_fv.v`: one-hot grant, transfers only from an allowed source, held for the whole transaction, master valid/ready, mux, bounded response; `allow` as the sequencer drives it, or free (`prove_any`) | see F2 |
+| `ipred_sched/ipred_sched.sby` | S2 wavefront issue scheduler (`rtl/h264/s2/s2_ipred.v`) at its ports (`ipred_sched_fv.v`): block rows held, one owner per s2_xform slot, issue only with the intra inputs reconstructed, recon MB position, `mb_done` order; liveness under a fair environment (`live`) | see F2 |
+| `core_sched/core_sched.sby` | core scheduler: `rtl/h264/h264_core.v` glue with its blocks everted (`core_sched_fv.v`): record join S1/P/S2/S3, pixel broadcast, S1 rows in order, frame done/busy, normal frame end = W × H MBs, watchdog bound | see F2 |
 
-## Work in progress (not in `run.sh`)
+The `ipred_sched` and `core_sched` jobs check port-level properties; their
+unbounded task (`prove`) uses `abc pdr` instead of k-induction (no
+hand-written invariants over the RTL's internal state), and `bmc_deep`
+(more than one MB of handshakes) is the fallback the spec allows. Their
+deep tasks are meant for a faster host: `formal/handoff/make_package.sh`
+builds a self-contained package (tools, RTL copies, `run.sh`, README with
+pass criteria) in `build/handoff/formal_f2/`.
 
-### `s2_arb/`: S2 quantiser port arbiter (`rtl/h264/s2/s2_qarb.v`)
-
-Stopped unfinished (user decision, 2026-12-11; TODO in PLAN.md). The job
-file is `s2_arb/s2_arb.sby.wip`, so `run.sh` skips it; run it with
-`cd formal/s2_arb && sby -f s2_arb.sby.wip <task>`.
-
-- `s2_arb_fv.v`: the real `s2_qarb` driven by abstract requesters (AC
-  block of 4 rows, luma DC 4-row and chroma DC 1-row Q/D transactions,
-  coefficient-FIFO credit gating as in `s2_xform`) with fairness bounds
-  (`K_RD`, `P_AC`, `G_DC`, at most 2 Q per DC unit between AC transaction
-  ends). Asserts: one-hot-or-zero grant, grant starts only for a
-  requester, grant held to the owner's done (against a shadow of the open
-  transaction), writes/done only from the owner, bounded response for a
-  continuously held `rq` (N_AC 9, N_L 11, N_CB 15, N_CR 16), helper
-  invariants.
-- What ran: task `prove` passed (basecase + k-induction, depth 18, 31 s,
-  z3 < 45 MB). BMC to depth 20 with N_AC 8, N_L 10, N_CB 14 also passed,
-  so those bounds are not tight (N_CR 15 was not finished).
-- Not run: task `cover` (the handoff covers have never been checked, so
-  vacuity is not excluded) and `prove_broken` (`S2_BROKEN_ARB`, expected
-  to fail). Room (credit) recovery time is outside the liveness property.
+## Related checks (not in `run.sh`)
 
 ### `s2_arb/equiv/`: s2_xform before vs after the s2_qarb extraction
 
