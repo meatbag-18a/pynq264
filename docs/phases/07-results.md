@@ -885,4 +885,125 @@ combined design at 0.75 / 0.70 / 0.65 with the capture region, at 0.70 without, 
 (the fork binary's own baseline) and at 0.72 / 0.65 / 0.78. Gates after placement:
 `clk_px` ≥ 155, `clk_sys` ≥ 130, `clk_core` ≥ 82, `clk_rd` ≥ 100 MHz.
 
+### A5: front-end area budget, stand-in and bring-up status path
+
+The draft top lacks Phase 7's colour converter, raster → MB-tiled writer, MB feeder, AXI
+masters and NAL writer. None of them exists in `rtl/` yet, so all of it is a stand-in.
+Nothing here was placed or routed, and the whole design was not resynthesised (that is A6).
+
+**Estimate.** Each block was sketched as RTL (`rtl/top/fe_standin.v`: the datapath of the
+real block in its planned clock domain, not functional and not checked against a model)
+and synthesised alone (`rtl/top/blk_syn.sh`, yosys `synth_xilinx -flatten -abc9`). The
+allowance column is for what a sketch leaves out.
+
+| block | clock | sketch LUT | sketch FF | RAMB36 eq. | DSP | allowance (LUT) | left out of the sketch |
+|---|---|---:|---:|---:|---:|---:|---|
+| colour converter: 3 × 3 matrix + offsets, coefficient select, clamp, 4:2:0, crop, frame select | pixel | 156 | 125 | 0.5 | 9 | 144 | YCbCr 4:2:2 input, AVI decode, 1080 → 1088 padding, frame-rate decision |
+| input-frame writer: byte packers, two dual-clock FIFOs, tiled addresses, 3 buffers, HP write | pixel + FCLK0 | 456 | 760 | 2 | 0 | 100 | AW/W overlap for throughput, overflow recovery |
+| MB feeder + its AXI read master | core | 192 | 291 | 0 | 0 | 50 | abort and flush |
+| reference store: AXI read and write masters | core | 164 | 246 | 0 | 0 | 56 | error paths, reset drain |
+| NAL writer + its AXI write master, index RAM | core | 568 | 417 | 1.5 | 0 | 82 | frame abort, AXI error per frame |
+| encoder registers (second GP0 split, `axi_regif`, docs/encoder-interface.md map), sequencer | FCLK0 + core | 460 | 670 | 0 | 0 | 130 | soft reset across the domains, FILL / WR_PTR, watchdog handshake |
+| **sum of the blocks** | | 1,996 | 2,509 | 4 | 9 | 562 | |
+
+- **Estimate for the front end: ~2,400 LUT, ~3,300 FF, 4 RAMB36 eq. (3 RAMB36 + 2 RAMB18),
+  9 DSP48E1, ~11 LUT-RAM positions.** Flat, the sketches come to less than their sum
+  (1,862 LUT with the harness, about 1,760 without); the estimate is that plus the
+  allowance, rounded up.
+- Assumptions:
+  - Colour matrix in DSP48E1: nine multiply-adds, each one DSP (A/B, M and P registers,
+    the C-port adder; no PCIN cascade, whose placement in the fork is untested).
+    yosys infers them from `p <= a * k + c`.
+  - FIFOs and the line buffer in block RAM: luma and chroma dual-clock FIFOs (512 × 70 and
+    512 × 68), the NAL data FIFO (512 × 64), a 1024 × 18 chroma line buffer, and the index
+    FIFO as a 512 × 32 dual-clock RAM read straight by the register block.
+  - HP ports as in the sketch: input-frame writes on FCLK0, everything else on the core
+    clock (an HP port has its own clock input, so the feeder, the reference store and the
+    NAL writer need no clock crossing). Which HP port carries what is not decided.
+  - The register map is the draft in docs/encoder-interface.md, with its 32-bit counters.
+- Against PLAN.md §9: "colour conversion + MB-tiled write" is ~860 LUT, 2.5 RAMB36, 9 DSP
+  here (planned 1–2k, ~3, 6–9), and the rest ~1,550 LUT, 1.5 RAMB36, inside "DDR rings,
+  index FIFOs, AXI, regs" (3–5k, which also covers the capture engine, ~760).
+- In LUT positions this is not measured. The capture design has 1.38 positions per
+  yosys LUT (carry and LUT-RAM positions included), which would make it ~3,300 positions,
+  ~6 % of the device, on top of the draft's 61.6 % placed.
+
+**Stand-in** (`mode_a_draft_top` `FE_STANDIN = 1`; default 0):
+- `fe_standin` takes the place of the kept sink on the video tap and of the LFSRs on the
+  core's pixel input, NAL ready, reference-store channels and per-frame control. The
+  core's start, reset and unrelated inputs stay on the LFSRs.
+- Clock domains: the recovered pixel clock (converter, packers, FIFO write sides), FCLK0
+  (input-frame write master, registers; `hdmi_rx_board` now exports it as `ps_clk`) and
+  `clk_core` (the rest). No new clock, BUFG or pin: one registered bit per domain is
+  XORed into the two PMOD pins.
+- The allowance is filler (`fes_pad`, `PAD = 1`): registered LUT6 stages, 144 LUTs in
+  the pixel domain, 180 on FCLK0, 232 on the core clock.
+- **Not modelled:** the PS7 side of the new AXI ports. `ps7_axi` has HP0 and GP0 only, so
+  the stand-in's GP0 slave and HP masters end in a harness (LFSR inputs, XOR-reduced
+  outputs: ~120 LUT and ~970 FF that the real design will not have). The pull of those
+  ports towards the PS7 edge is therefore missing from the placement.
+- Measured (yosys, `rtl/top/blk_syn.sh fe_standin fe`):
+
+  | | LUT | FF | LUT-RAM / SRL eq. | CARRY4 | RAMB36 eq. | DSP48E1 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | estimate | ~2,400 | ~3,300 | ~11 | | 4 | 9 |
+  | stand-in, `PAD = 1` | 2,460 | 4,247 | 11 | 256 | 4.0 (3 RAMB36 + 2 RAMB18) | 9 |
+  | stand-in, `PAD = 0` | 1,862 | 3,569 | 11 | 256 | 4.0 | 9 |
+
+  The FF count is above the estimate by the harness (~120 LUT, ~970 FF). yosys `ltp` of the
+  flat stand-in: 20 cells, CARRY4s included. It is not tuned for timing: if a stand-in path
+  turns up as critical in phase B, that says little about the real block.
+- Bench: `sim/top/run.py` (smoke only, as the logic is not functional). Two copies run on
+  the same inputs: after six small frames every block has been active (10,240 pixels
+  converted, 1,217 input-frame write bursts, 9,343 feeder beats, 46 NAL bursts, an index
+  entry), the three observation bits toggle, and the copies agree. One flipped pixel bit
+  in one copy then shows on the pixel-clock and FCLK0 observation bits, one flipped
+  reference address bit on the core-clock one.
+- The draft top elaborates in both variants (yosys `hierarchy -check`, 403 MB). With
+  `FE_STANDIN = 0` the core harness is unchanged (`mode_a_draft_core` with the core as a
+  black box: the same cells as before), and `cap_audio` with `EXT_ST = 0` has the same
+  coarse netlist as before; so `FE_STANDIN=0 STATUS_GP0=0` is the pre-A5 design.
+  `rtl/top/area.sh` takes `FE_STANDIN=0|1` and `STATUS_GP0=0|1`; it was not run.
+- The passthrough is untouched: no edit to the PHYs, `hdmi_rx_core`, the repeater or
+  the TX path. `hdmi_rx_board` gained status wiring and the `ps_clk` output only.
+
+**Bring-up status path for `DEBUG = 0`** (item iii5 of 07-capture-area.md): four words in
+the capture engine's GP0 registers, not a reduced JTAG chain.
+- Why GP0:
+  - No new clock. A JTAG chain needs a BSCANE2, a seventh BUFG for TCK and a TCK domain
+    crossing into the pixel and system clocks. The GP0 words cross into FCLK0, which the
+    capture engine already has, with two flops per bit.
+  - Cheaper: **+39 LUT, +181 FF** (capture engine with and without,
+    `rtl/hdmi/tools/area/gp0_status_cost.v`: 723 → 762 LUT, 983 → 1,164 FF), against
+    the ~150 positions estimated for a 64-bit JTAG status.
+  - Readable two ways: by the pump, and over JTAG through the ARM DAP without software.
+  - It needs the PS configured (FCLK0, level shifters). In mode A that is always so, and
+    LED0–3 still show RX lock and errors without it.
+- What: `hdmi_rx_board` `STATUS_GP0 = 1` (default 0; the draft top turns it on) builds
+  `hdmi_gp0_status` and passes its words to `cap_audio` (`EXT_ST`) at 0x43C00058–64:
+  HDMI_ST (MMCM, IDELAY, lane and deskew locks, HDMI, HPDs, clock class, DRP error,
+  errors in the last second, a sticky error flag cleared by a write, core MMCM lock,
+  layout version), HDMI_MODE, HDMI_TOTAL, HDMI_CLK (kHz). Field map:
+  docs/capture-interface.md "HDMI_ST". The audio sample rate is not in it: every audio
+  block header carries it. `DEBUG = 0` and `DEBUG = 1` are otherwise unchanged, and with
+  `STATUS_GP0 = 0` the four addresses read 0 as before.
+- Reading it on the board:
+  - `mirrorctl status` (pump's `status` reply, also its console report) ends with
+    `hdmi_st=<hex> hdmi_mode=WxH hdmi_total=WxH hdmi_khz=N`.
+  - `jtag/bringup.sh hdmist [clear]` reads and decodes the words over the ARM DAP with
+    nothing running on the CPU (`hdmi_st` in `jtag/regs.tcl`).
+  - The eye scan sets the sticky flag at every (re)lock: clear it once, then watch it.
+- Benches: `sim/hdmi` `gp0_status` (field positions, sticky flag), `sim/capture`
+  `cap_status` / `cap_status_off` (read back through the synchronisers, the clear
+  toggle, 0 with `EXT_ST = 0`) and `capture_e2e` (after lock: flags, mode 32 × 6, totals
+  152 × 13, 148,500 kHz; the sticky flag reads back and a register write clears it across
+  both clock crossings). All of `sim/hdmi/run.py` (17 benches) and `sim/capture/run.py`
+  (6 benches) pass.
+- Broken variants, all caught: HDMI_MODE reading the TOTAL word, the clear toggle on any
+  write, one synchroniser bit stuck (`cap_status` fails); the sticky flag ignoring the
+  write toggle, a clear winning over an error in the same clock, `err_last` and
+  `err_sticky` swapped (`gp0_status` fails).
+- Not run on the board: the status words, `jtag/bringup.sh hdmist` and the pump's
+  status line (the pump builds; `hdmist` attaching to a running CPU is untested).
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).

@@ -12,7 +12,12 @@
 #     orig=pynq/opt/bin/nextpnr-himbaechel.orig  (openXC7 12b4fb4)
 #     new=pynq/opt/bin/nextpnr-himbaechel        (the fork, vendor/nextpnr.md)
 #     fit=pynq/opt/bin/nextpnr-himbaechel:-o carry-di-bypass=fit
-#   OUT=<dir>                        default build/mode_a_draft
+#   FE_STANDIN=0|1                   mode_a_draft_top FE_STANDIN: 1 adds the Phase 7 front-end area
+#                                    stand-in (rtl/top/fe_standin.v; closure plan A5). Default 0
+#   STATUS_GP0=0|1                   mode_a_draft_top STATUS_GP0: the bring-up status words on GP0.
+#                                    Default 1 (0 = the netlist before A5)
+#   OUT=<dir>                        default build/mode_a_draft (use one directory per variant, e.g.
+#                                    OUT=build/mode_a_fe1 FE_STANDIN=1)
 # Needs `source pynq/env.sh` and build/chipdb/chipdb-xc7z020clg400-1.bin (rtl/h264/eval/pnr.sh).
 # Everything runs under nice -n 19; one nextpnr at a time; each heavy step waits for 1.5 GB of
 # MemAvailable (yosys peaks at ~1.3 GB, nextpnr pack ~1 GB, lut_sites.py ~1.5 GB).
@@ -50,22 +55,24 @@ if [[ ${STAGE:-all} != pack ]]; then
 	CF=""
 	for f in rtl/hdmi/*.v rtl/hdmi/xil/*.v rtl/ps7/*.v rtl/hdmi/top/hdmi_rx_board.v; do CF="$CF $R/$f"; done
 	cp rtl/hdmi/*.hex "$B/"	# $readmemh paths are relative to yosys' cwd
+	FE=${FE_STANDIN:-0}; SG=${STATUS_GP0:-1}
+	# hierarchy -chparam fixes the top's parameters (and renames nothing: -top is the base name)
 	cat >"$B/synth.ys" <<EOT
 read_verilog -sv -I$R/rtl/hdmi $CF
 read_verilog -I$H $HF
-read_verilog -sv $R/rtl/top/mode_a_draft_top.v
-hierarchy -top mode_a_draft_top
+read_verilog -sv $R/rtl/top/fe_standin.v $R/rtl/top/mode_a_draft_top.v
+hierarchy -top mode_a_draft_top -chparam FE_STANDIN $FE -chparam STATUS_GP0 $SG
 delete t:\$assert
 synth_xilinx -flatten -abc9 -arch xc7 -top mode_a_draft_top
 check
 tee -o synth.stat stat
 write_json top.json
 EOT
-	echo "rtl/h264 from $REV" >"$B/synth.rev"
+	echo "rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG" >"$B/synth.rev"
 	wait_mem
 	t0=$(date +%s)
 	(cd "$B" && nice -n 19 yosys -q -l synth.log -s synth.ys)
-	echo "$(date -Is) synth (rtl/h264 $REV): wall $(($(date +%s) - t0)) s" | tee -a "$B/runs.txt"
+	echo "$(date -Is) synth (rtl/h264 $REV, FE_STANDIN=$FE STATUS_GP0=$SG): wall $(($(date +%s) - t0)) s" | tee -a "$B/runs.txt"
 fi
 [[ ${STAGE:-all} == synth ]] && exit 0
 
