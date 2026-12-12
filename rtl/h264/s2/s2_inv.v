@@ -320,14 +320,23 @@ module s2_inv (
     // ---------------------------------------------------------------- Rd: recon
     // pred + r, clip: written straight into the recon FIFO (its storage is
     // the Rd register); the slot is released in the same cycle.
+    // u = pred + r = 256 (h + c) + l, with {c, l} = pred + r[7:0] (an 8-bit
+    // chain and its carry) and h = r[15:8] signed, so the clip is bit tests
+    // on h and c (u < 0: h + c < 0; u > 255: h + c > 0) instead of a 17-bit
+    // chain whose top 9 positions only pass r's high bits (Phase 7).
     wire [127:0] pred = {pm3[rc_blk], pm2[rc_blk], pm1[rc_blk], pm0[rc_blk]};
-    reg signed [16:0] u;
+    reg  [15:0] ur;
+    reg  [8:0]  ul;
+    reg         un, ub;
     always @* begin
         rf_wr = rc_v;
         rf_blk = rc_blk;
         for (iu = 0; iu < 16; iu = iu + 1) begin
-            u = $signed({9'd0, pred[8*iu +: 8]}) + rr[iu];
-            rf_data[8*iu +: 8] = u < 0 ? 8'd0 : u > 255 ? 8'd255 : u[7:0];
+            ur = rr[iu];
+            ul = {1'b0, pred[8*iu +: 8]} + {1'b0, ur[7:0]};
+            un = ur[15] && !(ul[8] && &ur[14:8]);       // h < 0, or h < -1 with c
+            ub = !ur[15] && (ul[8] || |ur[14:8]);       // h > 0, or h >= 0 with c
+            rf_data[8*iu +: 8] = un ? 8'd0 : ub ? 8'd255 : ul[7:0];
         end
     end
     assign free = rf_wr;
