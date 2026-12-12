@@ -61,10 +61,28 @@ attributed to meatbag-18a, set in the submodule's local git config.
   - Checked: the carry test design routes, `check_carry_di.py` OK, bit2fasm
     round trip identical, and its frames are identical to `d66e1c5`'s.
 
+- `9935c3f` xilinx: `-o carry-trim=on` (off by default) drops the carry
+  positions above the last one whose O or CO is read (docs/phases/07-results.md,
+  "Carry chains").
+  - `pack_carry.cc`: yosys pads every `$alu` to a whole CARRY4 (S = 0, DI = 0
+    above the result); each such position took a LUT position for a GND
+    feed-through on S. With the option the dead MUXCY/XORCYs are removed before
+    the CARRY4s are formed: the CARRY4 keeps its bel, the dropped positions'
+    S/DI pins stay unconnected and their 6LUT/5LUT are free for other logic.
+    LUTs that fed only dropped pins are removed too. No FASM change.
+  - `rtl/h264/eval/carry_test/run.sh` with `NEXTPNR_ARGS="-o carry-trim=on"`
+    (test design with the new `nar` unit: six 5-bit adders, 3 dead positions
+    each): 19 positions dropped, 21 of the 22 unconnected positions hold
+    other logic in their LUTs after placement (`rtl/h264/eval/carry/freed_luts.py`);
+    `check_carry_di.py` OK; bit2fasm round trip identical.
+  - **Board check pending** (`build/carry/carry_test_trim/carry_test_top.bit`).
+    The option stays off by default until it passes.
+
 ## Status
 
-- Pinned: `dce200b` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
-  fork's `carry-di-bypass`.
+- Pinned: `9935c3f` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
+  fork's `carry-di-bypass`. Its default behaviour is `dce200b`'s (carry-trim
+  is opt-in).
 - T2 (`f29e8ae`) checked without hardware (`rtl/h264/eval/carry_test/`): the test design
   routes, the bypassed DIs use the AX-DX leg, every CARRY4 DI and S stays
   on its yosys net (`check_carry_di.py`), and the bitstream round-trips
@@ -81,12 +99,15 @@ attributed to meatbag-18a, set in the submodule's local git config.
 
 ## Installed binary
 
-Installed by hand on 2026-12-11 (an incremental build of `dce200b` in
+Installed by hand on 2026-12-11 (an incremental build of `9935c3f` in
 `pynq/src/nextpnr/build`), without running `install.sh`:
-- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `dce200b`, sha256
-  `cc4f93c5291f2d987c9c6ad063685bd741ed5987c05d0aee4e79fd0bf2366ac3`. It
+- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `9935c3f`, sha256
+  `4f2ea8510756874cdfdd56caddfb6a2fb5d548f9f16cbf6a70ecf7eb0e66d588`. It
   still prints "Version 12b4fb4": the version string comes from the cmake
   configure step, which predates the fork commits.
+- `pynq/opt/bin/nextpnr-himbaechel.dce200b`: the previous fork binary
+  (`dce200b`), sha256
+  `cc4f93c5291f2d987c9c6ad063685bd741ed5987c05d0aee4e79fd0bf2366ac3`.
 - `pynq/opt/bin/nextpnr-himbaechel.f29e8ae`: the previous fork binary
   (`f29e8ae`), sha256
   `b8e4f39edf751385556b0c2613b2df6d30f6431496afc5934e5d02c85e6f4d06`, kept
@@ -99,5 +120,5 @@ Installed by hand on 2026-12-11 (an incremental build of `dce200b` in
   (honoured by the `nextpnr-xilinx` shim).
 
 The next normal `pynq/install.sh` rebuilds nextpnr from the pin and
-installs over `nextpnr-himbaechel`; the `.orig` and `.f29e8ae` files stay
+installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae` and `.dce200b` files stay
 until removed.
