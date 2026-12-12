@@ -133,6 +133,29 @@ module p_me #(
         input signed [7:0] lo, hi;
         clip = (v < lo) ? lo : (v > hi) ? hi : v[7:0];
     endfunction
+    // The same clip when lo = -16 kl and hi = 16 kh (RX, RY multiples of 16):
+    // v < lo and v > hi become small tests on v[9:4] for each possible kl / kh
+    // (LUTs) instead of two 10-bit compare chains (Phase 7, carry positions).
+    localparam KMAX = (RX > RY ? RX : RY) / 16;
+    localparam CLIP16 = (RX % 16 == 0) && (RY % 16 == 0) && (KMAX < 8);
+    function signed [7:0] clip16;
+        input signed [9:0] v;
+        input signed [7:0] lo, hi;
+        input [2:0] kl, kh;
+        reg signed [5:0] v6;
+        reg lt, gt;
+        integer k;
+        begin
+            v6 = v[9:4];
+            lt = 1'b0;
+            gt = 1'b0;
+            for (k = 0; k <= KMAX; k = k + 1) begin
+                if (kl == k && v6 < -k) lt = 1'b1;
+                if (kh == k && (v6 > k || (v6 == k && v[3:0] != 4'd0))) gt = 1'b1;
+            end
+            clip16 = lt ? lo : gt ? hi : v[7:0];
+        end
+    endfunction
 
     // ---------------------------------------------------------------- current MB
     reg  [127:0] cur [0:15];
@@ -146,6 +169,7 @@ module p_me #(
     reg  [10:0] lam;
     reg  signed [MVW-1:0] pvx, pvy, skx, sky;
     reg  signed [7:0] xmin, xmax, ymin, ymax;
+    reg  [2:0]  kxl, kxh, kyl, kyh;     // xmin = -16 kxl, xmax = 16 kxh, ... (CLIP16)
     reg  signed [MVW-1:0] rawx [0:6], rawy [0:6];
     reg  [6:0]  present;
     reg  signed [9:0] ex [0:6], ey [0:6];
@@ -195,6 +219,10 @@ module p_me #(
             xmax <= (16 * rem_x >= RX) ? RX : $signed({1'b0, rem_x, 4'd0});
             ymin <= (16 * mb_y >= RY) ? -RY : -$signed({1'b0, mb_y, 4'd0});
             ymax <= (16 * rem_y >= RY) ? RY : $signed({1'b0, rem_y, 4'd0});
+            kxl <= (16 * mb_x >= RX) ? RX / 16 : mb_x[2:0];
+            kxh <= (16 * rem_x >= RX) ? RX / 16 : rem_x[2:0];
+            kyl <= (16 * mb_y >= RY) ? RY / 16 : mb_y[2:0];
+            kyh <= (16 * rem_y >= RY) ? RY / 16 : rem_y[2:0];
             rawx[0] <= skip_x; rawy[0] <= skip_y;
             rawx[1] <= mvp_x; rawy[1] <= mvp_y;
             rawx[2] <= 0; rawy[2] <= 0;
@@ -215,8 +243,8 @@ module p_me #(
         end
         P_C2: begin
             for (i = 0; i < 7; i = i + 1) begin
-                cx[i] <= clip(ex[i], xmin, xmax);
-                cy[i] <= clip(ey[i], ymin, ymax);
+                cx[i] <= CLIP16 ? clip16(ex[i], xmin, xmax, kxl, kxh) : clip(ex[i], xmin, xmax);
+                cy[i] <= CLIP16 ? clip16(ey[i], ymin, ymax, kyl, kyh) : clip(ey[i], ymin, ymax);
             end
             ph <= P_C3;
         end
