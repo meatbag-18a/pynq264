@@ -17,6 +17,7 @@
 #   VARIANTS="A B" ./run.sh      a subset;  PARALLEL=n concurrent routers
 #   SKIP_PLACE=1 ./run.sh        reuse an existing out/P/placed.json
 #   NO_SCREEN=1 ./run.sh         no screen: everything in the background, logs only
+#   STALL_MIN=n                  kill a job whose log has not grown for n minutes (default 25)
 # When run.log says "all jobs done": ./collect.sh -> results-<tag>.tgz
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -24,7 +25,10 @@ TAG=$(cat TAG); SES=cp-$TAG; export NICE=${NICE:-10}; export FLOW=${FLOW:-full}
 export LD_LIBRARY_PATH=$PWD/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 NP=$PWD/bin/nextpnr-himbaechel
 period() { awk '/create_clock/{for(i=1;i<=NF;i++) if($i=="-period") print $(i+1)}' "$1"; }
-FREQ=$(awk -v p="$(period inputs/clock.xdc)" 'BEGIN{printf "%.3f", 1000/p}')
+# --freq: the FREQ file if the package has one (designs with several XDC clocks, where
+# --freq times the clocks the XDC does not, e.g. FCLK0), else the XDC's single create_clock.
+if [[ -f FREQ ]]; then FREQ=$(cat FREQ)
+else FREQ=$(awk -v p="$(period inputs/clock.xdc)" 'BEGIN{printf "%.3f", 1000/p}'); fi
 DEV=(--chipdb chipdb/chipdb-xc7z020clg400-1.bin --device xc7z020clg400-1 --seed 1)
 log() { echo "$(date -Is) $*" | tee -a run.log; }
 use_screen() { [[ -z ${NO_SCREEN:-} ]] && command -v screen >/dev/null; }
@@ -36,8 +40,17 @@ run_np() {
 	local t0=$SECONDS
 	nice -n "$NICE" "$NP" "$@" > >(tee "$O/pnr.log") 2>&1 &
 	local p=$! vals r
+	local last_size=0 last_change=$SECONDS size
 	while kill -0 "$p" 2>/dev/null; do
 		awk '/VmHWM/{print int($2/1024)}' /proc/"$p"/status 2>/dev/null >"$O/rss.tmp" && mv -f "$O/rss.tmp" "$O/peak_rss_mb"
+		# stall watchdog: a log that has not grown for STALL_MIN minutes (e.g. HeAP legalisation
+		# that never finishes an iteration on an over-dense design) kills the job
+		size=$(stat -c %s "$O/pnr.log" 2>/dev/null || echo 0)
+		if (( size != last_size )); then last_size=$size; last_change=$SECONDS
+		elif (( SECONDS - last_change > ${STALL_MIN:-25} * 60 )); then
+			log "$(basename "$O"): stop: no log output for ${STALL_MIN:-25} min (stalled: $(tail -1 "$O/pnr.log" | cut -c1-80))"
+			kill "$p"; last_change=$SECONDS
+		fi
 		if [[ $rule != none ]]; then
 			vals=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" "$O/pnr.log" | sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/')
 			if [[ -n $vals ]]; then

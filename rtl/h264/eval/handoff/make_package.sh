@@ -5,6 +5,9 @@
 # Env: PLACER_ARGS (default "--placer-heap-beta 0.5");
 #      VARIANTS_FILE (default rtl/h264/eval/handoff/ROUTE_VARIANTS.template): the
 #      router variants, all routed from one placement;
+#      FREQ: --freq in MHz, for a design whose XDC has several create_clocks
+#      (the clocks the XDC does not constrain, e.g. FCLK0, are timed at it);
+#      clock-override variants are then not supported.
 #      EXPECT: a string the placement log or place_metrics.txt must contain to
 #      confirm the placement reproduced, e.g. the place-metrics header
 #      "worst setup slack -3.472 ns; estimated Fmax 69.15 MHz". (nextpnr's
@@ -27,6 +30,7 @@ echo "$TAG" > "$P/TAG"
 echo "${PLACER_ARGS---placer-heap-beta 0.5}" > "$P/PLACER_ARGS"
 cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
 [[ -n ${EXPECT:-} ]] && echo "$EXPECT" > "$P/EXPECT"
+[[ -n ${FREQ:-} ]] && echo "$FREQ" > "$P/FREQ"   # --freq for designs with several XDC clocks
 { echo "tag $TAG, made $(date -Is) from $(git rev-parse --short HEAD)"; echo "netlist $JSON"; echo "binary $BIN"
   echo "placer: $(cat "$P/PLACER_ARGS")"; echo "router variants:"; grep -v '^#' "$P/ROUTE_VARIANTS"; } > "$P/MANIFEST"
 (cd "$P" && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)

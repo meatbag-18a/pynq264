@@ -35,7 +35,10 @@ Options:
   variants;
 - `SKIP_PLACE=1` skips job P (with `FLOW=reload`: reuses `out/P/placed.json`);
 - `FLOW=reload` routes every variant from one placement (see below);
-- `NICE=` sets the nice level (default 10).
+- `NICE=` sets the nice level (default 10);
+- `STALL_MIN=n` kills a job whose log has not grown for n minutes
+  (default 25): HeAP legalisation on an over-dense design can sit in one
+  iteration indefinitely.
 
 ## The jobs
 - **Default, `FLOW=full`:** every variant runs the whole flow (pack, place,
