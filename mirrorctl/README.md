@@ -10,10 +10,14 @@ and shows it live. It does the following:
     sample rate, and the mode A **H.264 video** (Phase 7):
     - `--video copy` (the default): the board's H.264 bit for bit;
     - `--video x265`: re-encoded with libx265 (`--crf` or `--bitrate`, `--preset`,
-      `--x265-params`), or with `--later` recorded as a copy now and transcoded afterwards.
+      `--x265-params`). If x265 can't keep up, mirrorctl switches to copy by itself at the
+      next IDR and writes a script that finishes the job afterwards. With `--later` it records
+      a copy from the start and transcodes afterwards.
   - Optionally it also saves the raw TS (`--ts`) and shows the stream live (`--view`).
 - `view`: shows the stream live in mpv or ffplay, without recording.
 - `transcode`: re-encodes a copy recording's video with x265 (no board needed).
+- `join`: puts two parts of a recording into one file with continuous timestamps (used by
+  the script that mirrorctl writes after an automatic switch).
 
 The protocol is specified in [`docs/protocol.md`](../docs/protocol.md). Mode B (JPEG-LS,
 FFV1 output; PLAN.md §4a) comes with Phase 8.
@@ -163,16 +167,39 @@ What `record` does:
   range, **full unless the VUI says limited**, and primaries/transfer/matrix, **BT.709 unless
   it says otherwise**. With x265 the same values also go into the HEVC VUI, so full range
   survives the re-encode (players then show the right levels).
-- **x265 too slow.** x265 at slow presets may not keep up with 1080p30 on every PC. ffmpeg
-  then falls behind and the TS queues in memory: mirrorctl warns (with the queue size)
-  from 64 MB, and stops the recording at `--max-backlog-mb` (default 2048), keeping what
-  was encoded. Use a faster `--preset`, or `--later`:
-  - `--later` records `--video copy` to `rec.src.mkv` (about 108 GB per hour at 240 Mb/s,
-    shown at the start) and writes `rec.transcode.sh` (`rec.transcode.cmd` on Windows),
-    which runs `mirrorctl transcode rec.src.mkv rec.mkv` with the x265 options given.
-    Delete `rec.src.mkv` yourself once the transcode is checked.
-  - `transcode` keeps the source's colour tags (from ffprobe; unknown means full range,
-    BT.709) and copies the audio.
+- **x265 too slow: automatic switch to copy.** x265 at slow presets may not keep up with
+  1080p30 on every PC. ffmpeg then falls behind and the TS queues in memory. When x265 is
+  `--switch-backlog-mb` behind (default 64 MB, about 2 s at 240 Mb/s), mirrorctl switches at
+  the **next IDR**. That is within 10 frames (0.33 s at 30 fps), and from then on the queue
+  grows only by that much.
+  - Everything before that IDR stays in the x265 file. ffmpeg finishes encoding its queue
+    in the background, and the file is renamed `rec.part1.mkv` at the end.
+  - From the IDR on, the board's H.264 is copied into `rec.part2.src.mkv`, starting with
+    PAT/PMT and SPS/PPS + IDR. Audio PESs that began before the IDR finish in part 1; part 2's
+    audio starts at the next PES. No frame or sample is lost or doubled.
+  - At the end, mirrorctl writes `rec.join.sh` (`rec.join.cmd` on Windows) and says so.
+    The script does two things:
+    - it runs `mirrorctl transcode` on part 2 with the same x265 settings (`rec.part2.mkv`);
+    - it runs `mirrorctl join rec.part1.mkv rec.part2.mkv rec.mkv --gap-90k N`. This puts
+      part 2 after part 1 with the ffmpeg concat demuxer (stream copy), so that part 2's
+      first frame lands exactly N/90000 s after part 1's first frame. N is the board's PTS
+      difference, recorded by mirrorctl. Timestamps stay continuous, and the colour tags
+      are kept.
+  - Delete the `.part*` files once `rec.mkv` is checked.
+  - x265 always gets `repeat-headers=1` (VPS/SPS/PPS before every keyframe) so that the two
+    x265 parts can be joined. Your `--x265-params` come after it.
+  - mirrorctl does not switch back to x265 once the queue has drained: that would need a
+    third part and a longer join chain, for little gain.
+  - `--max-backlog-mb` (default 2048) remains the hard stop. It now applies to the file
+    being written (copy after a switch), so it is reached only if even copy can't keep up,
+    i.e. the disk is too slow.
+- **`--later`** decides up front instead: it records `--video copy` to `rec.src.mkv` (about
+  108 GB per hour at 240 Mb/s, shown at the start) and writes `rec.transcode.sh`
+  (`rec.transcode.cmd` on Windows). That script runs `mirrorctl transcode rec.src.mkv
+  rec.mkv` with the x265 options given. Delete `rec.src.mkv` yourself once the transcode is
+  checked.
+- `transcode` keeps the source's colour tags (from ffprobe; unknown means full range,
+  BT.709) and copies the audio.
 - **Live view** (`view`, `record --view`) pipes the received TS into mpv (preferred) or
   ffplay, whichever is on `PATH`, with low-latency options and 32/44.1 kHz audio relabelled.
   The player is fed from a separate queue: if it falls behind by 32 MB, data for it is
@@ -252,6 +279,12 @@ What `record` does:
   - copy, 1920x1080, `rtx` with 12 lost datagrams recovered;
   - copy of a limited-range source (tagged limited);
   - x265 with `--crf`; x265 with `--bitrate --later`, then the written script;
+  - the automatic switch, forced after 25 frames by a test-only option
+    (`--test-switch-after-frames`). The switch must come at the IDR of frame 30, part 2 must
+    be a bit-exact copy, and after the join script the result must have all 89 frames
+    once, in order: each frame matches its source frame better than the neighbouring source
+    frames, PTS are continuous, audio is sample-exact, and the colour tags are right;
+  - the same, split at a non-IDR on purpose (`--test-split-anywhere`): the check must fail;
   - `record --view` and `view` with a stand-in player;
   - a broken stream (one video TS packet removed): mirrorctl must report the CC error and
     exit 3, and the checker must fail.

@@ -22,7 +22,7 @@ const MAX_UNDECIDED: usize = 32 << 20;
 pub struct VideoGate {
     /// first file: drop everything until the IDR (else: only video)
     whole: bool,
-    pmt_pid: Option<u16>,
+    pub pmt_pid: Option<u16>,
     /// None until a PMT is seen; Some(None): no H.264 in the program
     video_pid: Option<Option<u16>>,
     last_pat: Option<Vec<u8>>,
@@ -54,6 +54,11 @@ impl VideoGate {
     /// The stream has H.264 video and the gate is still waiting for an IDR with an SPS.
     pub fn waiting_for_idr(&self) -> bool {
         matches!(self.video_pid, Some(Some(_))) && !self.open
+    }
+
+    /// The H.264 PID, once the PMT is known.
+    pub fn video_pid(&self) -> Option<u16> {
+        self.video_pid.flatten()
     }
 
     #[cfg(test)]
@@ -155,14 +160,9 @@ impl VideoGate {
                     self.es.clear();
                     self.collecting = false;
                 }
-                let rai = p[3] & 0x20 != 0 && p[4] > 0 && p[5] & 0x40 != 0;
-                let es = pes_es(p);
-                let looks_like_idr = es.map(|e| {
-                    h264::nal_units(e, true).iter().any(|n| matches!(h264::nal_type(n), NAL_IDR | NAL_SPS))
-                }).unwrap_or(false);
-                if rai || looks_like_idr {
+                if is_idr_start(p) {
                     self.collecting = true;
-                    self.es.extend_from_slice(es.unwrap_or(&[]));
+                    self.es.extend_from_slice(pes_es(p).unwrap_or(&[]));
                 } else {
                     self.skipped_frames += 1;
                 }
@@ -228,6 +228,32 @@ impl VideoGate {
         }
         true
     }
+}
+
+/// A video packet that starts a random-access AU: PES start with the adaptation field's
+/// random_access_indicator, or an IDR slice / SPS in its first bytes.
+pub fn is_idr_start(p: &[u8]) -> bool {
+    if p.len() != PKT || p[1] & 0x40 == 0 {
+        return false;
+    }
+    let rai = p[3] & 0x20 != 0 && p[4] > 0 && p[5] & 0x40 != 0;
+    rai || pes_es(p).map(|e| {
+        h264::nal_units(e, true).iter().any(|n| matches!(h264::nal_type(n), NAL_IDR | NAL_SPS))
+    }).unwrap_or(false)
+}
+
+/// The PTS (90 kHz, 33 bits) of a packet that starts a PES, if it has one.
+pub fn pes_pts(p: &[u8]) -> Option<u64> {
+    if p[1] & 0x40 == 0 {
+        return None;
+    }
+    let pl = payload(p)?;
+    if pl.len() < 14 || pl[..3] != [0, 0, 1] || pl[7] & 0x80 == 0 {
+        return None;
+    }
+    let b = &pl[9..14];
+    Some((((b[0] >> 1) & 7) as u64) << 30 | (b[1] as u64) << 22 | ((b[2] >> 1) as u64) << 15
+         | (b[3] as u64) << 7 | (b[4] >> 1) as u64)
 }
 
 /// The ES bytes of a packet that starts a PES (after the PES header).
@@ -383,6 +409,26 @@ mod tests {
         want.extend(i1.iter().cloned());
         assert_eq!(out, want.concat());
         assert_eq!(g.dropped, p1.len() as u64);
+    }
+
+    #[test]
+    fn idr_start_and_pts() {
+        let i1 = au(true, true, 10, 0);
+        let p1 = au(false, false, 10, 0);
+        assert!(is_idr_start(&i1[0]) && !is_idr_start(&p1[0]));
+        assert!(is_idr_start(&au(true, false, 10, 0)[0]));
+        // au() writes PTS bytes 21 00 01 00 01: PTS 0
+        assert_eq!(pes_pts(&p1[0]), Some(0));
+        let mut q = au(false, false, 300, 0)[0].clone(); // no adaptation field
+        // PTS = 0x1_2345_6789 (33 bits) at payload offset 9
+        let pts: u64 = 0x1_2345_6789;
+        let k = 4 + 9;
+        q[k] = 0x21 | (((pts >> 30) as u8 & 7) << 1);
+        q[k + 1] = (pts >> 22) as u8;
+        q[k + 2] = (((pts >> 15) as u8) << 1) | 1;
+        q[k + 3] = (pts >> 7) as u8;
+        q[k + 4] = ((pts as u8) << 1) | 1;
+        assert_eq!(pes_pts(&q), Some(pts));
     }
 
     #[test]

@@ -27,8 +27,11 @@ commands:
       --x265-params S             passed to x265 (e.g. tune=grain)
       --later                     with --video x265: record a copy now (OUT.src.mkv) and write
                                   OUT.transcode.sh (.cmd) that runs `mirrorctl transcode`
+      --switch-backlog-mb N       x265 without --later: when x265 falls N MB behind (default
+                                  64), switch to copy at the next IDR (OUT.part1.mkv x265,
+                                  OUT.part2.src.mkv copy) and write OUT.join.sh (.cmd)
       --view                      also show the stream live (as `view`)
-      --max-backlog-mb N          stop if ffmpeg falls N MB behind (default 2048)
+      --max-backlog-mb N          stop if ffmpeg (copy too) falls N MB behind (default 2048)
       --format rtx|ts             stream format (default rtx: retransmission of lost datagrams)
       --seconds S                 record S seconds (default: until Ctrl-C)
       --ts FILE.ts                also save the raw MPEG-TS as received
@@ -53,6 +56,9 @@ commands:
   transcode IN.mkv OUT.mkv [--crf N | --bitrate R] [--preset P] [--x265-params S] [--force]
                                   re-encode a copy recording's video with x265 (audio copied),
                                   keeping its colour tags; no board needed
+  join A.mkv B.mkv OUT.mkv --gap-90k N [--force]
+                                  B after A in one file (copy), B's first frame N/90000 s
+                                  after A's; written into OUT.join.sh by record
 
 global options:
   --board IP          board address (default 192.168.1.254)
@@ -73,10 +79,12 @@ const VALUED: &[&str] = &[
     "--board", "--port", "--ctrl-port", "--stream-port", "--bind", "--timeout", "--retries",
     "--format", "--seconds", "--ts", "--set", "--audio-rate", "--ffmpeg", "--ffmpeg-loglevel",
     "--wait", "--idle", "--retry-ms", "--give-up-ms", "--rcvbuf", "--drop", "--video", "--crf",
-    "--bitrate", "--preset", "--x265-params", "--player", "--max-backlog-mb",
+    "--bitrate", "--preset", "--x265-params", "--player", "--max-backlog-mb", "--switch-backlog-mb",
+    "--test-switch-after-frames", "--gap-90k",
 ];
 /// Flags.
-const FLAGS: &[&str] = &["--json", "--force", "--quiet", "--help", "-h", "--version", "--later", "--view"];
+const FLAGS: &[&str] = &["--json", "--force", "--quiet", "--help", "-h", "--version", "--later", "--view",
+                         "--test-split-anywhere"];
 
 #[derive(Debug, Default)]
 pub struct Args {

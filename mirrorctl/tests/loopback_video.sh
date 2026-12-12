@@ -16,6 +16,9 @@
 #   (squeezed         x265_crf.mkv with its luma squeezed to limited levels, still tagged
 #                     full: check_video.py must FAIL, i.e. it catches level conversions)
 #   x265_later        --video x265 --bitrate 2M --later: copy now, then the written script
+#   x265_switch       x265 forced to fall behind (test trigger): automatic switch to copy at
+#                     the next IDR, then the written join script; every frame once
+#   x265_switch_broken  the same split at a non-IDR (test option): the check must FAIL
 #   view              record --view with a stand-in player (gets a decodable TS), and view
 #   broken            ts with one video TS packet removed: mirrorctl must report the CC
 #                     error (exit 3) and check_video.py must FAIL (the test catches damage)
@@ -57,7 +60,7 @@ FAIL=0
 # rec NAME SRC FORMAT "FAKEBOARD OPTS" "MIRRORCTL RECORD OPTS": runs one recording
 rec() {
 	name=$1; s=$2; fmt=$3
-	rm -f "$B/$name".mkv "$B/$name".src.mkv "$B/$name".transcode.sh
+	rm -f "$B/$name".mkv "$B/$name".src.mkv "$B/$name".transcode.sh "$B/$name".part*.mkv "$B/$name".join.sh
 	# shellcheck disable=SC2086
 	$NICE python3 $T/fakeboard.py "$B/$s.ts" --ctrl-port $CP $4 > "$B/$name.board.log" 2>&1 &
 	fb=$!
@@ -70,7 +73,7 @@ rec() {
 	echo "== $name: $s.ts, $fmt, board [$4], record [$5] (mirrorctl exit $rc)"
 	grep -E '^(stopped|stream|end|rtx|audio|video|wrote|ffmpeg|view)' "$B/$name.pc.log" | sed 's/^/  /'
 	sed 's/^/  /' "$B/$name.board.log"
-	if grep -E '[Ee]rror|nvalid|orrupt|FAIL' "$B/$name.pc.log" | grep -v 'CC errors' > "$B/$name.ffmpeg_err.txt"; then
+	if grep -E '[Ee]rror|nvalid|orrupt|FAIL' "$B/$name.pc.log" | grep -v -e 'CC errors' -e '^video:' > "$B/$name.ffmpeg_err.txt"; then
 		sed 's/^/  mirrorctl log: /' "$B/$name.ffmpeg_err.txt"
 		if [ "$name" != broken ]; then
 			echo "  errors in mirrorctl's (or its ffmpeg's) messages: FAIL"
@@ -130,6 +133,44 @@ if [ -x "$B/x265_later.transcode.sh" ]; then
 else
 	echo "  no --later script written: FAIL"
 	FAIL=1
+fi
+
+# automatic x265 -> copy switch, forced after 25 frames (test trigger): the switch waits for
+# the IDR at frame 30; part1 = x265 frames 0-29, part2 = bit-exact copy from frame 30; the
+# written join script transcodes part2 and joins: all 89 frames once, in order, continuous
+# PTS, audio sample-exact, colour tags kept
+rec x265_switch full rtx "" "--video x265 --crf 24 --preset ultrafast --x265-params log-level=error --audio-rate 48000 --test-switch-after-frames 25"
+if grep -q 'switched to copy after 30 x265 frames' "$B/x265_switch.pc.log"; then
+	echo "  switched at the IDR of frame 30: ok"
+else
+	echo "  no switch at frame 30: FAIL"
+	FAIL=1
+fi
+check x265_switch_part2 "$B/x265_switch.part2.src.mkv" 0 "--range pc --min-frames 55"
+if [ -x "$B/x265_switch.join.sh" ]; then
+	sed 's/^/  script: /' "$B/x265_switch.join.sh"
+	rm -f "$B/x265_switch.part2.mkv" "$B/x265_switch.mkv"
+	$NICE "$B/x265_switch.join.sh" > "$B/x265_switch.join.log" 2>&1 || echo "  join script failed: FAIL"
+	tr '\r' '\n' < "$B/x265_switch.join.log" | grep -E '^(wrote|duration|ffmpeg FAILED)' | sed 's/^/  join: /'
+	check x265_switch "$B/x265_switch.mkv" 0 "--range pc --x265 --psnr 35 --all-frames 89"
+else
+	echo "  no join script written: FAIL"
+	FAIL=1
+fi
+
+# broken on purpose: the same, but split at the next frame whether IDR or not (frame 26, a
+# P frame): the copy part can't start there, so the joined file must FAIL the check
+rec x265_switch_broken full rtx "" "--video x265 --crf 24 --preset ultrafast --x265-params log-level=error --audio-rate 48000 --test-switch-after-frames 25 --test-split-anywhere"
+rm -f "$B/x265_switch_broken.part2.mkv" "$B/x265_switch_broken.mkv"
+$NICE "$B/x265_switch_broken.join.sh" > "$B/x265_switch_broken.join.log" 2>&1 || true
+if [ -f "$B/x265_switch_broken.mkv" ] && $NICE python3 $T/check_video.py "$B/x265_switch_broken.mkv" "$B/full.ts" \
+		--range pc --x265 --psnr 35 --all-frames 89 > "$B/x265_switch_broken.check.txt" 2>&1; then
+	sed 's/^/  check_video: /' "$B/x265_switch_broken.check.txt"
+	echo "  check_video.py passed a join split at a non-IDR: FAIL"
+	FAIL=1
+else
+	grep -E 'all frames|ERROR|RESULT' "$B/x265_switch_broken.check.txt" | sed 's/^/  check_video (expected to fail): /'
+	echo "  the bad split was detected: ok"
 fi
 
 # view: a stand-in player that saves what it gets (args as for ffplay are ignored)

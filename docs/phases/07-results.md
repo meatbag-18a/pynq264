@@ -24,12 +24,27 @@ not with the board.**
   - `PesTail` now keeps an offset instead of copying the held buffer per datagram, which
     would have been O(frame size) per datagram at 240 Mb/s.
 - **x265:** `--crf` (default 18) or `--bitrate`, plus `--preset` and `--x265-params`.
-  - If ffmpeg falls behind, mirrorctl warns from 64 MB queued, pointing at `--later` and
-    faster presets. It stops cleanly at `--max-backlog-mb` (2048).
-  - **`--later`:** records a copy to `OUT.src.mkv` and writes `OUT.transcode.sh` (`.cmd`
-    on Windows), which runs `mirrorctl transcode` (ffprobe's colour tags; audio copied).
-    The fallback is chosen up front, not switched mid-recording: a mid-recording switch
-    would split the file at a non-IDR point.
+  - **Automatic switch to copy** (user decision, 2026-12-11). The trigger is x265
+    `--switch-backlog-mb` behind (default 64 MB, ~2 s at 240 Mb/s). The video PES starts
+    are checked as they are fed, and the split comes at the next IDR (≤ 10 frames).
+    - Before the IDR: x265, in `OUT.part1.mkv`. ffmpeg finishes in the background and the
+      file is renamed at the end.
+    - From the IDR: copy, in `OUT.part2.src.mkv`, starting with the last PAT/PMT. Audio
+      PESs in progress finish in part 1, so no sample is lost or doubled.
+    - mirrorctl then writes `OUT.join.sh`/`.cmd`: `mirrorctl transcode` of part 2 with the
+      same x265 settings, then the new `mirrorctl join A B OUT --gap-90k N`.
+    - The join uses the ffmpeg concat demuxer with a `duration` for part 1, so that part
+      2's first frame lands N/90000 s after part 1's first frame. N is the board's PTS
+      gap, measured by mirrorctl. Each file's own start offset is probed. Streams are
+      copied and the colour tags kept.
+    - x265 always gets `repeat-headers=1` so that the two HEVC parts concatenate.
+    - No switching back to x265 once the queue drains: that needs a third part and a
+      longer join chain, so it was skipped.
+    - `--max-backlog-mb` (2048) now applies to the file being written, so it is reached
+      only if even copy can't keep up.
+  - **`--later`** stays as the up-front choice: it records a copy to `OUT.src.mkv` and
+    writes `OUT.transcode.sh`/`.cmd` (`mirrorctl transcode`; ffprobe's colour tags; audio
+    copied).
 - **View:** pipes the received TS into mpv, or into ffplay if mpv is missing
   (`--player` overrides), with low-latency options and 32/44.1 kHz relabelled.
   - The player has its own queue: past 32 MB, data for it is dropped, so it never holds
@@ -38,7 +53,7 @@ not with the board.**
   PID.
 
 ### Tests (dev VM: ffmpeg 7.1.6 with libx264/libx265, Debian 13)
-- `cargo test`: 40 unit tests, all pass. They cover:
+- `cargo test`: 43 unit tests, all pass. They cover:
   - the SPS parser on x264 SPSs (full range; limited 1080p with cropping; no
     video_signal_type);
   - the IDR gate (start mid-GOP, IDR found without RAI, the later-file video-only mode,
@@ -61,6 +76,8 @@ not with the board.**
   | x265 `--bitrate 2M --later` | copy bit-exact, script written; running it gives HEVC pc/bt709, 49.9 dB |
   | `record --view` / `view` (stand-in player) | the player got the whole TS (h264 + s302m); the recording stayed bit-exact |
   | broken: one video TS packet removed | `CC errors 1 (PID 0x0100: 1)`, exit 3; `check_video.py` FAILs (not bit-exact, frame MD5s differ) |
+  | automatic switch, forced after 25 frames (test-only `--test-switch-after-frames`) | switched at the IDR of frame 30; part 2 a bit-exact copy from frame 30; after `OUT.join.sh`: 89/89 frames, each matching its own source frame better than the neighbouring ones (worst 39.4 dB at `--crf 24`), PTS continuous (0–2.933 s, 33.3 ms steps), audio sample-exact (144000 samples), tags pc/BT.709 in the container and the HEVC VUI |
+  | the same, split at a P frame on purpose (`--test-split-anywhere`) | FAIL as intended: 85 of 89 frames (part 2's leading P frames can't be decoded), 59 frames off from frame 26 |
 - `mirrorctl/tests/loopback.sh` (audio, pumphost): **PASS**, all six cases.
   - It was run against the committed `sw/pump` (HEAD). The working tree's in-progress
     pump video changes did not link in that script at the time (`h264_aud` is missing from
@@ -69,7 +86,8 @@ not with the board.**
 ### Not tested here (recording PC, with the board)
 - mpv: it is not installed on the VM, so the mpv arguments are untested. ffplay was
   started headless (SDL dummy) and ran.
-- Real-time x265 speed at 1080p30, and the backlog warning and stop under real load.
+- Real-time x265 speed at 1080p30. The automatic switch was triggered only by the test
+  option, never by a real backlog.
 - 240 Mb/s through the whole chain, and A/V sync over an hour (Phase 7 exit criteria).
 
 ## PS side (pump): SPS/PPS, rate control, H.264 in the TS, encoder HAL

@@ -34,7 +34,10 @@ pub struct X265 {
 }
 
 impl X265 {
-    /// ffmpeg's video encoder options.
+    /// ffmpeg's video encoder options. `repeat-headers=1` (VPS/SPS/PPS in front of every
+    /// keyframe) comes first, so the parts of a recording that switched to copy can be
+    /// joined into one file after the copy part is transcoded (`mirrorctl join`); the user's
+    /// --x265-params follow and can override it.
     pub fn args(&self) -> Vec<String> {
         let mut a: Vec<String> = vec!["-c:v".into(), "libx265".into(), "-preset".into(), self.preset.clone()];
         match (&self.bitrate, &self.crf) {
@@ -42,9 +45,11 @@ impl X265 {
             (None, Some(c)) => a.extend(["-crf".into(), c.clone()]),
             (None, None) => a.extend(["-crf".into(), "18".into()]),
         }
-        if let Some(p) = &self.params {
-            a.extend(["-x265-params".into(), p.clone()]);
-        }
+        let params = match &self.params {
+            Some(p) if !p.is_empty() => format!("repeat-headers=1:{}", p),
+            _ => "repeat-headers=1".to_string(),
+        };
+        a.extend(["-x265-params".into(), params]);
         a
     }
 
@@ -246,6 +251,39 @@ pub fn transcode_args(inp: &Path, out: &Path, x: &X265, colour: &[(String, Strin
     a
 }
 
+/// `mirrorctl join`: the ffconcat list that puts B after A so that B's first video frame
+/// lands `gap` seconds after A's first video frame (the gap the board's PTS had between
+/// them). The concat demuxer places a file at the sum of the previous files' `duration`
+/// minus the file's own start time, so A's duration is
+///   gap + (A's first video ts - A's start) - (B's first video ts - B's start).
+/// `a`, `b`: (format start_time, first video packet pts) in seconds.
+pub fn concat_list(pa: &Path, pb: &Path, a: (f64, f64), b: (f64, f64), gap: f64) -> String {
+    let q = |p: &Path| p.to_string_lossy().replace('\'', "'\\''");
+    let dur = gap + (a.1 - a.0) - (b.1 - b.0);
+    format!("ffconcat version 1.0\nfile '{}'\nduration {:.6}\nfile '{}'\n", q(pa), dur, q(pb))
+}
+
+/// (format start_time, first video packet pts) of a file, in seconds.
+pub fn probe_starts(ffprobe: &str, f: &Path) -> Result<(f64, f64), String> {
+    let run = |args: &[&str]| -> Result<String, String> {
+        let out = Command::new(ffprobe).args(args).arg(f).output()
+            .map_err(|e| format!("cannot run '{}': {}", ffprobe, e))?;
+        if !out.status.success() {
+            return Err(format!("ffprobe {}: {}", f.display(), String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let num = |s: &str| -> Result<f64, String> {
+        s.split(|c: char| c == '\n' || c == ',').map(str::trim).find(|x| !x.is_empty())
+            .and_then(|x| x.parse().ok())
+            .ok_or_else(|| format!("ffprobe {}: no time in '{}'", f.display(), s.trim()))
+    };
+    let st = num(&run(&["-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0"])?)?;
+    let v = num(&run(&["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1",
+                       "-show_entries", "packet=pts_time", "-of", "csv=p=0"])?)?;
+    Ok((st, v))
+}
+
 /// ffprobe's colour fields of the first video stream of a file.
 pub fn probe_colour(ffprobe: &str, f: &Path) -> Result<Vec<(String, String)>, String> {
     let out = Command::new(ffprobe)
@@ -368,12 +406,12 @@ mod tests {
         let x = X265 { crf: Some("16".into()), bitrate: None, preset: "slow".into(),
                        params: Some("tune=grain".into()) };
         let a = args(Path::new("rec.mkv"), 48_000, Some(&full_709()), &opts(Video::X265(x.clone()))).join(" ");
-        assert!(a.contains("-c:v libx265 -preset slow -crf 16 -x265-params tune=grain -color_range pc"), "{}", a);
+        assert!(a.contains("-c:v libx265 -preset slow -crf 16 -x265-params repeat-headers=1:tune=grain -color_range pc"), "{}", a);
         assert_eq!(x.cli_args().join(" "), "--preset slow --crf 16 --x265-params tune=grain");
         let x = X265 { crf: None, bitrate: Some("20M".into()), preset: "medium".into(), params: None };
-        assert_eq!(x.args().join(" "), "-c:v libx265 -preset medium -b:v 20M");
+        assert_eq!(x.args().join(" "), "-c:v libx265 -preset medium -b:v 20M -x265-params repeat-headers=1");
         let x = X265 { bitrate: None, ..x };
-        assert_eq!(x.args().join(" "), "-c:v libx265 -preset medium -crf 18");
+        assert_eq!(x.args().join(" "), "-c:v libx265 -preset medium -crf 18 -x265-params repeat-headers=1");
     }
 
     #[test]
@@ -381,11 +419,19 @@ mod tests {
         let x = X265 { crf: Some("20".into()), bitrate: None, preset: "fast".into(), params: None };
         let c = vec![("color_range".to_string(), "tv".to_string()), ("color_primaries".to_string(), "unknown".to_string())];
         let a = transcode_args(Path::new("a.mkv"), Path::new("b.mkv"), &x, &c, &opts(Video::X265(x.clone()))).join(" ");
-        assert!(a.contains("-i a.mkv -map 0:v -map 0:a? -c:a copy -c:v libx265 -preset fast -crf 20 -color_range tv \
+        assert!(a.contains("-i a.mkv -map 0:v -map 0:a? -c:a copy -c:v libx265 -preset fast -crf 20 -x265-params repeat-headers=1 -color_range tv \
                             -color_primaries bt709 -color_trc bt709 -colorspace bt709 -f matroska -n b.mkv"), "{}", a);
         assert_eq!(ffprobe_for("ffmpeg"), "ffprobe");
         assert_eq!(ffprobe_for("/opt/ff/bin/ffmpeg.exe"), "/opt/ff/bin/ffprobe.exe");
         assert_eq!(ffprobe_for("/usr/bin/avconv"), "ffprobe");
+    }
+
+    #[test]
+    fn concat_offsets() {
+        // A starts at 0 with video at 0.016; B starts at 0 with video at 0; the board's PTS
+        // had B's first frame 1.0 s after A's: A's duration 1.016
+        let l = concat_list(Path::new("/r/a.mkv"), Path::new("/r/it's.mkv"), (0.0, 0.016), (0.0, 0.0), 1.0);
+        assert_eq!(l, "ffconcat version 1.0\nfile '/r/a.mkv'\nduration 1.016000\nfile '/r/it'\\''s.mkv'\n");
     }
 
     #[test]

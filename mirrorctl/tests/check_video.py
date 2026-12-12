@@ -19,6 +19,10 @@ Copy (default):
   source's (the recording must start at the source's first frame): PSNR >= --psnr and a
   least-squares slope of 1 +- 0.03, so the levels were not converted (a full -> limited
   squeeze would give a slope of 219/255 = 0.86 and a PSNR near 28 dB).
+--all-frames N (with --x265; a joined x265 -> copy -> x265 recording): exactly N frames,
+  PTS (sorted) continuous at the source's frame interval (+-1.5 ms), and every decoded
+  frame i matches source frame i: PSNR >= --psnr and better than against source frames
+  i-1 and i+1, so a lost, repeated or shifted frame anywhere (e.g. at the join) fails.
 Prints the details and RESULT PASS/FAIL; exit status 1 on FAIL.
 """
 import argparse
@@ -121,6 +125,45 @@ def luma_frames(path, n):
     return [raw[i:i + w * h] for i in range(0, len(raw) - fs + 1, fs)], s
 
 
+def yplanes(path):
+    """Y planes of all decoded frames (8-bit 4:2:0, the decoder's own format), w, h."""
+    s = [x for x in probe_streams(path) if x.get("codec_type") == "video"][0]
+    w, h = int(s["width"]), int(s["height"])
+    raw = run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:v:0", "-f", "rawvideo", "-"])
+    fs = w * h * 3 // 2
+    return [raw[i:i + w * h:13] for i in range(0, len(raw) - fs + 1, fs)]
+
+
+def psnr(a, b):
+    mse = sum((p - q) ** 2 for p, q in zip(a, b)) / len(a)
+    return 99.0 if mse == 0 else 10 * math.log10(255 * 255 / mse)
+
+
+def all_frames(rec, src, n, min_psnr, err):
+    r, s = yplanes(rec), yplanes(src)
+    if len(r) != n:
+        err.append("%d frames decoded, want %d" % (len(r), n))
+    worst, bad = 99.0, []
+    for i, y in enumerate(r[:len(s)]):
+        p = psnr(y, s[i])
+        worst = min(worst, p)
+        others = [psnr(y, s[j]) for j in (i - 1, i + 1) if 0 <= j < len(s)]
+        if p < min_psnr or any(o >= p for o in others):
+            bad.append(i)
+    print("all frames: %d decoded (want %d), worst PSNR %.1f dB, %d frame(s) not matching their source frame%s" % (
+        len(r), n, worst, len(bad), (" (first: %s)" % bad[:5]) if bad else ""))
+    if bad:
+        err.append("frames %s do not match their source frames" % bad[:5])
+    pts = sorted(packet_pts(rec, "v:0"))
+    sp = sorted(packet_pts(src, "v:0"))
+    step = (sp[-1] - sp[0]) / (len(sp) - 1)
+    gaps = [(i, b - a) for i, (a, b) in enumerate(zip(pts, pts[1:])) if abs(b - a - step) > 0.0015]
+    print("pts: %d frames, %.3f..%.3f s, %d step(s) off %.4f s%s" % (
+        len(pts), pts[0], pts[-1], len(gaps), step, (" (first: %s)" % gaps[:3]) if gaps else ""))
+    if gaps:
+        err.append("video PTS not continuous at %s" % gaps[:3])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mkv")
@@ -129,6 +172,7 @@ def main():
     ap.add_argument("--x265", action="store_true")
     ap.add_argument("--min-frames", type=int, default=10)
     ap.add_argument("--psnr", type=float, default=30.0)
+    ap.add_argument("--all-frames", type=int)
     a = ap.parse_args()
     err = []
 
@@ -221,6 +265,9 @@ def main():
             if abs(slope - 1) > 0.03:
                 err.append("luma slope %.3f: the levels were converted" % slope)
         first = 0
+
+    if a.all_frames:
+        all_frames(a.mkv, a.src, a.all_frames, a.psnr, err)
 
     if nframes < a.min_frames:
         err.append("%d frames < %d" % (nframes, a.min_frames))

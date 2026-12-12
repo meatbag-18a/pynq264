@@ -110,6 +110,8 @@ pub struct Options {
     pub view: Option<Player>,
     /// end the recording when ffmpeg is this many bytes behind (memory)
     pub max_backlog: usize,
+    /// x265 without --later: switch to copy when x265 falls behind
+    pub auto: Option<AutoSwitch>,
     pub format: Format,
     pub stream_port: u16,
     pub bind: IpAddr,
@@ -127,6 +129,47 @@ pub struct Options {
     pub quiet: bool,
 }
 
+/// Automatic x265 -> copy switch (`record --video x265` without --later).
+#[derive(Clone, Debug)]
+pub struct AutoSwitch {
+    /// switch when ffmpeg (x265) is this many bytes behind
+    pub backlog: usize,
+    /// test: switch after this many video frames in the x265 file
+    pub after_frames: Option<u64>,
+    /// test (broken on purpose): split at the next frame, IDR or not
+    pub split_anywhere: bool,
+}
+
+/// One switch: the x265 file `part1` ends before the IDR at which the copy file `part2`
+/// starts; `gap_90k` = that IDR's PTS minus the PTS of part1's first frame.
+#[derive(Clone, Debug)]
+pub struct Switch {
+    /// the file's name (the joined result goes here); part1 is renamed at the end
+    pub fin: PathBuf,
+    pub part1: PathBuf,
+    pub part2: PathBuf,
+    pub gap_90k: u64,
+    pub frames_x265: u64,
+}
+
+/// part1 / part2 / src names: rec.mkv -> rec.part1.mkv, rec.part2.src.mkv, rec.src.mkv
+pub fn tagged_path(p: &Path, tag: &str) -> PathBuf {
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = p.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mkv".into());
+    p.with_file_name(format!("{}.{}.{}", stem, tag, ext))
+}
+
+/// The old x265 file after a switch: it still gets the rest of the PESs that started
+/// before the split (audio), then it is closed in the background (x265 drains its queue).
+struct Tail {
+    f: Ffmpeg,
+    /// PIDs whose PES in progress belongs to the old file
+    open: Vec<u16>,
+    packets: u64,
+}
+
+type Finishing = (PathBuf, u32, std::thread::JoinHandle<Result<std::process::ExitStatus, String>>);
+
 struct Output {
     opts: ffmpeg::Options,
     base: Option<PathBuf>,
@@ -141,9 +184,67 @@ struct Output {
     video: Option<VideoInfo>,
     /// per file: (TS packets dropped before its IDR, video frames skipped)
     skipped: Vec<(u64, u64)>,
+    // automatic x265 -> copy switch
+    auto: Option<AutoSwitch>,
+    /// switched to copy: the rest of the recording is copy
+    switched: bool,
+    pending: bool,
+    tail: Option<Tail>,
+    finishing: Vec<Finishing>,
+    switches: Vec<Switch>,
+    /// in the current x265 file: last PAT/PMT, PES PIDs, frames, first video PTS
+    last_pat: Option<Vec<u8>>,
+    last_pmt: Option<Vec<u8>>,
+    pes_pids: Vec<u16>,
+    frames: u64,
+    first_pts: Option<u64>,
 }
 
 impl Output {
+    fn new(opts: ffmpeg::Options, base: Option<PathBuf>, auto: Option<AutoSwitch>) -> Output {
+        Output { opts, base, cur: None, gate: None, hz: 0, done: Vec::new(), n: 0, failed: false,
+                 video: None, skipped: Vec::new(), auto, switched: false, pending: false, tail: None,
+                 finishing: Vec::new(), switches: Vec::new(), last_pat: None, last_pmt: None,
+                 pes_pids: Vec::new(), frames: 0, first_pts: None }
+    }
+
+    /// Is the current file being encoded with x265 (and may switch)?
+    fn x265_now(&self) -> bool {
+        matches!(self.opts.video, Video::X265(_)) && !self.switched
+    }
+
+    fn file_path(&self) -> PathBuf {
+        let p = segment_path(self.base.as_ref().unwrap(), self.n);
+        if self.switched { tagged_path(&p, "src") } else { p }
+    }
+
+    fn spawn(&mut self, path: &Path, video: Option<&VideoInfo>, copy: bool) -> Option<Ffmpeg> {
+        let mut o = self.opts.clone();
+        if copy {
+            o.video = Video::Copy;
+        }
+        match Ffmpeg::spawn(path, self.hz, video, &o) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                eprintln!("mirrorctl: {}", e);
+                self.failed = true;
+                None
+            }
+        }
+    }
+
+    fn write(&mut self, d: Vec<u8>) {
+        if d.is_empty() {
+            return;
+        }
+        if let Some(f) = &mut self.cur {
+            if !f.pipe.write(d) && !self.failed {
+                eprintln!("mirrorctl: ffmpeg stopped taking input (see its messages above)");
+                self.failed = true;
+            }
+        }
+    }
+
     fn apply(&mut self, ev: Vec<SegEvent>) {
         if self.base.is_none() {
             return;
@@ -155,9 +256,14 @@ impl Output {
                     self.n += 1;
                     self.hz = hz;
                     self.gate = Some(VideoGate::new(self.n == 1));
+                    self.last_pat = None;
+                    self.last_pmt = None;
+                    self.pes_pids.clear();
+                    self.frames = 0;
+                    self.first_pts = None;
+                    self.pending = false;
                     if self.n > 1 {
-                        eprintln!("mirrorctl: audio rate changed to {} Hz: new file {}", hz,
-                                  segment_path(self.base.as_ref().unwrap(), self.n).display());
+                        eprintln!("mirrorctl: audio rate changed to {} Hz: new file {}", hz, self.file_path().display());
                     }
                 }
                 SegEvent::Data(d) => {
@@ -169,26 +275,135 @@ impl Output {
                     if self.video.is_none() {
                         self.video = g.info.clone();
                     }
+                    let info = g.info.clone();
                     if self.cur.is_none() && !self.failed {
-                        let path = segment_path(self.base.as_ref().unwrap(), self.n);
-                        match Ffmpeg::spawn(&path, self.hz, g.info.as_ref(), &self.opts) {
-                            Ok(f) => self.cur = Some(f),
-                            Err(e) => {
-                                eprintln!("mirrorctl: {}", e);
-                                self.failed = true;
-                            }
-                        }
+                        let path = self.file_path();
+                        let copy = self.switched;
+                        self.cur = self.spawn(&path, info.as_ref(), copy);
                     }
-                    if let Some(f) = &mut self.cur {
-                        if !f.pipe.write(d) && !self.failed {
-                            eprintln!("mirrorctl: ffmpeg stopped taking input (see its messages above)");
-                            self.failed = true;
-                        }
+                    if self.tail.is_some() || (self.x265_now() && self.auto.is_some() && info.is_some()) {
+                        self.route(d);
+                    } else {
+                        self.write(d);
                     }
                 }
             }
         }
     }
+
+    /// Packet by packet: x265 bookkeeping, the switch at an IDR, the old file's tail.
+    fn route(&mut self, d: Vec<u8>) {
+        let (vpid, pmt_pid) = match &self.gate {
+            Some(g) => (g.video_pid(), g.pmt_pid),
+            None => (None, None),
+        };
+        let mut new_data: Vec<u8> = Vec::with_capacity(d.len());
+        let mut old_data: Vec<u8> = Vec::new();
+        for p in d.chunks(PKT) {
+            if p.len() != PKT {
+                new_data.extend_from_slice(p);
+                continue;
+            }
+            let pid = crate::ts::pid(p);
+            let pusi = p[1] & 0x40 != 0;
+            if let Some(t) = &mut self.tail {
+                // after the split: PESs that began before it finish in the old file
+                if let Some(i) = t.open.iter().position(|&x| x == pid) {
+                    if pusi {
+                        t.open.swap_remove(i);
+                    } else {
+                        old_data.extend_from_slice(p);
+                        t.packets += 1;
+                        continue;
+                    }
+                }
+                new_data.extend_from_slice(p);
+                continue;
+            }
+            if !self.x265_now() {
+                new_data.extend_from_slice(p);
+                continue;
+            }
+            // x265 file: bookkeeping
+            if pid == 0 {
+                self.last_pat = Some(p.to_vec());
+            } else if Some(pid) == pmt_pid {
+                self.last_pmt = Some(p.to_vec());
+            } else if Some(pid) == vpid && pusi {
+                if self.first_pts.is_none() {
+                    self.first_pts = crate::gate::pes_pts(p);
+                }
+                let a = self.auto.clone().unwrap();
+                let idr = crate::gate::is_idr_start(p) || a.split_anywhere;
+                if self.pending && idr && self.frames > 0 {
+                    // the split: everything so far to the x265 file, from here on copy
+                    let gap = crate::gate::pes_pts(p).zip(self.first_pts)
+                        .map(|(b, a)| b.wrapping_sub(a) & ((1 << 33) - 1)).unwrap_or(0);
+                    self.split(&mut new_data, gap);
+                    new_data.extend_from_slice(p);
+                    continue;
+                }
+                self.frames += 1;
+                if !self.pending {
+                    let behind = self.cur.as_ref().map(|f| f.pipe.backlog()).unwrap_or(0);
+                    let forced = a.after_frames.map(|n| self.frames > n).unwrap_or(false);
+                    if behind > a.backlog || forced {
+                        self.pending = true;
+                        eprintln!("mirrorctl: x265 is not keeping up ({} MB queued{}): switching to copy at the next IDR",
+                                  behind >> 20, if forced { ", test trigger" } else { "" });
+                    }
+                }
+            } else if pusi && pid != crate::ts::PID_NULL && !self.pes_pids.contains(&pid) {
+                self.pes_pids.push(pid);
+            }
+            new_data.extend_from_slice(p);
+        }
+        // new_data goes to the current file: before a split that was the x265 file (split()
+        // already wrote it there and swapped `cur`), after it the copy file
+        if !old_data.is_empty() {
+            if let Some(t) = &mut self.tail {
+                let _ = t.f.pipe.write(old_data);
+            }
+        }
+        self.write(new_data);
+        let done = self.tail.as_ref().map(|t| t.open.is_empty() || t.packets > 200_000).unwrap_or(false);
+        if done {
+            self.finish_tail();
+        }
+    }
+
+    /// Close the x265 file at this point (it keeps receiving its PESs in progress) and open
+    /// the copy file, which starts with the last PAT and PMT.
+    fn split(&mut self, before: &mut Vec<u8>, gap_90k: u64) {
+        self.write(std::mem::take(before));
+        let Some(old) = self.cur.take() else { return };
+        let fin = segment_path(self.base.as_ref().unwrap(), self.n);
+        let part2 = tagged_path(&fin, "part2.src");
+        let info = self.gate.as_ref().and_then(|g| g.info.clone());
+        self.switches.push(Switch { fin: fin.clone(), part1: tagged_path(&fin, "part1"), part2: part2.clone(),
+                                    gap_90k, frames_x265: self.frames });
+        eprintln!("mirrorctl: switched to copy after {} x265 frames: {} continues as {}",
+                  self.frames, fin.display(), part2.display());
+        self.switched = true;
+        self.pending = false;
+        self.cur = self.spawn(&part2, info.as_ref(), true);
+        let mut head = Vec::new();
+        for x in [self.last_pat.clone(), self.last_pmt.clone()].into_iter().flatten() {
+            head.extend_from_slice(&x);
+        }
+        self.write(head);
+        self.tail = Some(Tail { f: old, open: self.pes_pids.clone(), packets: 0 });
+    }
+
+    /// The old x265 file has all its data: let ffmpeg finish it in the background.
+    fn finish_tail(&mut self) {
+        if let Some(t) = self.tail.take() {
+            let (p, hz) = (t.f.path.clone(), t.f.audio_hz);
+            let h = std::thread::spawn(move || t.f.pipe.finish());
+            self.finishing.push((p, hz, h));
+        }
+    }
+
     fn waiting_for_idr(&self) -> bool {
         self.gate.as_ref().map(|g| g.waiting_for_idr()).unwrap_or(false) && self.cur.is_none()
     }
@@ -198,6 +413,14 @@ impl Output {
     fn close(&mut self) {
         if let Some(g) = self.gate.take() {
             self.skipped.push((g.dropped, g.skipped_frames));
+        }
+        self.finish_tail();
+        for (p, hz, h) in self.finishing.drain(..) {
+            if !h.is_finished() {
+                eprintln!("mirrorctl: waiting for x265 to finish {} ...", p.display());
+            }
+            let st = h.join().unwrap_or_else(|_| Err("ffmpeg writer thread panicked".into()));
+            self.done.push((p, hz, st));
         }
         if let Some(f) = self.cur.take() {
             let (p, hz) = (f.path.clone(), f.audio_hz);
@@ -331,6 +554,13 @@ fn check_outputs(o: &Options) -> Result<(), i32> {
     if let Some((fin, _)) = &o.later {
         must_not_exist.push(fin);
     }
+    // the files an automatic x265 -> copy switch would write
+    let parts: Vec<PathBuf> = match (&o.auto, &o.out) {
+        (Some(_), Some(out)) => vec![tagged_path(out, "part1"), tagged_path(out, "part2.src"),
+                                     tagged_path(out, "part2")],
+        _ => Vec::new(),
+    };
+    must_not_exist.extend(parts.iter().map(|p| p.as_path()));
     if !o.ff.overwrite {
         for p in must_not_exist {
             if p.exists() {
@@ -354,11 +584,10 @@ fn check_outputs(o: &Options) -> Result<(), i32> {
     Ok(())
 }
 
-/// --later: a script that transcodes each copy recording with `mirrorctl transcode`.
-fn write_later_script(files: &[PathBuf], fin: &Path, x: &X265) -> Result<PathBuf, String> {
+/// A script of `mirrorctl` commands (sh, or cmd on Windows), each line's words unquoted.
+fn write_script(script: &Path, what: &str, lines: &[Vec<String>]) -> Result<(), String> {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "mirrorctl".into());
-    let script = fin.with_extension(if cfg!(windows) { "transcode.cmd" } else { "transcode.sh" });
     let q = |s: &str| -> String {
         if cfg!(windows) {
             format!("\"{}\"", s)
@@ -367,23 +596,79 @@ fn write_later_script(files: &[PathBuf], fin: &Path, x: &X265) -> Result<PathBuf
         }
     };
     let mut text = if cfg!(windows) {
-        String::from("@echo off\r\nrem mirrorctl record --later: transcode the copy recording(s) with x265\r\n")
+        format!("@echo off\r\nrem {}\r\n", what)
     } else {
-        String::from("#!/bin/sh\n# mirrorctl record --later: transcode the copy recording(s) with x265\nset -e\n")
+        format!("#!/bin/sh\n# {}\nset -e\n", what)
     };
-    for (k, f) in files.iter().enumerate() {
-        let target = segment_path(fin, k as u32 + 1);
-        let mut line = vec![q(&exe), "transcode".into(), q(&f.to_string_lossy()), q(&target.to_string_lossy())];
-        line.extend(x.cli_args().iter().map(|a| q(a)));
-        text.push_str(&line.join(" "));
+    for l in lines {
+        let mut words = vec![q(&exe)];
+        // file arguments absolute, so the script runs from anywhere
+        let l: Vec<String> = l.iter().map(|w| {
+            let p = Path::new(w);
+            if w.ends_with(".mkv") && p.is_relative() {
+                std::env::current_dir().map(|d| d.join(p).to_string_lossy().into_owned()).unwrap_or_else(|_| w.clone())
+            } else {
+                w.clone()
+            }
+        }).collect();
+        words.extend(l.iter().map(|a| q(a)));
+        text.push_str(&words.join(" "));
         text.push_str(if cfg!(windows) { " || exit /b 1\r\n" } else { "\n" });
     }
-    std::fs::write(&script, text).map_err(|e| format!("{}: {}", script.display(), e))?;
+    std::fs::write(script, text).map_err(|e| format!("{}: {}", script.display(), e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
+        let _ = std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755));
     }
+    Ok(())
+}
+
+fn script_name(fin: &Path, kind: &str) -> PathBuf {
+    fin.with_extension(format!("{}.{}", kind, if cfg!(windows) { "cmd" } else { "sh" }))
+}
+
+/// --later: a script that transcodes each copy recording with `mirrorctl transcode`.
+fn write_later_script(files: &[PathBuf], fin: &Path, x: &X265) -> Result<PathBuf, String> {
+    let script = script_name(fin, "transcode");
+    let lines: Vec<Vec<String>> = files.iter().enumerate().map(|(k, f)| {
+        let target = segment_path(fin, k as u32 + 1);
+        let mut l = vec!["transcode".to_string(), f.to_string_lossy().into_owned(), target.to_string_lossy().into_owned()];
+        l.extend(x.cli_args());
+        l
+    }).collect();
+    write_script(&script, "mirrorctl record --later: transcode the copy recording(s) with x265", &lines)?;
+    Ok(script)
+}
+
+/// After x265 -> copy switches: transcode each copy part with the same x265 settings and
+/// join it onto its x265 part (`mirrorctl join`, timestamps continuous); later files of the
+/// recording that were written as copy (audio rate changes) are transcoded on their own.
+fn write_join_script(sws: &[Switch], written: &[PathBuf], x: &X265) -> Result<PathBuf, String> {
+    let mut lines: Vec<Vec<String>> = Vec::new();
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    for sw in sws {
+        let p2 = tagged_path(&sw.fin, "part2");
+        let mut l = vec!["transcode".to_string(), s(&sw.part2), s(&p2)];
+        l.extend(x.cli_args());
+        lines.push(l);
+        lines.push(vec!["join".into(), s(&sw.part1), s(&p2), s(&sw.fin), "--gap-90k".into(), sw.gap_90k.to_string()]);
+    }
+    for f in written {
+        let is_part = sws.iter().any(|sw| &sw.part1 == f || &sw.part2 == f);
+        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if !is_part && name.ends_with(&format!(".src.{}", f.extension().map(|e| e.to_string_lossy()).unwrap_or_default())) {
+            let ext = f.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+            let fin = f.with_file_name(format!("{}.{}", &name[..name.len() - ext.len() - 5], ext));
+            let mut l = vec!["transcode".to_string(), s(f), s(&fin)];
+            l.extend(x.cli_args());
+            lines.push(l);
+        }
+    }
+    let script = script_name(&sws[0].fin, "join");
+    write_script(&script, "mirrorctl record: x265 fell behind and switched to copy; transcode the copy \
+                           part(s) and join them onto the x265 part(s). Delete the .part* files once \
+                           the result is checked.", &lines)?;
     Ok(script)
 }
 
@@ -497,8 +782,7 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
     let mut sk = Sinks {
         tail: PesTail::default(),
         seg: Segmenter::default(),
-        out: Output { opts: o.ff.clone(), base: o.out.clone(), cur: None, gate: None, hz: 0,
-                      done: Vec::new(), n: 0, failed: false, video: None, skipped: Vec::new() },
+        out: Output::new(o.ff.clone(), o.out.clone(), o.auto.clone()),
         view: o.view.clone().map(|player| View { player, pipe: None, started: false, closed: false,
                                                  dropped_bytes: 0 }),
         ev: Vec::new(),
@@ -641,8 +925,7 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
                 warned_backlog = bl;
                 eprintln!("mirrorctl: ffmpeg is slower than the stream: {} MB queued in memory{}",
                           bl >> 20,
-                          if x265 { " (x265 can't keep up on this PC: use a faster --preset, or --later to \
-                                     record a copy now and transcode afterwards)" } else { "" });
+                          if x265 && !sk.out.switched { " (x265 can't keep up on this PC)" } else { "" });
             }
             if bl > o.max_backlog && stopping.is_none() {
                 too_slow = true;
@@ -764,6 +1047,15 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
     max_backlog = max_backlog.max(sk.out.backlog());
     let waited_for_idr = sk.out.waiting_for_idr();
     sk.out.close();
+    // x265 -> copy switches: the x265 part becomes OUT.part1.mkv (the join writes OUT.mkv)
+    for sw in sk.out.switches.clone() {
+        for d in sk.out.done.iter_mut().filter(|d| d.0 == sw.fin) {
+            match std::fs::rename(&sw.fin, &sw.part1) {
+                Ok(()) => d.0 = sw.part1.clone(),
+                Err(e) => eprintln!("mirrorctl: renaming {} to {}: {}", sw.fin.display(), sw.part1.display(), e),
+            }
+        }
+    }
     if let Some(v) = &mut sk.view {
         v.finish();
     }
@@ -839,11 +1131,13 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
     for (p, hz, st) in &out.done {
         match st {
             Ok(s) if s.success() => {
+                let copy_part = out.switches.iter().any(|sw| &sw.part2 == p)
+                    || p.to_string_lossy().contains(".src.");
                 println!("wrote {} ({}FLAC, {} Hz)", p.display(),
                          match (&out.video, &o.ff.video) {
                              (None, _) => "",
-                             (Some(_), Video::Copy) => "H.264 copy, ",
-                             (Some(_), Video::X265(_)) => "HEVC, ",
+                             (Some(_), Video::X265(_)) if !copy_part => "HEVC, ",
+                             (Some(_), _) => "H.264 copy, ",
                          }, hz);
                 written.push(p.clone());
             }
@@ -859,6 +1153,22 @@ pub fn run(ctl: &Ctl, o: &Options) -> i32 {
     }
     if let Some(p) = &o.ts_out {
         println!("wrote {} (raw TS)", p.display());
+    }
+    if let (Video::X265(x), false) = (&o.ff.video, out.switches.is_empty()) {
+        match write_join_script(&out.switches, &written, x) {
+            Ok(script) => {
+                for sw in &out.switches {
+                    println!("x265 could not keep up: {} has the first {} frames (x265), {} the rest (H.264 copy, \
+                              from an IDR)", sw.part1.display(), sw.frames_x265, sw.part2.display());
+                }
+                println!("wrote {}: run it to transcode the copy part(s) with the same x265 settings and \
+                          join them into {}", script.display(), out.switches[0].fin.display());
+            }
+            Err(e) => {
+                ok = false;
+                println!("could not write the join script: {}", e);
+            }
+        }
     }
     if let (Some((fin, x)), false) = (&o.later, written.is_empty()) {
         match write_later_script(&written, fin, x) {
@@ -893,6 +1203,13 @@ mod tests {
         let mut p = vec![0x47, 0x01, 0x01, 0x10 | cc];
         p.resize(PKT, 0xAA);
         p
+    }
+
+    #[test]
+    fn part_names() {
+        assert_eq!(tagged_path(Path::new("/x/rec.mkv"), "part1"), PathBuf::from("/x/rec.part1.mkv"));
+        assert_eq!(tagged_path(Path::new("/x/rec-2.mkv"), "part2.src"), PathBuf::from("/x/rec-2.part2.src.mkv"));
+        assert_eq!(tagged_path(Path::new("rec"), "src"), PathBuf::from("rec.src.mkv"));
     }
 
     #[test]

@@ -78,9 +78,51 @@ fn x265_options(a: &cli::Args) -> Result<X265, String> {
 
 /// --later: rec.mkv is recorded as rec.src.mkv; the script transcodes it to rec.mkv.
 fn later_source_path(fin: &Path) -> PathBuf {
-    let stem = fin.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = fin.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mkv".into());
-    fin.with_file_name(format!("{}.src.{}", stem, ext))
+    record::tagged_path(fin, "src")
+}
+
+/// `mirrorctl join A.mkv B.mkv OUT.mkv --gap-90k N`: B after A in one file (stream copy),
+/// B's first video frame N/90000 s after A's (the board's PTS gap), colour tags from A.
+fn join(a: &cli::Args) -> Result<i32, String> {
+    if a.positional.len() != 3 {
+        return Err("join: give A.mkv B.mkv OUT.mkv --gap-90k N".into());
+    }
+    let gap: u64 = a.get("--gap-90k").ok_or("join: --gap-90k N is needed (from the record summary/script)")?
+        .parse().map_err(|_| "--gap-90k: a number".to_string())?;
+    let (pa, pb, out) = (Path::new(&a.positional[0]), Path::new(&a.positional[1]), Path::new(&a.positional[2]));
+    let bin = a.get("--ffmpeg").unwrap_or("ffmpeg").to_string();
+    let probe = ffmpeg::ffprobe_for(&bin);
+    let sa = ffmpeg::probe_starts(&probe, pa)?;
+    let sb = ffmpeg::probe_starts(&probe, pb)?;
+    let colour = ffmpeg::probe_colour(&probe, pa).unwrap_or_default();
+    let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let list = ffmpeg::concat_list(&abs(pa), &abs(pb), sa, sb, gap as f64 / 90000.0);
+    let lpath = record::tagged_path(out, "concat").with_extension("txt");
+    std::fs::write(&lpath, &list).map_err(|e| format!("{}: {}", lpath.display(), e))?;
+    let get = |k: &str, d: &str| colour.iter().find(|c| c.0 == k).map(|c| c.1.clone())
+        .filter(|v| !v.is_empty() && v != "unknown").unwrap_or_else(|| d.into());
+    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-loglevel",
+                                 a.get("--ffmpeg-loglevel").unwrap_or("warning"),
+                                 "-f", "concat", "-safe", "0", "-i"].iter().map(|s| s.to_string()).collect();
+    args.push(lpath.to_string_lossy().into_owned());
+    args.extend(["-map", "0", "-c", "copy"].map(String::from));
+    args.extend(["-color_range".into(), get("color_range", "pc"), "-color_primaries".into(), get("color_primaries", "bt709"),
+                 "-color_trc".into(), get("color_transfer", "bt709"), "-colorspace".into(), get("color_space", "bt709")]);
+    args.extend(["-f".into(), "matroska".into(), if a.flag("--force") { "-y" } else { "-n" }.into(),
+                 out.to_string_lossy().into_owned()]);
+    if !a.flag("--quiet") {
+        eprintln!("mirrorctl: {} {}\n{}", bin, args.join(" "), list.trim_end());
+    }
+    let st = std::process::Command::new(&bin).args(&args).status()
+        .map_err(|e| format!("cannot run '{}': {}", bin, e))?;
+    let _ = std::fs::remove_file(&lpath);
+    if st.success() {
+        println!("wrote {} ({} + {})", out.display(), pa.display(), pb.display());
+        Ok(0)
+    } else {
+        println!("ffmpeg FAILED for {} ({})", out.display(), st);
+        Ok(1)
+    }
 }
 
 /// `mirrorctl transcode IN OUT`: no board involved.
@@ -157,6 +199,9 @@ fn real_main() -> Result<i32, String> {
     };
     if cmd == "transcode" {
         return transcode(&a);
+    }
+    if cmd == "join" {
+        return join(&a);
     }
     let ctl = ctl::Ctl::new(board, bind, timeout, retries)?;
     let expect_args = |n: usize| -> Result<(), String> {
@@ -279,7 +324,17 @@ fn real_main() -> Result<i32, String> {
             } else {
                 None
             };
+            let auto = match (&ff_video, view_only) {
+                (Video::X265(_), false) => Some(record::AutoSwitch {
+                    backlog: a.num("--switch-backlog-mb", 64usize)? << 20,
+                    after_frames: a.get("--test-switch-after-frames").map(|v| v.parse())
+                        .transpose().map_err(|_| "--test-switch-after-frames: a number".to_string())?,
+                    split_anywhere: a.flag("--test-split-anywhere"),
+                }),
+                _ => None,
+            };
             let o = record::Options {
+                auto,
                 out,
                 later,
                 view,
