@@ -40,7 +40,8 @@ module cap_audio #(
     parameter [31:0]  BASE_RST  = 32'h0A00_0000,
     parameter [31:0]  SIZE_RST  = 32'h0010_0000,
     parameter [15:0]  VERSION   = 16'd1,
-    parameter integer STATS     = 1              // 0: DROP_RING..IN_WORDS (0x34-0x4C) read 0
+    parameter integer STATS     = 1,             // 0: DROP_RING..IN_WORDS (0x34-0x4C) read 0
+    parameter integer EXT_ST    = 0              // 1: ext_st at 0x58-0x64 (bring-up status)
 ) (
     input  wire        aclk,
     input  wire        aresetn,
@@ -75,7 +76,11 @@ module cap_audio #(
     input  wire        hp_bvalid,
     output wire        hp_bready,
     output wire        irq,
-    input  wire [32:0] pts_now       // current 90 kHz PTS in aclk (pts_sync'd; 0 if none)
+    input  wire [32:0] pts_now,      // current 90 kHz PTS in aclk (pts_sync'd; 0 if none)
+    // EXT_ST: four status words from other clock domains (rtl/hdmi/hdmi_gp0_status.v), each
+    // bit a slow level, synchronised here bit by bit; ext_clr toggles on a write to 0x58
+    input  wire [127:0] ext_st,
+    output wire        ext_clr
 );
     localparam integer MAXW  = BLK + 1;          // words in a maximum-size block
     localparam [31:0]  NEED  = (MAXW + 2) * 8;   // room needed at a header (2 words margin)
@@ -403,6 +408,26 @@ module cap_audio #(
         if (r_rd && r_raddr == 6'h14)
             pts_hi <= pts_now[32];
 
+    // ------------------------------------------------------------------ bring-up status words
+    // (EXT_ST; HDMI_ST 0x58, HDMI_MODE 0x5C, HDMI_TOTAL 0x60, HDMI_CLK 0x64). Two flops per
+    // bit; the source's constant bits cost nothing after synthesis.
+    wire [127:0] xst;
+    generate if (EXT_ST) begin : xs
+        reg [127:0] x1 = 128'd0, x2 = 128'd0;
+        reg         ctog = 1'b0;
+        always @(posedge aclk) begin
+            x1 <= ext_st;
+            x2 <= x1;
+            if (r_wr && r_waddr == 6'h16)
+                ctog <= ~ctog;
+        end
+        assign xst     = x2;
+        assign ext_clr = ctog;
+    end else begin : noxs
+        assign xst     = 128'd0;
+        assign ext_clr = 1'b0;
+    end endgenerate
+
     // ------------------------------------------------------------------ register reads
     always @(*) begin
         case (r_raddr)
@@ -429,6 +454,10 @@ module cap_audio #(
             6'h13: r_rdata = STATS ? c_in : 32'd0;
             6'h14: r_rdata = pts_now[31:0];
             6'h15: r_rdata = {31'd0, pts_hi};
+            6'h16: r_rdata = xst[31:0];
+            6'h17: r_rdata = xst[63:32];
+            6'h18: r_rdata = xst[95:64];
+            6'h19: r_rdata = xst[127:96];
             default: r_rdata = 32'd0;
         endcase
     end

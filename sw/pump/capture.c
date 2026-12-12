@@ -292,5 +292,22 @@ unsigned capture_status(char *buf, unsigned cap)
 		                 (unsigned)cap_stats.blocks, (unsigned)cap_stats.hdr_mismatch,
 		                 (unsigned)cap_stats.bad_index, (unsigned)cap_stats.pl_dropped_blocks,
 		                 (unsigned)cap_stats.axi_err_blocks, clk_valid);
+#ifndef PUMP_HOST
+	/* HDMI bring-up status words (mode A build; layout 0 = not in this design) */
+	if (src == CAP_SRC_PL && n > 0 && (unsigned)n < cap) {
+		uint32_t st = capr(CAP_HDMI_ST);
+		if (CAP_HST_LAYOUT(st)) {
+			uint32_t m = capr(CAP_HDMI_MODE), t = capr(CAP_HDMI_TOTAL);
+			int k = fmt_snprintf(buf + n, cap - (unsigned)n,
+			                     " hdmi_st=%06x hdmi_mode=%ux%u hdmi_total=%ux%u hdmi_khz=%u",
+			                     (unsigned)(st & 0xFFFFFFu), (unsigned)(m & 0x1FFFu),
+			                     (unsigned)((m >> 16) & 0xFFFu), (unsigned)(t & 0x1FFFu),
+			                     (unsigned)((t >> 16) & 0xFFFu),
+			                     (unsigned)(capr(CAP_HDMI_CLK) & 0x3FFFFu));
+			if (k > 0)
+				n += k;
+		}
+	}
+#endif
 	return n < 0 ? 0 : (unsigned)n < cap ? (unsigned)n : cap - 1;
 }

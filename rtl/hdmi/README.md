@@ -27,6 +27,7 @@ yosys reads with `-sv`). Xilinx primitives only in `xil/`.
 | `edid_proxy.v` | EDID proxy (Phase 3 option; in `hdmi_passthrough_top` via `EDID_PROXY = 1`): reads the monitor's EDID on HDMI OUT's DDC, filters it to what the design supports, serves it through `edid_i2c`; falls back to `edid.hex` (see below) |
 | `ddc_master.v` | I2C master for `edid_proxy`: START/STOP/byte commands, 100 kHz standard mode, clock stretching, stretch timeout |
 | `frame_crc.v` | Capture-tap consumer: CRC-32 of each frame's pixels, islands per frame |
+| `hdmi_gp0_status.v` | Bring-up status words for builds without the JTAG chains (`hdmi_rx_board` `STATUS_GP0`): lock, mode and error flags, read through the capture engine's GP0 registers (docs/capture-interface.md "HDMI_ST") |
 | `hdmi_island_dec.v` | Phase 4 capture-tap consumer: data-island decoder = `hdmi_pkt_ecc` + `hdmi_pkt_parse` |
 | `hdmi_pkt_ecc.v` | Packet framing (32 characters; ch0 bit 3 start marker required on an island's first character, optional on later packets; framing errors = genuine violations) and BCH(32,24)/(64,56) correction: one bit corrected, two detected; counters |
 | `hdmi_pkt_parse.v` | Audio Sample Packets (2-ch: L/R 24-bit + B/V/U/C/parity flags, channel status blocks), ACR (N, CTS, fs from `ref_khz`), AVI / Audio InfoFrames (bytes + checksum), null/other counters |

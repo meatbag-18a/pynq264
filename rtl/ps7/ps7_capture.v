@@ -5,17 +5,22 @@
 // read side runs on it). Register map: docs/capture-interface.md, sw/pump/capture_regs.h.
 // DEBUG = 0 (mode A): no Gate A registers (the whole GP0 window goes to the capture
 // engine, which aliases every 256 bytes) and no capture statistics (cap_audio STATS = 0).
+// STATUS = 1: the bring-up status words `st` (rtl/hdmi/hdmi_gp0_status.v) read at the capture
+// engine's 0x58-0x64 (cap_audio EXT_ST); a write to 0x58 toggles st_clr.
 `default_nettype none
 module ps7_capture #(
     parameter [31:0] VERSION = 32'h0000_0003,
-    parameter integer DEBUG  = 1
+    parameter integer DEBUG  = 1,
+    parameter integer STATUS = 0
 ) (
     output wire        aclk,
     input  wire        s_valid,
     input  wire [63:0] s_data,
     output wire        s_ready,
     input  wire [32:0] pts_gray,     // hdmi_audio's 90 kHz PTS (sysclk), Gray code
-    input  wire [3:0]  btn
+    input  wire [3:0]  btn,
+    input  wire [127:0] st,          // STATUS: slow levels from any clock
+    output wire        st_clr
 );
     wire        aresetn;
     wire [11:0] awid, arid, bid, rid;
@@ -81,7 +86,7 @@ module ps7_capture #(
         assign a_rdata[31:0] = 32'd0;  assign a_rresp[1:0] = 2'd0;
     end endgenerate
 
-    cap_audio #(.STATS(DEBUG)) cap (.aclk(aclk), .aresetn(aresetn),
+    cap_audio #(.STATS(DEBUG), .EXT_ST(STATUS)) cap (.aclk(aclk), .aresetn(aresetn),
         .awid(a_awid), .awaddr(a_awaddr), .awlen(a_awlen), .awvalid(a_awvalid[1]), .awready(a_awready[1]),
         .wdata(a_wdata), .wstrb(a_wstrb), .wlast(a_wlast), .wvalid(a_wvalid[1]), .wready(a_wready[1]),
         .bid(a_bid[23:12]), .bresp(a_bresp[3:2]), .bvalid(a_bvalid[1]), .bready(a_bready[1]),
@@ -92,6 +97,7 @@ module ps7_capture #(
         .hp_awaddr(hp_awaddr), .hp_awlen(hp_awlen), .hp_awcache(hp_awcache), .hp_awprot(hp_awprot),
         .hp_awvalid(hp_awvalid), .hp_awready(hp_awready), .hp_wdata(hp_wdata), .hp_wstrb(hp_wstrb),
         .hp_wlast(hp_wlast), .hp_wvalid(hp_wvalid), .hp_wready(hp_wready), .hp_bresp(hp_bresp),
-        .hp_bvalid(hp_bvalid), .hp_bready(hp_bready), .irq(irq), .pts_now(pts_now));
+        .hp_bvalid(hp_bvalid), .hp_bready(hp_bready), .irq(irq), .pts_now(pts_now),
+        .ext_st(st), .ext_clr(st_clr));
 endmodule
 `default_nettype wire

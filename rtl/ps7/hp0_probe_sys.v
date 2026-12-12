@@ -117,7 +117,7 @@ module hp0_probe_sys #(
         .hp_awvalid(c_awvalid), .hp_awready(hp_awready & sel_cap),
         .hp_wdata(c_wdata), .hp_wstrb(c_wstrb), .hp_wlast(c_wlast), .hp_wvalid(c_wvalid),
         .hp_wready(hp_wready & sel_cap), .hp_bresp(hp_bresp), .hp_bvalid(hp_bvalid & sel_cap),
-        .hp_bready(c_bready), .irq(irq), .pts_now(33'd0));
+        .hp_bready(c_bready), .irq(irq), .pts_now(33'd0), .ext_st(128'd0), .ext_clr());
     cap_testsrc ts (.clk(aclk), .en(ts_en), .rate(ts_rate), .blk(ts_blk), .pts_step(ts_pts_step),
         .m_valid(s_valid), .m_data(s_data), .m_ready(s_ready), .words(ts_words), .stalls(ts_stalls));
 

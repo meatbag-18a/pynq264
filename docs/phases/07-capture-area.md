@@ -146,6 +146,13 @@ Prototype diffs: `build/cap_area/p4_hdmi.diff`, `p4_ps7.diff`; benches in
 4. If still short: iii1 (static EDID or pump-side filter) is the biggest remaining single
    item.
 
+## 5a. iii5 decided: GP0 status words (closure plan A5)
+
+Four status words in the capture engine's register block (`STATUS_GP0`, 0x43C00058-64:
+lock flags, lanes, mode, TMDS kHz, error flags), not a reduced JTAG chain. Measured
++39 LUT, +181 FF (yosys, capture engine with and without). Reasons and how to read
+them: docs/phases/07-results.md "A5", docs/capture-interface.md "HDMI_ST".
+
 ## 6. Implemented (production RTL)
 
 Adopted: i1–i5 behind `DEBUG`, ii1 + ii3 in `rx_lane_align`, the `msys`/`mcore` merge.

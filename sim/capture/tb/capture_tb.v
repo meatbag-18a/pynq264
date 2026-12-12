@@ -3,6 +3,8 @@
 // hdmi_audio #(.CAPTURE_OUT(1)) (decoder -> audio FIFO, read side on aclk) -> cap_audio
 // (GP0 register slave and S_AXI_HP0 write master as ports for the cocotb models).
 // Derived from sim/hdmi/tb/audio_tb.v.
+// With the bring-up status words (hdmi_gp0_status -> cap_audio EXT_ST), wired as in
+// hdmi_rx_board #(.STATUS_GP0(1)); the flags the bench has no source for are constants.
 module capture_tb (
 	input  wire         clk_x1,
 	input  wire         clk_x5,
@@ -56,13 +58,25 @@ module capture_tb (
 	wire [9:0]  s0, s1, s2;
 	wire        tap_isl, tap_isl_start;
 	wire [11:0] tap_nib;
+	wire        tap_hdmi, err_any, h_pol, v_pol, interlaced;
+	wire [2:0]  lane_locked;
+	wire [12:0] h_total, h_active;
+	wire [11:0] v_total, v_active;
 	hdmi_rx_core #(.WIN_LOG2(8), .MIN_TOK(16)) core (.clk(clk_x1), .rst(rrst), .rescan(1'b0), .clr(1'b0),
 		.raw0(raw[0]), .raw1(raw[1]), .raw2(raw[2]), .dly_ld(ld), .dly_tap(tap),
 		.s0(s0), .s1(s1), .s2(s2), .s_valid(s_valid),
 		.tap_de(), .tap_hsync(), .tap_vsync(), .tap_rgb(), .tap_isl(tap_isl), .tap_isl_start(tap_isl_start),
-		.tap_isl_nib(tap_nib), .tap_hdmi(), .lane_locked(), .eye_len(), .eye_start(), .offsets(), .scans(),
-		.delays(), .relocks(), .err_invalid(), .err_disp(),
-		.h_total(), .h_active(), .v_total(), .v_active(), .h_pol(), .v_pol(), .interlaced(), .frames());
+		.tap_isl_nib(tap_nib), .tap_hdmi(tap_hdmi), .lane_locked(lane_locked), .eye_len(), .eye_start(),
+		.offsets(), .scans(), .delays(), .relocks(), .err_invalid(), .err_disp(), .err_any(err_any),
+		.h_total(h_total), .h_active(h_active), .v_total(v_total), .v_active(v_active), .h_pol(h_pol),
+		.v_pol(v_pol), .interlaced(interlaced), .frames());
+	wire [127:0] st;
+	wire         st_clr;
+	hdmi_gp0_status gs (.clk_px(clk_x1), .rst_px(rrst), .clr_px(1'b0), .clr_tog(st_clr),
+		.err_any(err_any), .err_last(1'b0), .flags({interlaced, 2'b00, tap_hdmi, s_valid, 3'b111}),
+		.lane_locked(lane_locked), .v_pol(v_pol), .h_pol(h_pol), .rx_cls(2'd2), .drp_error(1'b0),
+		.core_locked(1'b1), .h_active(h_active), .h_total(h_total), .v_active(v_active),
+		.v_total(v_total), .rx_khz(rx_khz[17:0]), .st(st));
 	wire [9:0] t0, t1, t2;
 	hdmi_repeater rep (.clk(clk_x1), .valid(s_valid), .s0(s0), .s1(s1), .s2(s2), .q0(t0), .q1(t1), .q2(t2));
 
@@ -75,7 +89,7 @@ module capture_tb (
 		.tck(1'b0), .jsel(1'b0), .jcapture(1'b0), .jshift(1'b0), .jupdate(1'b0), .jtdi(1'b0), .jtdo(),
 		.aud_seen(), .clk_rd(aclk), .m_valid_o(c_valid), .m_data_o(c_data), .m_ready_i(c_ready), .pts_gray_o(c_pts_gray));
 	pts_sync ptsy (.clk(aclk), .gray(c_pts_gray), .pts(pts_now));
-	cap_audio cap (.aclk(aclk), .aresetn(aresetn),
+	cap_audio #(.EXT_ST(1)) cap (.aclk(aclk), .aresetn(aresetn),
 		.awid(awid), .awaddr(awaddr), .awlen(awlen), .awvalid(awvalid), .awready(awready),
 		.wdata(wdata), .wstrb(wstrb), .wlast(wlast), .wvalid(wvalid), .wready(wready),
 		.bid(bid), .bresp(bresp), .bvalid(bvalid), .bready(bready),
@@ -85,5 +99,6 @@ module capture_tb (
 		.hp_awaddr(hp_awaddr), .hp_awlen(hp_awlen), .hp_awcache(hp_awcache), .hp_awprot(hp_awprot),
 		.hp_awvalid(hp_awvalid), .hp_awready(hp_awready), .hp_wdata(hp_wdata), .hp_wstrb(hp_wstrb),
 		.hp_wlast(hp_wlast), .hp_wvalid(hp_wvalid), .hp_wready(hp_wready), .hp_bresp(hp_bresp),
-		.hp_bvalid(hp_bvalid), .hp_bready(hp_bready), .irq(irq), .pts_now(pts_now));
+		.hp_bvalid(hp_bvalid), .hp_bready(hp_bready), .irq(irq), .pts_now(pts_now),
+		.ext_st(st), .ext_clr(st_clr));
 endmodule

@@ -29,6 +29,9 @@ CAP = rtl("cap_audio.v", "cap_fifo.v", "axi_regif.v")
 BENCHES = {
     "cap_audio": ("cap_audio", CAP, "test_cap_audio", {}),
     "cap_audio_idx16": ("cap_audio", CAP, "test_cap_audio", {"IDX_AW": 4}),
+    # bring-up status words (EXT_ST): read back through the synchronisers; absent with EXT_ST = 0
+    "cap_status": ("cap_audio", CAP, "test_cap_status", {"EXT_ST": 1}),
+    "cap_status_off": ("cap_audio", CAP, "test_cap_status", {"EXT_ST": 0}),
     "hp0_probe": ("hp0_probe_sys", CAP + rtl("hp0_probe_sys.v", "hp0_probe.v", "cap_testsrc.v", "gp0_split.v",
                                              "ps7_regs.v"), "test_hp0_probe", {}),
     "capture_e2e": ("capture_tb", CAP + [HDMI / n for n in (
@@ -36,7 +39,7 @@ BENCHES = {
         "tmds_classify.v", "rx_lane_align.v", "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v", "hdmi_rx_core.v",
         "hdmi_repeater.v", "hdmi_island_dec.v", "hdmi_pkt_ecc.v", "hdmi_pkt_parse.v", "hdmi_audio.v", "aud_cdc.v",
         "aud_fifo.v", "aud_capture.v", "aud_jtag.v", "pts90k.v", "pts_sync.v", "cdc_hold.v", "sync_bits.v",
-        "xil/xil_ff_rep.v", "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")]
+        "hdmi_gp0_status.v", "xil/xil_ff_rep.v", "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")]
         + [HERE / "tb/capture_tb.v", HSIM / "tb/serial_line.v"] + sorted((HSIM / "models").glob("*.v")),
         "test_capture_e2e", {}),
 }

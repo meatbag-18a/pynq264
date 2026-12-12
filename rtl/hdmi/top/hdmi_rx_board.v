@@ -32,10 +32,16 @@
 //   capture statistics and no Gate A registers (ps7_capture DEBUG). The LEDs and BTN0-2
 //   stay; LED3's error blink then comes from a per-clock invalid-symbol flag. The repeater,
 //   audio, EDID proxy and capture engine are the same in both. docs/capture-interface.md.
+// STATUS_GP0 = 1 (with CAPTURE; mode A turns it on): lock, mode and error flags as four
+//   words in the capture engine's GP0 registers (0x43C00058-64; rtl/hdmi/hdmi_gp0_status.v,
+//   docs/capture-interface.md), the bring-up status of a DEBUG = 0 build. Read-only taps of
+//   status signals, synchronised into FCLK0; independent of DEBUG.
 // MSYS_CORE = 1: msys runs at VCO 1075 MHz (125 MHz x 43 / 5): CLKOUT0 / 5.375 = 200.0 MHz
 //   for the IDELAYCTRL (its only load; 200 +- 10 MHz), CLKOUT1 / 15 = 71.67 MHz on clk_core
 //   (BUFG) for mode A's encoder core, so the core needs no MMCM of its own. MSYS_CORE = 0:
 //   VCO 1000 MHz, / 5 = 200 MHz, clk_core = 0.
+// ps_clk: the PS's FCLK0 (CAPTURE, else 0), the capture engine's clock, for mode A's
+//   register block and input-frame writer.
 // vid_*: the capture tap's decoded video and the mode detector, in the recovered clock
 //   (vid_clk), for mode A's colour converter; unused (pruned) in the bring-up tops.
 module hdmi_rx_board #(
@@ -46,6 +52,7 @@ module hdmi_rx_board #(
 	parameter integer INIT_CLASS  = 0,     // RX MMCM class in the bitstream (rx_clock_ctrl)
 	parameter integer DEBUG       = 1,     // JTAG status chains and statistics (see above)
 	parameter integer MSYS_CORE   = 0,     // msys also makes clk_core (see above)
+	parameter integer STATUS_GP0  = 0,     // bring-up status words on GP0 (see above)
 	// source HPD sequencing (rtl/hdmi/hpd_seq.vh), sysclk cycles; defaults = the Phase 4 behaviour
 	parameter integer HPD_CFG_LOW = 125000000,        // low after configuration (1 s)
 	parameter integer HPD_DROP    = 25000000,         // BTN2 / sink change / replug drop (200 ms)
@@ -69,6 +76,7 @@ module hdmi_rx_board #(
 	// mode A
 	output wire        clk_core,         // MSYS_CORE: 71.67 MHz (BUFG), else 0
 	output wire        clk_core_locked,  // msys locked
+	output wire        ps_clk,           // FCLK0 (CAPTURE), else 0
 	output wire        vid_clk,          // recovered pixel clock
 	output wire        vid_rst,          // its reset
 	output wire [27:0] vid_tap,          // {de, hsync, vsync, hdmi, rgb[23:0]}
@@ -202,6 +210,10 @@ module hdmi_rx_board #(
 		assign islands = 16'd0;
 	end endgenerate
 
+	// bring-up status words for the capture engine's registers (STATUS_GP0; built at the end)
+	wire [127:0] gp0_st;
+	wire         gp0_st_clr;
+
 	// ---------------- Phase 4 audio (capture-tap consumer, own JTAG chain)
 	generate if (AUDIO) begin : aud
 		wire tck, jsel, jcap, jsh, jupd, jtdi, jtdo;
@@ -220,12 +232,18 @@ module hdmi_rx_board #(
 			.jshift(jsh), .jupdate(jupd), .jtdi(jtdi), .jtdo(jtdo), .aud_seen(),
 			.clk_rd(c_clk), .m_valid_o(c_valid), .m_data_o(c_data), .m_ready_i(c_ready), .pts_gray_o(c_pts_gray));
 		if (CAPTURE) begin : cap
-			ps7_capture #(.DEBUG(DEBUG)) pc (.aclk(c_clk), .s_valid(c_valid), .s_data(c_data), .s_ready(c_ready),
-				.pts_gray(c_pts_gray), .btn(btn));
+			ps7_capture #(.DEBUG(DEBUG), .STATUS(STATUS_GP0)) pc (.aclk(c_clk), .s_valid(c_valid),
+				.s_data(c_data), .s_ready(c_ready), .pts_gray(c_pts_gray), .btn(btn),
+				.st(gp0_st), .st_clr(gp0_st_clr));
 		end else begin : nocap
 			assign c_clk   = 1'b0;
 			assign c_ready = 1'b0;
+			assign gp0_st_clr = 1'b0;
 		end
+		assign ps_clk = c_clk;
+	end else begin : noaud
+		assign gp0_st_clr = 1'b0;
+		assign ps_clk = 1'b0;
 	end endgenerate
 
 	// ---------------- transmit
@@ -321,6 +339,17 @@ module hdmi_rx_board #(
 			err_seen <= 1'b0;
 		end
 	end
+	// ---------------- bring-up status words (STATUS_GP0)
+	generate if (STATUS_GP0) begin : gst
+		hdmi_gp0_status gs (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .clr_tog(gp0_st_clr),
+			.err_any(err_any), .err_last(err_last), .flags(flags), .lane_locked(lane_locked),
+			.v_pol(v_pol), .h_pol(h_pol), .rx_cls(rx_cls), .drp_error(drp_error), .core_locked(l200),
+			.h_active(h_active), .h_total(h_total), .v_active(v_active), .v_total(v_total),
+			.rx_khz(rx_khz[17:0]), .st(gp0_st));
+	end else begin : nogst
+		assign gp0_st = 128'd0;
+	end endgenerate
+
 	wire pwm = (hb[3:0] == 4'd0);
 	assign led = {err_last ? hb[23] : (rx_locked & s_valid), s_valid, &lane_locked, rx_locked};
 	assign rgb = {sink_hpd & pwm, 1'b0, 1'b0, 1'b0, tap_hdmi & pwm, hb[26] & pwm};

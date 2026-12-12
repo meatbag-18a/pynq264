@@ -42,6 +42,12 @@
 #define CAP_IN_WORDS        0x4Cu   /* RO stream words taken from the audio FIFO */
 #define CAP_PTS_LO          0x50u   /* RO current 90 kHz PTS [31:0]; the read latches bit 32 */
 #define CAP_PTS_HI          0x54u   /* RO [0] PTS bit 32 as of the last PTS_LO read */
+/* Bring-up status of the HDMI side (mode A build: hdmi_rx_board STATUS_GP0 = 1; all four
+ * read 0 otherwise). Each bit is synchronised on its own: read twice while a field changes. */
+#define CAP_HDMI_ST         0x58u   /* RO see CAP_HST_*; any write clears CAP_HST_ERR_STICKY */
+#define CAP_HDMI_MODE       0x5Cu   /* RO [12:0] active width, [27:16] active height */
+#define CAP_HDMI_TOTAL      0x60u   /* RO [12:0] total width, [27:16] total height */
+#define CAP_HDMI_CLK        0x64u   /* RO [17:0] TMDS clock, kHz */
 
 /* CTRL. Defaults after reset: 0x00030000 (disabled, AWCACHE 3, AWPROT 0). */
 #define CAP_CTRL_EN         (1u << 0)   /* capture enable */
@@ -56,6 +62,25 @@
 #define CAP_ST_AXI_ERR      (1u << 2)   /* sticky: a write response was not OKAY */
 #define CAP_ST_IRQ          (1u << 3)   /* interrupt line (IRQ_EN && entries) */
 #define CAP_ST_COUNT(s)     ((s) >> 16) /* index entries waiting (head included) */
+
+/* HDMI_ST (rtl/hdmi/hdmi_gp0_status.v) */
+#define CAP_HST_CLS_VALID   (1u << 0)   /* RX clock class measured */
+#define CAP_HST_RX_LOCKED   (1u << 1)   /* RX MMCM locked */
+#define CAP_HST_IDELAY_RDY  (1u << 2)
+#define CAP_HST_DESKEW      (1u << 3)   /* lanes deskewed: symbols valid, repeater on */
+#define CAP_HST_HDMI        (1u << 4)   /* data islands seen (HDMI, not DVI) */
+#define CAP_HST_SINK_HPD    (1u << 5)   /* HDMI OUT hot-plug level */
+#define CAP_HST_SRC_HPD     (1u << 6)   /* HPD driven to the source */
+#define CAP_HST_INTERLACED  (1u << 7)
+#define CAP_HST_LANES(s)    (((s) >> 8) & 7u)       /* lane alignment locked, per lane */
+#define CAP_HST_VPOL        (1u << 11)
+#define CAP_HST_HPOL        (1u << 12)
+#define CAP_HST_CLASS(s)    (((s) >> 13) & 3u)      /* RX clock class */
+#define CAP_HST_DRP_ERR     (1u << 15)
+#define CAP_HST_ERR_LAST    (1u << 16)  /* invalid TMDS symbols in the last full second */
+#define CAP_HST_ERR_STICKY  (1u << 17)  /* an invalid symbol since the last clear */
+#define CAP_HST_CORE_LOCKED (1u << 18)  /* sysclk MMCM (200 MHz, encoder clock) locked */
+#define CAP_HST_LAYOUT(s)   ((s) >> 24)             /* 1; 0 = the design has no status words */
 
 /* IDX_INFO */
 #define CAP_INFO_LEN(i)     ((i) & 0xFFFFu)         /* 64-bit words incl. the header */

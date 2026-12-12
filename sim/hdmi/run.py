@@ -71,6 +71,7 @@ BENCHES = {
                                   "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
                   + [HERE / "tb/audio_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_audio_e2e", {}),
     "ps7_regs": ("ps7_regs", [ROOT / "rtl/ps7/ps7_regs.v"], "test_ps7_regs", {}),
+    "gp0_status": ("hdmi_gp0_status", rtl("hdmi_gp0_status.v", "sync_bits.v"), "test_gp0_status", {}),
     "hpd_seq": ("hpd_seq_tb", [HERE / "tb/hpd_seq_tb.v"], "test_hpd_seq", {}),
 }
 

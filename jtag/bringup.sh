@@ -23,6 +23,9 @@
 #                                   post_config, wait for HDMI audio, capture SECS (<= 2, default 2)
 #                                   seconds into DDR, read index + ring over the AHB-AP, then
 #                                   jtag/capture_wav.py: checks and OUT.wav (default build/jtag/cap)
+#   jtag/bringup.sh hdmist [clear]  bring-up status words of a running mode A design (lock, mode,
+#                                   error flags: capture engine 0x58-0x64) over the AHB-AP; loads
+#                                   nothing and leaves the CPU running; `clear` resets err_sticky
 #
 # openFPGALoader and OpenOCD share FTDI channel A, so they run one after the other. CPU0 is
 # left halted between steps (the PS keeps its clocks and the PL its configuration).
@@ -93,6 +96,11 @@ hp0)
 	echo "NOTE: a PS7 design is loaded and the PS is live. To go back to a PL-only bitstream, run"
 	echo "      ps7_pre_config first (or power-cycle); a plain 'jtag/bringup.sh load' now wedges CPU"
 	echo "      debug until a power cycle (docs/board/pynq-z1.md)."
+	;;
+hdmist)
+	# no halt, no init: the AHB-AP reads GP0 beside the running CPU (pl_check refuses a dead PL)
+	"${OCD[@]}" -c "init; hdmi_st [expr {\"${2:-}\" eq \"clear\"}]; shutdown" 2>&1 |
+		grep -a -vE '^(Info|Licensed|For bug|\s+http|Open On)'
 	;;
 capture)
 	# pre_config (PL fenced and held in reset) before the bitstream load, as `gate`/`hp0`

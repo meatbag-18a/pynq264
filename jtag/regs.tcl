@@ -68,3 +68,29 @@ proc gate_check {} {
     pl_wr 0x0C 0
     echo "GATE [expr {$ok ? {PASS} : {FAIL}}]"
 }
+
+# Bring-up status words of the mode A build (hdmi_rx_board STATUS_GP0: capture engine 0x58-0x64,
+# rtl/hdmi/hdmi_gp0_status.v, docs/capture-interface.md). `hdmi_st 1` also clears the sticky
+# error flag afterwards. Each word is read twice (bits are synchronised one by one).
+proc hdmi_st {{clear 0}} {
+    pl_check
+    set C 0x03C00000
+    if {[pl_rd $C] != 0x56434150} { echo "HDMI_ST: no capture engine (MAGIC)"; return }
+    foreach {n o} {st 0x58 mode 0x5C total 0x60 khz 0x64} {
+        set a [pl_rd [expr {$C + $o}]]; set b [pl_rd [expr {$C + $o}]]
+        if {$a != $b} { set b [pl_rd [expr {$C + $o}]] }
+        set v($n) $b
+    }
+    if {($v(st) >> 24) == 0} { echo "HDMI_ST: this design has no status words (reads 0)"; return }
+    set s $v(st)
+    echo [format "HDMI_ST 0x%08X  rx_mmcm=%d idelay=%d lanes=%d%d%d deskew=%d hdmi=%d sink_hpd=%d src_hpd=%d core_mmcm=%d" \
+        $s [expr {($s>>1)&1}] [expr {($s>>2)&1}] [expr {($s>>10)&1}] [expr {($s>>9)&1}] [expr {($s>>8)&1}] \
+        [expr {($s>>3)&1}] [expr {($s>>4)&1}] [expr {($s>>5)&1}] [expr {($s>>6)&1}] [expr {($s>>18)&1}]]
+    echo [format "        class=%d (valid %d) drp_error=%d err_last_second=%d err_sticky=%d" \
+        [expr {($s>>13)&3}] [expr {$s&1}] [expr {($s>>15)&1}] [expr {($s>>16)&1}] [expr {($s>>17)&1}]]
+    echo [format "        mode %dx%d%s (total %dx%d, hpol %d vpol %d), TMDS clock %d kHz" \
+        [expr {$v(mode)&0x1FFF}] [expr {($v(mode)>>16)&0xFFF}] [expr {($s>>7)&1 ? "i" : "p"}] \
+        [expr {$v(total)&0x1FFF}] [expr {($v(total)>>16)&0xFFF}] [expr {($s>>12)&1}] [expr {($s>>11)&1}] \
+        [expr {$v(khz)&0x3FFFF}]]
+    if {$clear} { pl_wr [expr {$C + 0x58}] 0; echo "        err_sticky cleared" }
+}

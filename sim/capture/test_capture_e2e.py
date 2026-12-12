@@ -51,6 +51,23 @@ async def hdmi_audio_to_ring(dut):
         if int(dut.s_valid.value):
             break
     assert int(dut.s_valid.value), "RX never locked"
+    # bring-up status words (hdmi_gp0_status -> cap_audio EXT_ST): the locked link is clean;
+    # the sticky error flag (deposited: the link has no errors to offer) reads back and a
+    # write to HDMI_ST clears it, through both clock crossings
+    await ClockCycles(dut.clk_x1, 3000)          # mode detector: a few (small) frames
+    st = await gp.read(C.HDMI_ST)
+    assert st >> 24 == 1 and st & 0x1F == 0x1F and (st >> 8) & 7 == 7 and not st & (3 << 16), hex(st)
+    dut.gs.err_sticky.value = 1
+    await ClockCycles(dut.aclk, 4)
+    assert (await gp.read(C.HDMI_ST)) & (1 << 17), "err_sticky does not read back"
+    await gp.write(C.HDMI_ST, 0)
+    await ClockCycles(dut.clk_x1, 400)
+    st = await gp.read(C.HDMI_ST)
+    # core_locked, class 2, lanes, hdmi + locks, no error (sync polarities [12:11] aside)
+    assert st & 0x00FFE7FF == 0x4471F, hex(st)
+    assert await gp.read(C.HDMI_MODE) == (6 << 16) | 32
+    assert await gp.read(C.HDMI_TOTAL) == (13 << 16) | 152
+    assert await gp.read(C.HDMI_CLK) == 148500
     cons = C.Consumer(gp, hp, BASE, size=SIZE)
     # 4 full blocks (+ the partial first one)
     for _ in range(200):
