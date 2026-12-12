@@ -1818,12 +1818,76 @@ written the design.
 
 Iterations took ~5–10 min each on the loaded VM.
 
-**Status: paused and handed off for a re-run on another machine.**
-- nextpnr (PID 713947) was stopped with SIGSTOP at router iteration 2,
-  when the user ended the session.
-- The run is packaged in `build/handoff/run4.tgz` (README inside).
-- Pending: the routed Fmax against the 72 MHz pass line (91 and 100 MHz
-  for reference), the placed LUT sites, and the routed critical paths.
+**Re-run on another machine (user, 2026-12-11): routing diverged.**
+- The VM run (PID 713947, paused at router iteration 2) was handed off as
+  `build/handoff/run4.tgz` (README inside). The user re-ran it on another
+  machine and stopped it at router iteration 15. Log:
+  `build/h264/pnr_core_r4/remote/pnr.log` (not in git).
+- The placement reproduced exactly: the same checksum and 69.51 MHz. HeAP
+  took 697 s and SA 217 s there (VM: 1,101 s and 374 s).
+- Router2 overuse fell to a floor of **14,302 at iteration 5**, then rose
+  every iteration while total wire use rose ~7k per iteration:
+
+  | iteration | 1 | 2 | 3 | 4 | **5** | 6 | 8 | 10 | 12 | 15 |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | run 4 overused | 72,014 | 31,878 | 18,936 | 15,097 | **14,302** | 14,885 | 17,137 | 20,561 | 24,486 | 30,276 |
+  | run 4 wires (k) | 1,173 | 1,230 | 1,253 | 1,266 | 1,275 | 1,283 | 1,297 | 1,310 | 1,323 | 1,344 |
+  | run 2 overused | 69,465 | 24,126 | 9,913 | 5,436 | 3,632 | 2,624 | 1,856 | 1,562 | 1,385 | 1,362 (floor) |
+  | run 2 wires (k) | 1,219 | 1,266 | 1,280 | 1,287 | 1,290 | 1,293 | 1,296 | 1,299 | 1,301 | 1,304 |
+
+  Run 4 starts with fewer wires than run 2 and better timing, but its
+  floor is ~10× higher and comes 10 iterations earlier. No routed result,
+  no placed JSON, no router heatmap.
+- Worst-path start points (place-metrics, 200 paths): 64 start at one
+  `s1_intra.v` register (the always block at lines 611–719), 59 + 28 + 14
+  at three other unnamed flip-flops, and 32, including 23 of the top 27,
+  at `core.u_ip.kpar.0.2`. That cell is a BRAM slice of `s2_ipred`'s 32 × 96
+  `kpar` table, read without an output register. They run 16 hops,
+  ~270–300 tiles of wire for an 8–15 tile span, with 7 direction
+  reversals. Worst slack −3.47 ns at 91 MHz (69.15 MHz).
+- The diagnosis and the closure plan follow below.
+
+#### Diagnosis (2026-12-11)
+- **Mechanism (router2 source, the same in `.orig` and the fork).**
+  - The present-congestion weight grows by 2.0 every iteration with no
+    cap.
+  - A net that stays overused gets its bounding box grown by one tile per
+    side every third failure, without limit.
+  - Congestion costs are scaled by `max(0.05, 1 − crit²)`, so critical
+    arcs largely ignore congestion.
+  - When a region needs more wires than it has, negotiation cannot clear
+    it. The rising costs push the other nets onto longer detours (the
+    wire count rises), and the detours create new overuse.
+  - openXC7's own comment in `router2.cc` describes this regime. It added
+    `--router2-bb-expand-max`, `--router2-cong-mult` (growth per
+    iteration), `--router2-bb-budget` and `--router2-smooth-*` against it.
+    Run 4 used none of them.
+- **Root cause: demand exceeds local supply** in part of the placement.
+  Candidates, unmeasured for run 4:
+  1. **Utilisation and pin demand.**
+     - 46,374 `SLICE_LUTX` cells (87 % of nextpnr's count). 16,349 of
+       them are LUT1s that the packer created as carry feed-throughs:
+       yosys emitted 1 LUT1.
+     - Run 3's heatmap put 42 % of overuse on LUT input pins.
+  2. **Heap beta 0.5 changed the placement's shape.** The critical logic
+     spread over the die: the worst paths' start-to-end distance is 69
+     tiles (run 2: 27). The placed LUT density was not measured.
+  3. **More block RAM.** 54 RAMB36 + 5 RAMB18 (run 2: 47 + 2). The
+     BRAM-column interconnect is pin-dense, and run 3 showed vertical
+     wires 3–14× more overused than horizontal ones.
+  4. **Timing pressure.** The 91 MHz constraint against a 69.5 MHz
+     placement leaves 3,453 failing arcs whose congestion cost is
+     discounted.
+
+  Which of these dominates needs a router heatmap at the floor
+  (iteration 5) and a placed JSON for LUT density.
+- **Phase 7 consequence.**
+  - The core alone is 46,374 cells; `hdmi_capture_top` is 17,553. Together
+    that is ~64k cells against nextpnr's 53,200 limit, so the stock tool
+    refuses the combined design before placing it.
+  - T1 (site counting) is therefore a prerequisite for Phase 7, and the
+    combined design is denser than the core alone. Closure has to be
+    shown on the combined design, not only on the core.
 
 ### Open
 
