@@ -30,6 +30,7 @@ async def dump_scan(dut):
     for i in range(9300):
         await RisingEdge(dut.clk_x1)
     for ln in range(3):
-        g = dut.ln[ln].al.good.value
-        s = str(g)[::-1]
-        dut._log.info("lane %d\n%s", ln, "\n".join(f"off{o}: {s[32*o:32*o+32]}" for o in range(10)))
+        # eye map: LUT-RAM gm[tap], bit = offset
+        rows = [int(dut.ln[ln].al.gm[t].value) for t in range(32)]
+        dut._log.info("lane %d\n%s", ln, "\n".join(
+            f"off{o}: " + "".join(str((rows[t] >> o) & 1) for t in range(32)) for o in range(10)))

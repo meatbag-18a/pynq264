@@ -21,6 +21,12 @@ builds in `build/hdmi/cocotb/<bench>/`.
 | `audio_e2e` | `tb/audio_tb.v` | `test_audio_e2e.py`: `hdmi_tx_core` -> lanes -> `hdmi_rx_core` + repeater -> `hdmi_audio`, read over a BSCANE2 USER2 model with `sw/jtag/audcap.py`: arm, capture 256 words, bulk readout; tone samples exact and in order, headers/seq/PTS spacing, status fields (fs, N/CTS, AVI/AIF/CS, PTS, counters 0); `mode_change_recovers_audio`: two mode changes mid-stream (RX reset, pixel clock stopped 20 us, 148.5 -> 74.25 -> 148.5 MHz, new TMDS kHz): audio back by itself, fs from the new clock, consecutive tone samples after a discontinuity header, no errors or drops, counters span the resets | ~9 min |
 | `ps7_regs` | `rtl/ps7/ps7_regs.v` | `test_ps7_regs.py`: GP0 register block (AXI3 single beats, strobes, bursts) | seconds |
 
+`lane_align_eq.sh [first_seed [count]]` (not a cocotb bench; Icarus, ~2-4 min per seed):
+`tb/lane_align_eq_tb.v` runs `rx_lane_align` (eye map in LUT-RAM) and `tb/rx_lane_align_ref.v`
+(the previous flop-array version, 73bb940) side by side on the same stream, each through its
+own IDELAY tap, and compares every output every clock: reset during the first scan, lock,
+`rescan`, a bit slip (the lock monitor rescans), relock, a narrower eye. Default seeds 1-8.
+
 `check_mmcm_drp.py FASM CLASS ...`: compares the DRP table with the MMCM bits nextpnr wrote
 into a bitstream (all four classes match: `hdmi_rx_top` = A, `mmcm_probe_top` = C and D).
 

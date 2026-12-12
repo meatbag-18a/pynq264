@@ -12,6 +12,12 @@
 // again. While locked, more than ERR_MAX invalid symbols, or no control
 // token, in one window starts a new scan (re-centring on error increase).
 // `rescan` forces one.
+//
+// The eye map good[tap][offset] is a 32 x 10 LUT-RAM with one address: written at `tap`
+// at the end of each count window (all ten offsets at once), read at `sp` while the
+// search walks it (the two never overlap). The 320-flop map it replaces, with a variable
+// write index and a row register, cost ~500 LUT and ~350 FF more per lane
+// (docs/phases/07-capture-area.md, ii1/ii3).
 module rx_lane_align #(
 	parameter integer WIN_LOG2 = 16,
 	parameter integer SETTLE   = 32,
@@ -71,36 +77,38 @@ module rx_lane_align #(
 	always @(posedge clk)
 		tap_last <= tap == 5'd31;
 	reg [9:0]  bad;
-	wire [319:0] good;         // good[32*offset + tap]
 	wire [9:0] enough;         // >= MIN_TOK control tokens at offset
 	wire st_settle_end, st_count, win_end;
-	wire tok_ok0;
+	// eye map gm[tap][offset]: LUT-RAM, one address (tap while counting, sp while searching)
+	wire [4:0] ga;
+	wire [9:0] gw;             // good at the current tap, per offset (written at the window end)
+	reg  [9:0] gm [0:31];
+	integer n;
+	initial for (n = 0; n < 32; n = n + 1) gm[n] = 10'd0;
+	always @(posedge clk)
+		if (st_count && win_end)
+			gm[ga] <= gw;
+	wire [9:0] gq = gm[ga];    // good at the search position, per offset
 	generate for (i = 0; i < 10; i = i + 1) begin : cnt
 		reg [7:0]  tok;
-		reg [31:0] gd = 0;
-		assign good[32*i +: 32] = gd;
 		always @(posedge clk) begin
 			if (st_settle_end)
 				tok <= 0;
 			else if (st_count && c_ctrl[i] && tok != 8'hff)
 				tok <= tok + 8'd1;
-			if (st_count && win_end)
-				gd[tap] <= (tok >= MIN_TOK) && !bad[i];
 		end
+		assign gw[i] = (tok >= MIN_TOK) && !bad[i];
 		assign enough[i] = tok >= MIN_TOK;
-		if (i == 0) begin : t0
-			assign tok_ok0 = tok >= MIN_TOK;
-		end
 	end endgenerate
 	// search
 	reg [3:0]  so;
 	reg [5:0]  sp;         // 0..32
-	reg [31:0] row;        // good taps of offset `so`, shifted down as sp advances
 	reg [5:0]  run, best_len;
 	reg [4:0]  run_start, best_start;
 	reg [3:0]  best_off;
 	assign st_settle_end = (st == S_SETTLE) && (t == SETTLE);
 	assign st_count = (st == S_COUNT);
+	assign ga = (st == S_SEARCH) ? sp[4:0] : tap;
 	assign win_end = t[WIN_LOG2];
 	// lock monitor
 	reg [7:0]  mon_err;
@@ -137,14 +145,13 @@ module rx_lane_align #(
 					if (tap_last) begin
 						st <= S_SEARCH;
 						so <= 0; sp <= 0; run <= 0; best_len <= 0;
-						row <= {(tok_ok0 && !bad[0]), good[30:0]};
 					end else
 						st <= S_LOAD;
 				end
 			end
 			S_SEARCH: begin
 				// walk offsets 0..9, taps 0..31 (sp == 32 closes the run)
-				if (sp < 32 && row[0]) begin
+				if (sp < 32 && gq[so]) begin
 					if (run == 0)
 						run_start <= sp[4:0];
 					run <= run + 6'd1;
@@ -156,14 +163,11 @@ module rx_lane_align #(
 					end
 					run <= 0;
 				end
-				row <= row >> 1;
 				if (sp == 32) begin
 					sp <= 0;
 					if (so == 9)
 						st <= S_LOCK;
 					so  <= so + 4'd1;
-					if (so != 9)
-						row <= good[32*(so + 1) +: 32];
 				end else
 					sp <= sp + 6'd1;
 			end
