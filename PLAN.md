@@ -117,8 +117,9 @@ Revision history:
 6. **PS:**
    - writes the SPS/PPS/VUI headers;
    - runs rate control;
-   - muxes video and audio into **MPEG-TS** and sends it over UDP using
-     zero-copy GEM scatter-gather.
+   - muxes video and audio into **MPEG-TS** and sends it over UDP. The
+     CPU copies the compressed NAL bytes into the datagram slots (decision
+     2026-12-11); the GEM sends the slots by DMA, and re-sends come from them.
 
 ### Rate control (configurable 1–240 Mb/s, default 240)
 - Goal: **the highest quality that fits comfortably inside GbE.** 240 Mb/s
@@ -427,7 +428,10 @@ mirrorctl record --mode jpegls --video jpegls out/      # raw tiles as received
     destination to be configured.
   - It answers ARP and ICMP echo, so `ping 192.168.1.254` works.
 - The ARM never touches pixel data. It builds headers, and the GEM DMA reads
-  payloads straight from the DDR rings the PL wrote.
+  payloads from DDR. Audio and mode B payloads are read straight from the
+  rings the PL wrote. Mode A's compressed video (≤ 30 MB/s of NAL bytes) is
+  copied by the CPU from the NAL ring into the datagram slots (decision
+  2026-12-11).
 - Fallback if the A9 can't keep up with mode B's ~900 Mb/s packet rate: move
   the UDP/IP header generation into the PL.
 - PL designs must instantiate `PS7` and use or keep `FCLKCLK`.
@@ -457,7 +461,7 @@ HDMI IN ──►  │ EDID ROM + HPD; MMCM clock recovery; ISERDES/IDELAY; alig
              └─────────────────────────────────┼──────────┬──────────────────────────┘
              ┌──── PS: bare-metal, no OS ──────┴──────────▼──────────────────────────┐
              │ rate control · SPS/PPS · MPEG-TS mux (A) / protocol framing (B)      │
-             │ GEM0 zero-copy TX · ARP/ICMP · UDP control port                     │
+             │ GEM0 DMA TX · ARP/ICMP · UDP control port                           │
              └──────────────────────────────── GEM0 ─► RTL8211E ─► GbE ───────────┘
 
 PC: mirrorctl  Mode A → copy (bit-exact H.264) or x265 (any bitrate/CRF) → MKV
@@ -642,5 +646,12 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   schedulers and the ≥ 10⁸-macroblock stress run are **not** exit
   criteria (TODO list); odd MVs and the coarse search are on the TODO
   list too.
+- Mode A video payload (2026-12-11, user): the CPU copies the compressed
+  NAL bytes into the datagram slots, option (b) of the Phase 7 analysis
+  (docs/phases/07-results.md, "PS side"). GEM's 6 descriptors per datagram
+  are too few for zero-copy of 7 TS packets. A PL TS packetizer would cost
+  fabric the core needs. This is compressed data only: the ARM still never
+  touches pixels. Re-sends stay zero-copy from the slots. Measure the cost
+  with the UART `copybw` command at bring-up.
 
 No open questions at the moment.
