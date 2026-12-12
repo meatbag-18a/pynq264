@@ -94,6 +94,21 @@ board test pending.
 - **Other candidate, not implemented:** an HPD drop on the first RX lock
   after configuration. It is useful only if the board status shows the
   source starting TMDS after the first rise.
+- **Board check 2026-12-12 (user), existing bitstream**
+  `build/hdmi/hdmi_passthrough_top/` (05:34 build, 1 s HPD low, no
+  autokick):
+  - Setup: NUC on with its desktop up; board powered on and left ≥ 30 s
+    unconfigured; then the bitstream loaded.
+  - Result: **the picture came up without BTN2.** BTN2 afterwards blanked
+    the picture and it came back, as expected.
+  - Not captured: `hdmi_status.py` before the picture (the picture came
+    first), and the NUC's display status while the PL was unconfigured
+    (not readable).
+  - So the cold-start failure (03-results, Phase 4 board run) does not
+    reproduce every time. The difference may be how long the PL stayed
+    unconfigured, or the NUC's state (desktop up vs booting or display
+    asleep). Repeat runs varying one of these before building the
+    autokick fix.
 - **Pending:**
   - build `nice -n 19 rtl/hdmi/build.sh hdmi_passthrough_top` (runs
     nextpnr: needs the user's go-ahead, no other nextpnr running, and
