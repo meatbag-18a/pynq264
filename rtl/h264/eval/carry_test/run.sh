@@ -4,6 +4,7 @@
 #   rtl/h264/eval/carry_test/run.sh            -> build/carry_test/
 #   OUT=<dir> NEXTPNR_HIMBAECHEL_BIN=<binary> rtl/h264/eval/carry_test/run.sh
 #       e.g. the pre-T2 binary, to compare
+#   NEXTPNR_ARGS="-o carry-trim=on" rtl/h264/eval/carry_test/run.sh   extra nextpnr options
 #
 # Needs `source pynq/env.sh` and the chip database (rtl/h264/eval/pnr.sh makes it).
 # Steps: yosys -> check_ref_cones.py -> nextpnr (FASM, routed JSON) -> fasm2frames
@@ -31,7 +32,7 @@ nice -n 19 yosys -q -l "$B/synth.log" -p "read_verilog $D/carry_test_top.v; \
 	tee -q -o $B/synth.stat stat; write_json $B/top.json"
 python3 "$D/check_ref_cones.py" "$B/top.json"
 nice -n 19 nextpnr-xilinx --chipdb "$DB" --xdc "$D/pynq_z1_carry_test.xdc" --json "$B/top.json" \
-	--write "$B/routed.json" --fasm "$B/top.fasm" --freq 125 --seed "${SEED:-1}" --timing-allow-fail \
+	--write "$B/routed.json" --fasm "$B/top.fasm" --freq 125 --seed "${SEED:-1}" --timing-allow-fail ${NEXTPNR_ARGS:-} \
 	>"$B/pnr.log" 2>&1 || { tail -30 "$B/pnr.log"; exit 1; }
 fasm2frames --part "$PART" --db-root "$PRJXRAY_DB_DIR/zynq7" "$B/top.fasm" "$B/top.frames"
 xc7frames2bit --part_file "$PRJXRAY_DB_DIR/zynq7/$PART/part.yaml" --part_name "$PART" \

@@ -17,6 +17,7 @@ module tb_carry_test;
 		dut.rcnt0 = 0; dut.rcnt1 = 0; dut.rcnt2 = 0; dut.rcnt3 = 0;
 		dut.ext_q = 0; dut.rext_q = 0; dut.add_q = 0; dut.addc_q = 0; dut.sub_q = 0;
 		dut.tree_q = 0; dut.shx_q = 0; dut.shx_x = 0; dut.acc_q = 0; dut.l6_q = 0;
+		dut.nar_q = 0; dut.rnar_q = 0;
 		dut.radd_q = 0; dut.raddc_q = 0; dut.rsub_q = 0; dut.rtree_q = 0; dut.rshx_q = 0;
 		dut.racc_q = 0; dut.rl6_q = 0; dut.lt_q = 0; dut.rlt_q = 0;
 		dut.err = 0; dut.mm = 0; dut.beat = 0;

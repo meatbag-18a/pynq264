@@ -18,6 +18,9 @@
 //   acc   acc + a                  DI from the accumulator's own FFs
 //   lt    a < b                    carry-out only (comparator)
 //   l6    f6(...) + b              S driven by a 6-input LUT
+//   nar   six 5-bit a + b          positions 5-7 of each CARRY4 unread: with
+//                                  -o carry-trim=on their S/DI are dropped and
+//                                  their LUTs are free for other logic
 // Operands come from a 128-bit XNOR LFSR (all-zero is a legal state).
 // Everything steps on a 1-in-16 clock enable, so the deep gate-level
 // references and the carry chains have 16 clock periods (128 ns) to settle,
@@ -131,6 +134,14 @@ module carry_test_top (
 	reg [W-1:0] add_q, addc_q, sub_q, tree_q, shx_q, shx_x, acc_q, l6_q;
 	reg [W-1:0] radd_q, raddc_q, rsub_q, rtree_q, rshx_q, racc_q, rl6_q;
 	reg         lt_q, rlt_q;
+	reg [29:0]  nar_q, rnar_q;
+	wire [29:0] rnar;
+	generate
+		for (gi = 0; gi < 6; gi = gi + 1) begin : g_nar
+			wire [W-1:0] r = radd({{(W - 5){1'b0}}, ra[5*gi +: 5]}, {{(W - 5){1'b0}}, rc[5*gi +: 5]}, 1'b0);
+			assign rnar[5*gi +: 5] = r[4:0];
+		end
+	endgenerate
 	wire [W-1:0] x_ac = a ^ c;
 	wire [W-1:0] rx_ac = ra ^ rc;
 	always @(posedge clk)
@@ -154,6 +165,8 @@ module carry_test_top (
 			acc_q  <= acc_q + a;
 			lt_q   <= a < b;
 			l6_q   <= g6 + b;
+			nar_q  <= {a[29:25] + c[29:25], a[24:20] + c[24:20], a[19:15] + c[19:15],
+			           a[14:10] + c[14:10], a[9:5] + c[9:5], a[4:0] + c[4:0]};
 
 			rext_q  <= radd({{(W - 16){1'b0}}, ra[15:0]}, rb, 1'b0);
 			radd_q  <= radd(ra, rb, 1'b0) ^ {{(W - 1){1'b0}}, inject};
@@ -164,6 +177,7 @@ module carry_test_top (
 			racc_q  <= radd(racc_q, ra, 1'b0);
 			rlt_q   <= rlt(ra, rb);
 			rl6_q   <= radd(rg6, rb, 1'b0);
+			rnar_q  <= rnar;
 		end
 
 	// ---------------------------------------------------------------- check
@@ -173,7 +187,7 @@ module carry_test_top (
 	wire mismatch = (cnt0 != rcnt0) | (cnt1 != rcnt1) | (cnt2 != rcnt2) | (cnt3 != rcnt3) |
 	                (ext_q != rext_q) | (add_q != radd_q) | (addc_q != raddc_q) | (sub_q != rsub_q) |
 	                (tree_q != rtree_q) | (shx_q != rshx_q) | (acc_q != racc_q) |
-	                (lt_q != rlt_q) | (l6_q != rl6_q);
+	                (lt_q != rlt_q) | (l6_q != rl6_q) | (nar_q != rnar_q);
 	reg err, mm;
 	always @(posedge clk) begin
 		mm <= check & mismatch;

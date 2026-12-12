@@ -18,6 +18,8 @@ CARRY4). For each position this script compares:
   - S: the same, also seeing through "$S_DUP" copies of a shared S LUT (the
     copy computes the source LUT's function, so the source's output net
     stands for it).
+A dead position (O and CO, and every later position's, unread in PRE.json) may have S and DI
+unconnected: -o carry-trim=on drops it.
 A feed-out position (a carry-out with loads outside the chain) ends the walk:
 the rest of that yosys chain is a packed CARRY4 of its own.
 With placement in POST.json (NEXTPNR_BEL), it also reports where each DI comes
@@ -92,6 +94,28 @@ def main(argv):
 
     def pre_net(cell, port, k):
         return pre_c4[cell]["connections"][port][k]
+
+    # bits something reads in the yosys netlist (cell inputs, module outputs); a CARRY4 CI is
+    # left out, so a carry position whose O and CO nothing else reads, nor any later position's,
+    # is dead: -o carry-trim=on leaves its S and DI unconnected
+    read_bits = set()
+    for n, c in pre["cells"].items():
+        for p, bits in c["connections"].items():
+            if c["port_directions"].get(p) != "output" and not (c["type"] == "CARRY4" and p == "CI"):
+                read_bits.update(b for b in bits if not isinstance(b, str))
+    for pn, pd in pre.get("ports", {}).items():
+        if pd["direction"] != "input":
+            read_bits.update(b for b in pd["bits"] if not isinstance(b, str))
+
+    def pre_dead(cell, k):
+        pos = (cell, k)
+        while pos is not None:
+            c, j = pos
+            if any(not isinstance(b, str) and b in read_bits
+                   for b in (pre_net(c, "O", j), pre_net(c, "CO", j))):
+                return False
+            pos = pre_next(c, j)
+        return True
 
     def pre_names(bit):
         if isinstance(bit, str):
@@ -194,8 +218,11 @@ def main(argv):
                 pbits = c["connections"].get(f"{port}{z}", [])
                 ybit = pre_net(yc, port, k)
                 if not pbits:
-                    # an unconnected DI is fine only if yosys had a constant there
-                    if not (isinstance(ybit, str) and ybit in "01x"):
+                    # an unconnected DI is fine only if yosys had a constant there, or the
+                    # position is dead (carry-trim)
+                    if pre_dead(yc, k):
+                        stats[f"{port} unconnected on a dead position (carry-trim)"] += 1
+                    elif not (isinstance(ybit, str) and ybit in "01x"):
                         problems.append(f"{where}: {port} unconnected, yosys had {sorted(pre_names(ybit))[:1]}")
                     continue
                 got = logical(pbits[0], problems, where)
