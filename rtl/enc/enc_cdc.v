@@ -7,9 +7,8 @@
 //              transfer is open; the destination takes the hold register when it sees the
 //              toggle (the hold register has been stable for two destination clocks by
 //              then) and toggles `ack` back. Latency about 3 destination + 3 source clocks;
-//              intermediate values are skipped. `clr` (destination clock) sets q to RST;
-//              the source resends when d differs from its hold register, so after a clear
-//              the caller changes d (or it already equals RST).
+//              intermediate values are skipped. No reset: both sides start at RST (register
+//              initial values) and q then only ever takes values d had.
 `default_nettype none
 module enc_sync #(
     parameter integer W = 1,
@@ -35,7 +34,6 @@ module enc_cdc_bus #(
     input  wire         sclk,
     input  wire [W-1:0] d,
     input  wire         dclk,
-    input  wire         clr,          // dclk: q <= RST
     output reg  [W-1:0] q = RST
 );
     reg  [W-1:0] hold = RST;
@@ -53,7 +51,6 @@ module enc_cdc_bus #(
             q   <= hold;
             ack <= req_s;
         end
-        if (clr) q <= RST;
     end
 endmodule
 `default_nettype wire

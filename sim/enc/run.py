@@ -4,7 +4,9 @@
     source pynq/env.sh
     sim/enc/run.py                 # all benches except the slow ones (SLOW below)
     sim/enc/run.py feeder nalwr    # some benches
-    sim/enc/run.py enc_core        # enc_top with the real h264_core (minutes; run it under
+    sim/enc/run.py pl              # fe_video + enc_top: video tap -> NAL ring (slow, as below)
+    sim/enc/run.py enc_core core_ref   # enc_top with the real h264_core, then the core stand-alone
+                                   # on the same frames (minutes; run them under
                                    # flock build/todo_heavy.lock on the shared VM)
 
 Builds go to build/enc/cocotb/<bench>/ ($ENC_BUILD_ROOT/<bench>/ if set).
@@ -22,6 +24,10 @@ ROOT = Path(__file__).resolve().parents[2]
 RTL = ROOT / "rtl/enc"
 H = ROOT / "rtl/h264"
 HERE = Path(__file__).resolve().parent
+# the runner hands sys.path to the simulator as PYTHONPATH: the benches also import the capture
+# benches' GP0 master, the core benches' models and h264hdr.py
+for p in ("sim/capture", "sim/h264", "sim/h264/models", "sim/hardh264"):
+    sys.path.append(str(ROOT / p))
 BUILD_ROOT = ROOT / os.environ.get("ENC_BUILD_ROOT", "build/enc/cocotb")
 
 ENC = sorted(RTL.glob("enc_*.v")) + [ROOT / "rtl/ps7/cap_fifo.v"]
@@ -43,8 +49,14 @@ BENCHES = {
     "enc_stub": ("enc_top", ENC + [HERE / "tb/core_stub.v"], "test_enc_stub", {}),
     # enc_top with the real core: NAL ring + index read back, ffmpeg decode == recon
     "enc_core": ("enc_top", ENC + CORE, "test_enc_core", {}),
+    # the core stand-alone on enc_core's frames (its dump): the same NALs
+    "core_ref": ("h264_core", CORE, "test_core_ref", {}),
+    # whole PL data path: the real video half (rtl/fe) in front of enc_top, video on the tap
+    "pl": ("pl_tb", ENC + CORE + sorted((ROOT / "rtl/fe").glob("fe_*.v"))
+           + [ROOT / "rtl/hdmi" / n for n in ("sync_bits.v", "pts_sync.v", "rx_mode_detect.v", "pts90k.v")]
+           + [HERE / "tb/pl_tb.v"], "test_pl", {}),
 }
-SLOW = ("enc_core",)
+SLOW = ("enc_core", "core_ref", "pl")
 
 
 def main(names):
@@ -57,12 +69,10 @@ def main(names):
         build.mkdir(parents=True, exist_ok=True)
         runner = get_runner("icarus")
         runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
-                     includes=[H, H / "sim"], parameters=params, timescale=("1ps", "1ps"),
+                     includes=[H, H / "sim", ROOT / "rtl/fe"], parameters=params, timescale=("1ps", "1ps"),
                      build_args=["-DSIM", "-g2012"] + defs)
         module = os.environ.get("BENCH_MODULE", module)
-        results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,
-                              extra_env={"PYTHONPATH": f"{HERE}:{ROOT / 'sim/capture'}:{ROOT / 'sim/h264'}:"
-                                                       f"{ROOT / 'sim/h264/models'}:{ROOT / 'sim/hardh264'}"})
+        results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build)
         _, n_fail = get_results(results)
         if n_fail:
             failed.append(name)

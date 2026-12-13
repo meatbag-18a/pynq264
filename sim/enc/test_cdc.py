@@ -3,7 +3,7 @@ the reverse ratio). The source writes words whose two halves are equal ({x, x}, 
 at random intervals down to every clock: the destination must only ever show such a word (never
 a torn mix of two), each new value must be one the source had since the previous one, in
 order, and it must reach the latest value within 12 clocks of each domain once the source
-rests. clr sets the reset value; the next source change comes through.
+rests.
 """
 import random
 
@@ -15,7 +15,6 @@ from cocotb.triggers import RisingEdge, ReadOnly, Timer
 async def run(dut, ps_s, ps_d, seed):
     rng = random.Random(seed)
     dut.d.value = 26
-    dut.clr.value = 0
     cocotb.start_soon(Clock(dut.sclk, ps_s, unit="ps").start())
     await Timer(rng.randint(1, 5000), unit="ps")
     cocotb.start_soon(Clock(dut.dclk, ps_d, unit="ps").start())
@@ -51,24 +50,6 @@ async def run(dut, ps_s, ps_d, seed):
             await RisingEdge(dut.dclk)
         await ReadOnly()
         assert int(dut.q.value) == hist[-1], "the destination did not reach the last value"
-    # clr
-    await RisingEdge(dut.dclk)
-    hist.append(26)
-    dut.clr.value = 1
-    await RisingEdge(dut.dclk)
-    dut.clr.value = 0
-    await RisingEdge(dut.dclk)
-    await ReadOnly()
-    assert int(dut.q.value) == 26
-    await RisingEdge(dut.sclk)
-    dut.d.value = 0x12345
-    hist.append(0x12345)
-    for _ in range(12):
-        await RisingEdge(dut.sclk)
-    for _ in range(12):
-        await RisingEdge(dut.dclk)
-    await ReadOnly()
-    assert int(dut.q.value) == 0x12345
     dut._log.info("%d source values, %d seen at the destination", len(hist), seen[0])
 
 
