@@ -176,6 +176,11 @@ do_route() {
 		place_report out/$v | tee -a run.log
 		return
 	fi
+	if [[ $FLOW != full && ! -f out/$src/exit && $(grep -P "^$src\t" ROUTE_VARIANTS | cut -f3) == place ]]; then
+		log "$v: waiting for placement $src"   # a placement-only variant of this package makes it
+		while [[ ! -f out/$src/exit ]]; do sleep 20; done
+		[[ $(cat out/$src/exit) == 0 && -f $placed ]] || { log "$v: skipped, placement $src failed"; echo 1 > out/$v/exit; return; }
+	fi
 	[[ $FLOW == full ]] || placer="(reloaded placement out/$src)"
 	log "$v start ($FLOW flow): placer '$placer', router '$args', clock $freq MHz, stop rule $stop"
 	if [[ $FLOW == full ]]; then
@@ -203,12 +208,14 @@ start() {
 }
 wait_exit() { while [[ ! -f $1/exit ]]; do sleep 5; done; }
 
-# have_placements <variants...>: every placement the variants route (7th column, default P) exists
+# have_placements <variants...>: every placement the variants route (7th column, default P) exists,
+# or is made by a placement-only variant of this package (the router job then waits for it)
 have_placements() {
 	local v src
 	for v in "$@"; do
+		[[ $(grep -P "^$v\t" ROUTE_VARIANTS | cut -f3) == place ]] && continue   # routes nothing
 		src=$(grep -P "^$v\t" ROUTE_VARIANTS | cut -s -f7); [[ -z $src || $src == - ]] && src=P
-		[[ -f out/$src/placed.json ]] || return 1
+		[[ -f out/$src/placed.json || $(grep -P "^$src\t" ROUTE_VARIANTS | cut -f3) == place ]] || return 1
 	done
 }
 
