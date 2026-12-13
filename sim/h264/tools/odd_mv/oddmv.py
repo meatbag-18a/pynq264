@@ -50,6 +50,7 @@ VARIANTS = {
     "r1c2":   P(even_only=False, pattern="r1c2"),           # 12, one pass
     "r1r2":   P(even_only=False, pattern="r1r2"),           # 16, one pass
     "r1r1":   P(even_only=False, pattern="r1r1"),           # 8 + 8, two passes
+    "y1":     P(even_only=False, pattern="y1", even_x=True),         # 8, one pass; odd in y only
     "e_r2r1": P(even_only=False, pattern="r2r1", cand_even=True),   # even candidates, odd only in the last ring
     "e_r2c1": P(even_only=False, pattern="r2c1", cand_even=True),
 }

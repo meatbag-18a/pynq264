@@ -70,7 +70,7 @@ Standalone blocks (LUT / FF / ltp):
 | `p_coarse` | | 1/1 | | 1/1 (`ALL = 1`: all 2,145 MVs probed) |
 | `p_me` | 3/3 | 3/3 | 3/3 | 3/3 |
 | `p_s1` | 3/3 | 3/3 | 3/3 | 3/3 |
-| `core` | 9/9 | 9/9 | 9/9 | 9/9 before the probe-pan change in `pseq.py`; the re-run after it was still going at this commit |
+| `core` | 9/9 | 9/9 | 9/9 | 9/9 |
 
 Broken variants on the merged tree:
 - caught: `p_me` `COARSE=1 BUG=7` (also with `ODD=1`), `p_me`
@@ -81,3 +81,7 @@ Broken variants on the merged tree:
   catches it).
 
 Data: `docs/phases/data/me-combined/`.
+
+`bench_matrix.log` still shows `p_s1` at 1/1 with 2 of 3: its `t3_coarse`
+picked a pan the top MB row cannot use. After the `probe_pan` change
+`p_s1` is 3/3 and `core` 9/9 at 1/1 (re-run).

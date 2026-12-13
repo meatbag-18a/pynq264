@@ -12,3 +12,8 @@ mc_odd2: ltp 8
 s1_master: ltp 13
 s1_def2: ltp 13
 s1_odd2: ltp 13
+A_refwin: ltp 12
+A_me: ltp 12
+A_s1: ltp 13
+A_refwin_oddx: ltp 12
+A_s1_odd: ltp 13
