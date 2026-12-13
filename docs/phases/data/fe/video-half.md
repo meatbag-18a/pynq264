@@ -211,62 +211,43 @@ row (three equal modes).
 
 All 23 runs (18 faults, five of them also end to end) failed their bench as required.
 
-## Area (yosys only)
+## Area and depth (yosys only), after the area pass of 2026-12-13
 
 `rtl/fe/syn.sh` (`synth_xilinx -flatten -abc9`, each block alone, as `rtl/top/blk_syn.sh`),
-yosys 0.71.
+yosys 0.71. Depth = longest combinational path in cells (`ltp` after deleting flip-flops,
+RAMs and DSPs; LUT, CARRY4 and MUXF count one each). "Before" is the first version
+(commit `a9aab49`).
 
-| block | LUT | FF | LUT-RAM / SRL eq. | CARRY4 | RAMB36 eq. | DSP48E1 |
-|---|---:|---:|---:|---:|---:|---:|
-| `fe_frame` | 212 | 260 | 24 | 29 | 0 | 0 |
-| `fe_csc` | 223 | 249 | 19 | 8 | 0 | 9 |
-| `fe_ds` | 93 | 113 | 0 | 22 | 0.5 | 0 |
-| `fe_pack` | 301 | 382 | 0 | 2 | 0 | 0 |
-| `fe_afifo` (each of two) | 80 | 103 | 0 | 9 | 1.0 | 0 |
-| `fe_inwr` | 675 | 803 | 36 | 99 | 0 | 0 |
-| **`fe_video`, flat** | **1,735** | **2,116** | 67 | 180 | **2.5** | **9** |
-| A5 budget (colour converter + input-frame writer, with allowance) | ~860 | ~890 | | | 2.5 | 9 |
+| block | LUT before → after | FF before → after | RAMB36 eq. | DSP | depth before → after |
+|---|---|---|---|---:|---|
+| `fe_frame` | 207 → 141 | 261 → 233 | 0 | 0 | 11 → 6 |
+| `fe_csc` | 223 → 110 | 249 → 376 | 0 → 0.5 | 9 | 7 → 7 |
+| `fe_ds` | 93 | 113 | 0.5 | 0 | 6 |
+| `fe_pack` | 301 → 102 | 382 → 194 | 0 | 0 | 5 → 5 |
+| `fe_afifo` (each of two) | 80 → 82 | 103 | 1.0 | 0 | 6 |
+| `fe_inwr` | 675 → 405 | 803 → 220 | 0 | 0 | 12 → 12 |
+| **`fe_video`, flat** | **1,729 → 1,106** | **2,117 → 1,445** | **2.5 → 3.0** | **9** | 12 → 12 |
+| A5 budget (colour converter + input-frame writer, with allowance) | ~860 | ~890 | 2.5 | 9 | |
 
-(Run of 2026-12-12; since then `fe_frame` gained one flip-flop for the two-frames rule.)
-
-- **Block RAM and DSP are on budget** (two 512 × 67 FIFOs, the 1024 × 18 line buffer; nine
-  multiply-adds inferred as DSP48E1 from `p <= a * k + c`).
-- **LUTs are about twice the budget: +~880 LUT, +~1,230 FF** (1.7 % of the device's
-  53,200 LUTs). Where it goes, against the sketch:
-  - `fe_inwr` 675 LUT (sketch + allowance 556 for the writer including its packers and
-    FIFO logic): six 32-bit address registers with their adders (99 CARRY4), two burst
-    holding registers for the row repetition (192 FF), the hand-off queue, the
-    per-frame consistency checks and the three-buffer bookkeeping.
-  - `fe_pack` 301 LUT / 382 FF: six 64-bit registers (shift registers, the entry
-    registers, the Cr beat waiting behind the Cb beat) with header / data multiplexers.
-  - `fe_frame` 212 LUT: the 53-bit mode comparison, the 33-bit PTS period, the AVI decode,
-    line and row checks; the sketch had none of it (it was in the 144-LUT allowance).
-  - `fe_csc` 223 LUT: twelve coefficient sets (the sketch had eight, 13-bit) and the
-    4:2:2 unpack with interpolation.
-- Not done (area was not the goal): offsets inside the buffer instead of absolute
-  addresses in `fe_inwr` (22-bit adders, the base added once), one shared 64-bit entry
-  register per FIFO in `fe_pack`, the coefficient table in the unused half of the line
-  buffer's RAMB36 pair or loaded serially. My estimate is that these recover 250–350 LUT;
-  not measured.
-
-**Cell depth: not measured.** The first run used `ltp -noff`, which does not know the
-Xilinx flip-flop cells and walked through them (it reported 21 to 525 "cells": not a
-depth). `rtl/fe/syn.sh` now removes flip-flops, RAMs and DSPs before `ltp`; that rerun
-(`flock build/todo_heavy.lock rtl/fe/syn.sh`, output `build/fe/syn.out`) was still waiting
-for the heavy-job lock when this was written. What the design does for the two targets
-(148.5 MHz pixel clock, 100 MHz FCLK0), by construction and unmeasured:
-- pixel domain: tap registered twice; mode / format / period comparisons registered ahead
-  of use; the matrix entirely in DSP registers (A/B, M, P) with one more register before
-  the clamp; line-buffer read and write registered; FIFO `full` registered. Longest
-  expected paths: `fe_frame`'s capture decision at the first pixel (13-bit line and
-  12-bit row comparisons into the stream flags) and `fe_pack`'s push (entry kind and
-  both `full` flags into the FIFO write pointer and the next `full`).
-- FCLK0: the FIFO heads fall through, so `fe_inwr`'s pop is combinational from head
-  valid / kind through the frame state back into the FIFO read enable; AWREADY / WREADY
-  enter the issue decision combinationally (that is what allows a burst every clock);
-  32-bit address adders are registered on both sides. If FCLK0 misses, the first step is
-  a registered issue decision (costs one clock per burst; the measured 3.0 clocks per
-  16 pixels leave room).
+- LUTs: 1,106, still ~250 over the A5 budget and at the coordinator's ~1,100 target.
+  Block RAM: + one RAMB18 (the coefficient ROM). DSP on budget.
+- What was done: no data registers in `fe_inwr` and `fe_pack` (W data straight from the
+  FIFO heads, entries pushed straight from the shift registers), one address register per
+  stream, coefficient sets in a block-RAM ROM loaded between frames, the frame period as
+  a tick counter. Details and remaining ideas: `HANDOVER.md` next to this file.
+- Depth per clock domain: pixel clock 8 (`fe_pack` with the FIFO write sides; `fe_frame`
+  6, `fe_csc` 7, `fe_ds` 6), FCLK0 12 (`fe_inwr` with the FIFO read sides). Cell counts,
+  not timing.
+- Consequences of the pass: the last row's luma copies are 1-beat bursts (1080p: 240 × 9
+  luma + 240 × 5 chroma = 3,360 bursts for the last line, as many beats); the vertical
+  blanking must cover that drain (1080p: 45 lines; at one burst per clock 2.3 line
+  times). In simulation with 1920 × 24 and the DDR always ready the FIFOs now peak at
+  169 (luma) / 112 (chroma) of 511; with 40 % stalls, 12 padding rows and a 25-line
+  blanking at 227 / 215. With an 8-line blanking that stalled case overflows the luma
+  FIFO (it did not before the pass). `fe_inwr` alone still needs 3.03 clocks per 16
+  pixels.
+- Re-run after the pass: see the table in `HANDOVER.md`; the broken variants have not
+  been re-run on the new `fe_inwr` / `fe_pack` / `fe_frame`.
 
 ## Changes outside `rtl/fe/`, `sim/fe/`
 
