@@ -1,0 +1,29 @@
+
+5. Printing statistics.
+
+=== p_me ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     4352 wires
+     8240 wire bits
+      150 public wires
+     2836 public wire bits
+       58 ports
+     2127 port bits
+     5056 cells
+        1   BUFG
+       70   CARRY4
+        1   DSP48E1
+     1822   FDRE
+       13   FDSE
+      927   IBUF
+       59   INV
+      141   LUT2
+       57   LUT3
+      230   LUT4
+      255   LUT5
+      185   LUT6
+     1200   OBUF
+       95   RAM32M
+

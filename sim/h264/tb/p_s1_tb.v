@@ -11,7 +11,9 @@ module p_s1_tb #(
     parameter MC_BUG = 0,
     parameter WIN_BUG = 0,
     parameter ODD = 0,
-    parameter RING = 1
+    parameter RING = 1,
+    parameter COARSE = 0,
+    parameter CO_BUG = 0
 ) (
     input              clk,
     input              rst,
@@ -73,7 +75,7 @@ module p_s1_tb #(
     wire [47:0]  sgrp;
     wire [13:0]  stot;
 
-    p_s1 #(.NCOL(256), .ODD(ODD), .RING(RING), .MVP_BUG(MVP_BUG), .ME_BUG(ME_BUG), .DEC_BUG(DEC_BUG), .MC_BUG(MC_BUG)) u_s1 (
+    p_s1 #(.NCOL(256), .ODD(ODD), .RING(RING), .COARSE(COARSE), .CO_BUG(CO_BUG), .MVP_BUG(MVP_BUG), .ME_BUG(ME_BUG), .DEC_BUG(DEC_BUG), .MC_BUG(MC_BUG)) u_s1 (
         .clk(clk), .rst(rst), .frm_start(frm_start), .frm_p(frm_p), .mb_width(mb_width), .mb_height(mb_height),
         .qp(qp), .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep({4{cur_row[3:2]}}),
         .cur_row_lo_rep({4{cur_row[1:0]}}), .cur_data(cur_data),

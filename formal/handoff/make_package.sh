@@ -33,7 +33,7 @@ for j in $JOBS; do
 	cp formal/$j/*.sby formal/$j/*.v "$P/src/formal/$j/"
 done
 for f in s2/s2_qarb.v s2/s2_ipred.v s2/s2_xform.v s2/s2_func.vh s1/s1_intra.v s1/s1_sad64.v \
-         p/p_s1.v p/p_refwin.v p/p_recwr.v h264_core.v h264_coefbuf.v h264_slicehdr.v \
+         p/p_s1.v p/p_coarse.v p/p_refwin.v p/p_recwr.v h264_core.v h264_coefbuf.v h264_slicehdr.v \
          h264_mbwriter.v h264_coef_feed.v h264_cavlc.v h264_cavlc_tables.vh h264_pack_arb.v \
          h264_packer.v; do
 	cp "rtl/h264/$f" "$P/src/rtl/h264/$f"

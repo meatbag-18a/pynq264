@@ -1,0 +1,32 @@
+
+9. Printing statistics.
+
+=== p_s1 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     4798 wires
+    13688 wire bits
+      319 public wires
+     6273 public wire bits
+       62 ports
+     2157 port bits
+     7689 cells
+        5   $scopeinfo
+        1   BUFG
+      161   CARRY4
+        2   DSP48E1
+     2975   FDRE
+       14   FDSE
+      880   IBUF
+       93   INV
+      531   LUT2
+      373   LUT3
+      332   LUT4
+      366   LUT5
+      555   LUT6
+     1277   OBUF
+      117   RAM32M
+        1   RAMB18E1
+        6   RAMB36E1
+

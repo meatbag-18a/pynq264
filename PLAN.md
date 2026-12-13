@@ -279,6 +279,9 @@ order of expected value (measure each with a P&R A/B, no seed sweeps):
   add a coarse search (e.g. a few long-range or global-MV candidates, a
   coarse ring, or a subsampled pre-search). S1 has room for ~5 more
   4-cycle candidates before 1080p60 gets tight.
+  Study and a parameter-gated RTL (`ME_COARSE`, default off; branch
+  `todo/coarse-me`, not merged): [docs/todo-q1-coarse-me.md](docs/todo-q1-coarse-me.md).
+  It fixes pans (+169 LUT) but adds 2–7 cycles/MB at 1080p as built.
 - **Odd integer MVs with bilinear chroma MC** (Phase 6b step 7; not an
   exit criterion, user 2026-12-11). `p_refwin` already has an `EVEN=0`
   general aligner; needs the bilinear chroma interpolation in MC and the

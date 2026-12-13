@@ -1,0 +1,162 @@
+## 0/0
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797130836
+203235.00ns INFO     cocotb.refwin_tb                   shapes: 1215 luma + 672 chroma reads, 168 tiles read, 252 written, 20320 cycles, max outstanding 4
+353900.00ns INFO     cocotb.refwin_tb                   fast/slow S1: 776 luma + 428 chroma reads, 107 tiles read, 196 written, 15063 cycles, max outstanding 4
+                                                        ** TESTS=2 PASS=2 FAIL=0 SKIP=0             353900.00          66.42       5328.61  **
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797130905
+217125.00ns INFO     cocotb.me_tb                       sequences: 281 MBs, cycles/MB go->done: mean 61.3, median 62, max 82; evals/MB {2: 11, 3: 11, 4: 103, 6: 76, 7: 24, 9: 18, 10: 37, 11: 1}
+566710.00ns INFO     cocotb.me_tb                       qcif: 396 MBs, cycles/MB go->done: mean 72.3, median 74, max 82; evals/MB {4: 12, 6: 80, 7: 18, 9: 127, 10: 153, 11: 6}
+575195.00ns INFO     cocotb.me_tb                       ties: 9 MBs, cycles/MB go->done: mean 78.0, median 78, max 78; evals/MB {10: 9}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             575195.00         120.32       4780.72  **
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797131028
+     0.00ns INFO     cocotb.regression                  running test_p_coarse.t1_random (1/1)
+                                                            300 random pictures: probe sequence and dominant MV bit-exact.
+866695.00ns INFO     cocotb.p_coarse                    random: 24120 probes (all MVs of the range seen), 13560 MVs, gmv valid at 166 picture starts, invalid at 134
+866695.00ns INFO     cocotb.regression                  test_p_coarse.t1_random passed
+                                                        ** test_p_coarse.t1_random        PASS      866695.00          18.05      48011.90  **
+                                                        ** TESTS=1 PASS=1 FAIL=0 SKIP=0             866695.00          18.05      48010.53  **
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797131048
+                                                            Model sequences, random intra-cost delay, record back-pressure,
+375215.00ns INFO     cocotb.p_s1_tb                     sequences: 238 MBs (180 in P pictures), cycles/P-MB mb_go -> record: mean 149.0, median 108, max 498; mix {'forced': 22, 'skipmv': 96, 'I4': 45, 'P16': 13, 'I16': 4}
+547510.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 113.1, median 112, max 370; mix {'I4': 20, 'P16': 7, 'forced': 18, 'skipmv': 51}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             547510.00         125.43       4365.20  **
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797131177
+                                                            3x2 MBs, 4 frames (IDR, I, I, IDR), QPs across the range, random
+                                                            1x1, 1x3, 4x1 and 4x3 MBs (one IDR + one I frame each), random QP,
+                                                        ** TESTS=9 PASS=9 FAIL=0 SKIP=0             954025.01         886.77       1075.84  **
+all benches passed: p_refwin p_me p_coarse p_s1 core
+## X=0 p_me COARSE=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797132069
+230925.00ns INFO     cocotb.me_tb                       sequences: 281 MBs, cycles/MB go->done: mean 66.2, median 66, max 90; evals/MB {3: 8, 4: 13, 5: 79, 6: 24, 7: 64, 8: 29, 9: 14, 10: 14, 11: 16, 12: 18, 13: 2}
+604350.00ns INFO     cocotb.me_tb                       qcif: 396 MBs, cycles/MB go->done: mean 78.3, median 82, max 90; evals/MB {5: 6, 6: 5, 7: 41, 8: 48, 9: 10, 10: 64, 11: 140, 12: 78, 13: 4}
+613435.00ns INFO     cocotb.me_tb                       ties: 9 MBs, cycles/MB go->done: mean 84.7, median 86, max 86; evals/MB {11: 3, 12: 6}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             613435.00         135.28       4534.72  **
+p_me {'COARSE': '1'}: 0 of 3 tests failed
+## X=0 p_s1 COARSE=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797132208
+                                                            Model sequences, random intra-cost delay, record back-pressure,
+387395.00ns INFO     cocotb.p_s1_tb                     sequences: 238 MBs (180 in P pictures), cycles/P-MB mb_go -> record: mean 153.3, median 118, max 498; mix {'forced': 18, 'skipmv': 101, 'I4': 37, 'P16': 21, 'I16': 3}
+387430.00ns INFO     cocotb.p_s1_tb                     coarse: pan (-16, -6), probe at MB 9; MBs with the pan MV per P picture [5, 15, 15, 15] (before MB 9: [0, 8, 8, 8])
+553440.00ns INFO     cocotb.p_s1_tb                     coarse: 120 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 125.5, median 118, max 524; mix {'I4': 44, 'I16': 2, 'P16': 22, 'skipmv': 26, 'forced': 2}
+728675.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 117.7, median 116, max 376; mix {'I4': 23, 'P16': 6, 'forced': 23, 'skipmv': 44}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             728675.00         162.84       4474.78  **
+p_s1 {'COARSE': '1'}: 0 of 3 tests failed
+## X=0 core ME_COARSE=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797132374
+                                                            3x2 MBs, 4 frames (IDR, I, I, IDR), QPs across the range, random
+                                                            1x1, 1x3, 4x1 and 4x3 MBs (one IDR + one I frame each), random QP,
+                                                        ** TESTS=9 PASS=9 FAIL=0 SKIP=0            1132165.01         936.79       1208.56  **
+core {'ME_COARSE': '1'}: 0 of 9 tests failed
+## ME_ODD=r1 p_me ODD=1 RING=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797133314
+210485.00ns INFO     cocotb.me_tb                       sequences: 281 MBs, cycles/MB go->done: mean 58.9, median 62, max 74; evals/MB {2: 12, 3: 12, 4: 115, 6: 109, 7: 1, 8: 1, 9: 31}
+551590.00ns INFO     cocotb.me_tb                       qcif: 396 MBs, cycles/MB go->done: mean 70.1, median 74, max 82; evals/MB {4: 14, 6: 112, 7: 1, 9: 245, 10: 23, 11: 1}
+560435.00ns INFO     cocotb.me_tb                       ties: 9 MBs, cycles/MB go->done: mean 82.0, median 82, max 82; evals/MB {11: 9}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             560435.00          62.58       8955.82  **
+p_me {'ODD': '1', 'RING': '1'}: 0 of 3 tests failed
+## PS1_ODD=r1 p_s1 ODD=1 RING=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797133379
+                                                            Model sequences, random intra-cost delay, record back-pressure,
+912875.00ns INFO     cocotb.p_s1_tb                     sequences: 654 MBs (492 in P pictures), cycles/P-MB mb_go -> record: mean 135.0, median 108, max 502; mix {'forced': 35, 'skipmv': 184, 'I4': 218, 'I16': 7, 'P16': 48, 'odd_y': 22, 'odd_x': 29, 'odd_xy': 45}
+1059510.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 100.6, median 90, max 368; mix {'I4': 48, 'P16': 2, 'odd_xy': 2, 'skipmv': 34, 'forced': 12}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0            1059510.00         102.31      10355.80  **
+p_s1 {'ODD': '1', 'RING': '1'}: 0 of 3 tests failed
+## CORE_ODD=r1 core ODD_MV=1 ME_RING=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797133482
+                                                            3x2 MBs, 4 frames (IDR, I, I, IDR), QPs across the range, random
+                                                            1x1, 1x3, 4x1 and 4x3 MBs (one IDR + one I frame each), random QP,
+                                                        ** TESTS=9 PASS=9 FAIL=0 SKIP=0            1313315.01         526.66       2493.66  **
+core {'ODD_MV': '1', 'ME_RING': '1'}: 0 of 9 tests failed
+## CO_ALL=1 p_coarse ALL=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134010
+     0.00ns INFO     cocotb.regression                  running test_p_coarse.t1_random (1/1)
+                                                            300 random pictures: probe sequence and dominant MV bit-exact.
+769925.00ns INFO     cocotb.p_coarse                    random: 22023 probes (all MVs of the range seen), 10240 MVs, gmv valid at 172 picture starts, invalid at 128
+769925.00ns INFO     cocotb.regression                  test_p_coarse.t1_random passed
+                                                        ** test_p_coarse.t1_random        PASS      769925.00           7.35     104708.85  **
+                                                        ** TESTS=1 PASS=1 FAIL=0 SKIP=0             769925.00           7.35     104703.08  **
+p_coarse {'ALL': '1'}: 0 of 1 tests failed
+## ME_ODD=r1 p_me ODD=1 RING=1 COARSE=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134019
+224925.00ns INFO     cocotb.me_tb                       sequences: 281 MBs, cycles/MB go->done: mean 64.0, median 66, max 90; evals/MB {3: 10, 4: 13, 5: 106, 6: 5, 7: 92, 8: 13, 9: 4, 10: 24, 11: 6, 12: 7, 13: 1}
+593790.00ns INFO     cocotb.me_tb                       qcif: 396 MBs, cycles/MB go->done: mean 77.1, median 78, max 90; evals/MB {5: 7, 6: 5, 7: 58, 8: 42, 9: 9, 10: 125, 11: 71, 12: 71, 13: 8}
+603235.00ns INFO     cocotb.me_tb                       ties: 9 MBs, cycles/MB go->done: mean 88.7, median 90, max 90; evals/MB {12: 3, 13: 6}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             603235.00          50.40      11968.51  **
+p_me {'ODD': '1', 'RING': '1', 'COARSE': '1'}: 0 of 3 tests failed
+## PS1_ODD=r1 p_s1 ODD=1 RING=1 COARSE=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134071
+                                                            Model sequences, random intra-cost delay, record back-pressure,
+921175.00ns INFO     cocotb.p_s1_tb                     sequences: 654 MBs (492 in P pictures), cycles/P-MB mb_go -> record: mean 137.5, median 108, max 513; mix {'forced': 38, 'skipmv': 175, 'I4': 225, 'P16': 47, 'odd_x': 31, 'I16': 7, 'odd_y': 20, 'odd_xy': 45}
+921210.00ns INFO     cocotb.p_s1_tb                     coarse: pan (1, 14), probe at MB 7; MBs with the pan MV per P picture [15, 15, 15, 15] (before MB 7: [0, 0, 0, 0])
+1073025.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 105.5, median 98, max 377; mix {'I4': 47, 'P16': 1, 'odd_xy': 1, 'forced': 12, 'skipmv': 36}
+                                                        ** TESTS=3 PASS=2 FAIL=1 SKIP=0            1073025.00          95.04      11289.70  **
+p_s1 {'ODD': '1', 'RING': '1', 'COARSE': '1'}: 1 of 3 tests failed
+## CORE_ODD=r1 core ODD_MV=1 ME_RING=1 ME_COARSE=1 --expect-pass
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134167
+                                                            3x2 MBs, 4 frames (IDR, I, I, IDR), QPs across the range, random
+                                                            1x1, 1x3, 4x1 and 4x3 MBs (one IDR + one I frame each), random QP,
+                                                        ** TESTS=9 PASS=9 FAIL=0 SKIP=0            1494495.01         446.39       3347.93  **
+core {'ODD_MV': '1', 'ME_RING': '1', 'ME_COARSE': '1'}: 0 of 9 tests failed
+## X=0 p_me COARSE=1 BUG=7
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134615
+228765.00ns INFO     cocotb.me_tb                       sequences: 281 MBs, cycles/MB go->done: mean 65.4, median 66, max 86; evals/MB {3: 11, 4: 11, 5: 90, 6: 13, 7: 67, 8: 39, 10: 14, 11: 33, 12: 3}
+598510.00ns INFO     cocotb.me_tb                       qcif: 396 MBs, cycles/MB go->done: mean 77.4, median 82, max 86; evals/MB {5: 8, 6: 3, 7: 41, 8: 58, 10: 64, 11: 216, 12: 6}
+607355.00ns INFO     cocotb.me_tb                       ties: 9 MBs, cycles/MB go->done: mean 82.0, median 82, max 82; evals/MB {11: 9}
+                                                        ** TESTS=3 PASS=0 FAIL=3 SKIP=0             607355.00          30.89      19663.97  **
+p_me {'COARSE': '1', 'BUG': '7'}: 3 of 3 tests failed (a broken variant must fail at least one)
+## ME_ODD=r1 p_me ODD=1 RING=1 COARSE=1 BUG=7
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134646
+224365.00ns INFO     cocotb.me_tb                       sequences: 281 MBs, cycles/MB go->done: mean 63.8, median 66, max 86; evals/MB {3: 12, 4: 12, 5: 107, 6: 3, 7: 92, 8: 17, 10: 24, 11: 10, 12: 4}
+589630.00ns INFO     cocotb.me_tb                       qcif: 396 MBs, cycles/MB go->done: mean 76.2, median 78, max 86; evals/MB {5: 9, 6: 3, 7: 58, 8: 51, 10: 125, 11: 142, 12: 8}
+598835.00ns INFO     cocotb.me_tb                       ties: 9 MBs, cycles/MB go->done: mean 86.0, median 86, max 86; evals/MB {12: 9}
+                                                        ** TESTS=3 PASS=0 FAIL=3 SKIP=0             598835.00          30.10      19893.55  **
+p_me {'ODD': '1', 'RING': '1', 'COARSE': '1', 'BUG': '7'}: 3 of 3 tests failed (a broken variant must fail at least one)
+## ME_ODD=r1 p_me ODD=1 RING=1 COARSE=1 BUG=6
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134677
+224925.00ns INFO     cocotb.me_tb                       sequences: 281 MBs, cycles/MB go->done: mean 64.0, median 66, max 90; evals/MB {3: 10, 4: 13, 5: 106, 6: 5, 7: 92, 8: 13, 9: 4, 10: 24, 11: 6, 12: 7, 13: 1}
+593790.00ns INFO     cocotb.me_tb                       qcif: 396 MBs, cycles/MB go->done: mean 77.1, median 78, max 90; evals/MB {5: 7, 6: 5, 7: 58, 8: 42, 9: 9, 10: 125, 11: 71, 12: 71, 13: 8}
+603235.00ns INFO     cocotb.me_tb                       ties: 9 MBs, cycles/MB go->done: mean 88.7, median 90, max 90; evals/MB {12: 3, 13: 6}
+                                                        ** TESTS=3 PASS=1 FAIL=2 SKIP=0             603235.00          31.24      19309.65  **
+p_me {'ODD': '1', 'RING': '1', 'COARSE': '1', 'BUG': '6'}: 2 of 3 tests failed (a broken variant must fail at least one)
+## X=0 p_s1 COARSE=1 CO_BUG=1
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134709
+                                                            Model sequences, random intra-cost delay, record back-pressure,
+387395.00ns INFO     cocotb.p_s1_tb                     sequences: 238 MBs (180 in P pictures), cycles/P-MB mb_go -> record: mean 153.3, median 118, max 498; mix {'forced': 18, 'skipmv': 101, 'I4': 37, 'P16': 21, 'I16': 3}
+387430.00ns INFO     cocotb.p_s1_tb                     coarse: pan (-16, -6), probe at MB 9; MBs with the pan MV per P picture [5, 15, 15, 15] (before MB 9: [0, 8, 8, 8])
+553440.00ns INFO     cocotb.p_s1_tb                     coarse: 120 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 125.5, median 118, max 524; mix {'I4': 44, 'I16': 2, 'P16': 22, 'skipmv': 26, 'forced': 2}
+728675.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 117.7, median 116, max 376; mix {'I4': 23, 'P16': 6, 'forced': 23, 'skipmv': 44}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             728675.00          42.59      17109.23  **
+p_s1 {'COARSE': '1', 'CO_BUG': '1'}: 0 of 3 tests failed (a broken variant must fail at least one)
+## PS1_ODD=r1 p_s1 ODD=1 RING=1 COARSE=1 CO_BUG=2
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134753
+                                                            Model sequences, random intra-cost delay, record back-pressure,
+921175.00ns INFO     cocotb.p_s1_tb                     sequences: 654 MBs (492 in P pictures), cycles/P-MB mb_go -> record: mean 137.5, median 108, max 513; mix {'forced': 38, 'skipmv': 175, 'I4': 225, 'P16': 47, 'odd_x': 31, 'I16': 7, 'odd_y': 20, 'odd_xy': 45}
+921210.00ns INFO     cocotb.p_s1_tb                     coarse: pan (1, 14), probe at MB 7; MBs with the pan MV per P picture [15, 15, 15, 15] (before MB 7: [0, 0, 0, 0])
+1073025.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 105.5, median 98, max 377; mix {'I4': 47, 'P16': 1, 'odd_xy': 1, 'forced': 12, 'skipmv': 36}
+                                                        ** TESTS=3 PASS=2 FAIL=1 SKIP=0            1073025.00          63.94      16782.55  **
+p_s1 {'ODD': '1', 'RING': '1', 'COARSE': '1', 'CO_BUG': '2'}: 1 of 3 tests failed (a broken variant must fail at least one)
+## PS1_ODD=r1 p_s1 ODD=1 RING=1 COARSE=1 MC_BUG=3
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134817
+                                                            Model sequences, random intra-cost delay, record back-pressure,
+580650.00ns INFO     cocotb.p_s1_tb                     coarse: pan (1, 14), probe at MB 7; MBs with the pan MV per P picture [15, 15, 15, 15] (before MB 7: [0, 0, 0, 0])
+                                                        ** TESTS=3 PASS=0 FAIL=3 SKIP=0             636865.00          37.91      16797.39  **
+p_s1 {'ODD': '1', 'RING': '1', 'COARSE': '1', 'MC_BUG': '3'}: 3 of 3 tests failed (a broken variant must fail at least one)
+## CO_ALL=1 p_coarse ALL=1 BUG=2
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134856
+     0.00ns INFO     cocotb.regression                  running test_p_coarse.t1_random (1/1)
+                                                            300 random pictures: probe sequence and dominant MV bit-exact.
+    75.00ns WARNING  cocotb.regression                  test_p_coarse.t1_random failed
+                                                          File "/home/user/projects/fpga-video-mirror/build/wt_todo_me/sim/h264/test_p_coarse.py", line 79, in t1_random
+                                                        ** test_p_coarse.t1_random        FAIL          75.00           0.00      66229.49  **
+                                                        ** TESTS=1 PASS=0 FAIL=1 SKIP=0                 75.00           0.00      26217.63  **
+p_coarse {'ALL': '1', 'BUG': '2'}: 1 of 1 tests failed (a broken variant must fail at least one)
+## X=0 p_coarse BUG=1
+     0.00ns INFO     cocotb.initialize                  Seeding Python random module with 1797134857
+     0.00ns INFO     cocotb.regression                  running test_p_coarse.t1_random (1/1)
+                                                            300 random pictures: probe sequence and dominant MV bit-exact.
+  5645.00ns WARNING  cocotb.regression                  test_p_coarse.t1_random failed
+                                                          File "/home/user/projects/fpga-video-mirror/build/wt_todo_me/sim/h264/test_p_coarse.py", line 59, in t1_random
+                                                        ** test_p_coarse.t1_random        FAIL        5645.00           0.03     186169.60  **
+                                                        ** TESTS=1 PASS=0 FAIL=1 SKIP=0               5645.00           0.03     178429.04  **
+p_coarse {'BUG': '1'}: 1 of 1 tests failed (a broken variant must fail at least one)
+benchdone

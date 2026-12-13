@@ -31,6 +31,8 @@ module p_s1 #(
     parameter NCOL = 8192,
     parameter ODD = 0,              // 1: odd integer MVs (p_me, p_mc; p_refwin with ODDX = 1), task Q2
     parameter RING = 0,             // ODD: p_me's refinement pattern
+    parameter COARSE = 0,           // 1: coarse search (p_coarse; the gmv candidate and the late probe of p_me)
+    parameter CO_BUG = 0,
     parameter MVP_BUG = 0,
     parameter ME_BUG = 0,
     parameter DEC_BUG = 0,
@@ -142,13 +144,30 @@ module p_s1 #(
     wire [10:0] me_ly_x, me_ly_y, mc_ly_x, mc_ly_y;
     wire [7:0]  me_ly_tag, mc_ly_tag;
     reg         mc_ph;              // luma port owned by the MC
-    p_me #(.MVW(MVW), .ODD(ODD), .RING(RING), .BUG(ME_BUG)) u_me (
+    wire        gmv_valid;
+    wire signed [7:0] gmv_x, gmv_y, prb_x, prb_y;
+    generate
+        if (COARSE) begin : co
+            p_coarse #(.MVW(MVW), .ALL(ODD), .BUG(CO_BUG)) u_co (
+                .clk(clk), .rst(rst), .frm_start(frm_start), .frm_p(frm_p),
+                .mv_valid(res_v && d_inter && fp), .mvx(d_mvx), .mvy(d_mvy), .adv(me_go),
+                .gmv_valid(gmv_valid), .gmv_x(gmv_x), .gmv_y(gmv_y), .prb_x(prb_x), .prb_y(prb_y));
+        end else begin : no_co
+            assign gmv_valid = 1'b0;
+            assign gmv_x = 8'sd0;
+            assign gmv_y = 8'sd0;
+            assign prb_x = 8'sd0;
+            assign prb_y = 8'sd0;
+        end
+    endgenerate
+    p_me #(.MVW(MVW), .ODD(ODD), .RING(RING), .COARSE(COARSE), .BUG(ME_BUG)) u_me (
         .clk(clk), .rst(rst), .mb_width(mb_width), .mb_height(mb_height), .qp(fqp),
         .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep(cur_row_rep),
         .cur_row_lo_rep(cur_row_lo_rep), .cur_data(cur_data),
         .go(me_go), .busy(), .mb_x(cx), .mb_y(cy), .mvp_x(mvp_x), .mvp_y(mvp_y), .skip_x(skip_x),
         .skip_y(skip_y), .nb_inter(nb_inter), .nb_mvx(nb_mvx), .nb_mvy(nb_mvy),
         .col_inter(col_inter), .col_mvx(col_mvx), .col_mvy(col_mvy),
+        .gmv_valid(gmv_valid), .gmv_x(gmv_x), .gmv_y(gmv_y), .prb_x(prb_x), .prb_y(prb_y),
         .ly_req(me_ly_req), .ly_x(me_ly_x), .ly_y(me_ly_y), .ly_tag(me_ly_tag),
         .ly_valid(ly_valid && !mc_ph), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
         .ly_rot_rep(ly_rot_rep),

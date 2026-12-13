@@ -21,6 +21,15 @@ rows in row-bank order with ly_rot, as p_refwin with ODDX = 1 does.
 
     ME_ODD=r1 sim/h264/run_variant.py p_me ODD=1 RING=1 --expect-pass
     ME_ODD=r1 sim/h264/run_variant.py p_me ODD=1 RING=1 BUG=6    # 1..3, 5, 6 must fail
+
+    sim/h264/run_variant.py p_me COARSE=1 --expect-pass     # coarse search (gmv candidate, late probe)
+    sim/h264/run_variant.py p_me COARSE=1 BUG=7             # must fail
+
+COARSE = 1 (toplevel parameter; docs/todo-q1-coarse-me.md): the model runs
+with me.COARSE_RTL and the bench drives p_me's gmv_* / prb_* inputs with the
+model's values of each MB (p_coarse.v is checked in the p_s1 bench).
+Both: ME_ODD=r1 sim/h264/run_variant.py p_me ODD=1 RING=1 COARSE=1 --expect-pass
+(the model then probes every integer MV, MeParams.probe_all).
 """
 import os
 import random
@@ -37,7 +46,6 @@ import pseq  # noqa: E402
 SEED = int(os.environ.get("ME_SEED", "1"))
 ODD = os.environ.get("ME_ODD", "")          # "" (v1) or a me.PATTERNS name the harness's RING implements
 import me  # noqa: E402
-MEP = me.MeParams(even_only=False, pattern=ODD) if ODD else me.MeParams()
 LAT = 7
 M12 = (1 << 12) - 1
 
@@ -102,6 +110,7 @@ class Bench:
         self.n_mb = 0
         self.cycles = []
         self.evals = []
+        self.p, self.cst = pseq.coarse_of(dut, odd=ODD)     # cst: COARSE = 1
 
     def fail(self, msg):
         if len(self.errors) < 20:
@@ -113,7 +122,7 @@ class Bench:
         cocotb.start_soon(Clock(d.clk, 10, unit="ns").start())
         for x in (d.cur_we, d.cur_row, d.cur_data, d.go, d.mb_x, d.mb_y, d.mvp_x, d.mvp_y, d.skip_x, d.skip_y,
                   d.nb_inter, d.nb_mvx, d.nb_mvy, d.col_inter, d.col_mvx, d.col_mvy, d.qp, d.mb_width,
-                  d.mb_height, d.ly_data, d.ly_tag_out, d.ly_rot):
+                  d.mb_height, d.ly_data, d.ly_tag_out, d.ly_rot, d.gmv_valid, d.gmv_x, d.gmv_y, d.prb_x, d.prb_y):
             x.value = 0
         d.rst.value = 1
         self.win = Window(d, self)
@@ -143,9 +152,17 @@ class Bench:
             col = m["col"]
             d.col_inter.value = int(col[0])
             d.col_mvx.value, d.col_mvy.value = col[1][0] & M12, col[1][1] & M12
+            if self.cst:
+                d.gmv_valid.value = int(bool(dec.xc_early))
+                gx, gy = dec.xc_early[0] if dec.xc_early else (self.r.randrange(-32, 33), self.r.randrange(-16, 17))
+                d.gmv_x.value, d.gmv_y.value = gx & 255, gy & 255
+                d.prb_x.value, d.prb_y.value = dec.xc_late[0][0] & 255, dec.xc_late[0][1] & 255
             d.go.value = 1
             await FallingEdge(d.clk)
             d.go.value = 0
+            if self.cst:            # sampled at go only
+                d.gmv_valid.value = self.r.getrandbits(1)
+                d.prb_x.value, d.prb_y.value = self.r.getrandbits(8), self.r.getrandbits(8)
             evs, cyc = [], 1
             while True:
                 await RisingEdge(d.clk)
@@ -171,7 +188,7 @@ class Bench:
             got = ((s(d.best_mvx.value, 12), s(d.best_mvy.value, 12)), int(d.best_cost.value))
             if got != ((4 * bmv[0], 4 * bmv[1]), bcost) or bcost != dec.cost_p:
                 self.fail("MB (%d, %d): best %s, want %s" % (mbx, mby, got, (bmv, bcost)))
-            sok = pseq.skip_ok(dec.skip_mv, mbx, mby, pic["mbw"], pic["mbh"], MEP)
+            sok = pseq.skip_ok(dec.skip_mv, mbx, mby, pic["mbw"], pic["mbh"], self.p)
             if int(d.skip_ok.value) != int(sok) or (sok and int(d.skip_sad.value) != dec.evals[0][1]):
                 self.fail("MB (%d, %d): skip_ok %d sad %d, want %d %s" % (
                     mbx, mby, int(d.skip_ok.value), int(d.skip_sad.value), sok, dec.evals[0]))
@@ -213,7 +230,8 @@ async def t1_sequences(dut):
     b = Bench(dut, r)
     await b.reset()
     for kind, kw, mbw, mbh, n, qp in CASES:
-        for pic in pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), mbw, mbh, n, qp, kw, MEP):
+        for pic in pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), mbw, mbh, n, qp, kw, p=b.p,
+                                   coarse=b.cst):
             await b.picture(pic)
     b.report("sequences")
 
@@ -225,14 +243,16 @@ async def t2_qcif(dut):
     b = Bench(dut, r)
     await b.reset()
     for kind, kw in (("pan", {"v": (3, 1) if ODD else (2, 2)}), ("object", {"objects": 3})):
-        for pic in pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), 11, 9, 3, 28, kw, MEP):
+        for pic in pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), 11, 9, 3, 28, kw, p=b.p,
+                                   coarse=b.cst):
             await b.picture(pic)
     b.report("qcif")
 
 
-def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None):
+def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None, early=(), late=()):
     """me.decide_p_mb's search (candidates, ring, cost) for arbitrary
-    inputs: evals [(mv, sad, cost)] in SAD-unit order."""
+    inputs: evals [(mv, sad, cost)] in SAD-unit order. early / late: the
+    coarse candidates (integer pel)."""
     import me
     import refstore
     p = p or me.MeParams()
@@ -244,7 +264,7 @@ def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None):
     lam = me.LAMBDA16[qp]
     area = me.search_area(mbx, mby, src.mbw, src.mbh, p)
     evals, best = [], None
-    for mv in me.candidates(skip, mvp, nbs, col, area, p):
+    for mv in me.candidates(skip, mvp, nbs, col, area, p, early):
         sad = me.sad16(src, win, mbx, mby, mv)
         cost = 16 * sad + lam * me.mv_bits(mv, skip, mvp)
         evals.append((mv, sad, cost))
@@ -260,6 +280,10 @@ def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None):
                 evals.append((mv, sad, cost))
                 if cost < best[1]:
                     best = (mv, cost)
+    for mv in late:
+        mv = me.clip_mv(mv, area, p)
+        sad = me.sad16(src, win, mbx, mby, mv)
+        evals.append((mv, sad, lam * me.mv_bits(mv, skip, mvp) + 16 * sad))
     return evals
 
 
@@ -285,9 +309,15 @@ async def t3_ties(dut):
             mvp = skip = (4 * (a_mv[0] > 0) - 4 * (a_mv[0] < 0), 4 * (a_mv[1] > 0) - 4 * (a_mv[1] < 0))
             nbs = (A, mvpred.NA, mvpred.NA)
             qp = 26
-            evals = search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, None, MEP)
+            # coarse: the gmv candidate repeats A's MV (not de-duplicated), the probe ties too
+            import me
+            rnd = (lambda v: v) if ODD else me.to_even
+            early = ((rnd(a_mv[0] // 4), rnd(a_mv[1] // 4)),) if b.cst and k != 1 else ()
+            late = ((-30 + 4 * k, 14),) if b.cst else ()
+            evals = search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, None, b.p, early, late)
             dec = type("D", (), {})()
             dec.evals, dec.skip_mv = evals, skip
+            dec.xc_early, dec.xc_late = early, late
             dec.cost_p = pseq.best_of(evals)[1]
             pic = dict(ref=ref, src=src, mbw=mbw, mbh=mbh, qp=qp,
                        mbs=[dict(mbx=mbx, mby=mby, nbs=(A, mvpred.NA, mvpred.NA, mvpred.NA), col=(False, (0, 0)),

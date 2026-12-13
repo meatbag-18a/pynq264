@@ -26,6 +26,9 @@ pans are added to the sequences.
 
     PS1_ODD=r1 sim/h264/run_variant.py p_s1 ODD=1 RING=1 --expect-pass
     PS1_ODD=r1 sim/h264/run_variant.py p_s1 ODD=1 RING=1 MC_BUG=3   # MC_BUG 1..4, ME_BUG 6, WIN_BUG 7 must fail
+    sim/h264/run_variant.py p_s1 COARSE=1 --expect-pass    # coarse search (p_coarse + p_me COARSE)
+    sim/h264/run_variant.py p_s1 COARSE=1 CO_BUG=1         # 1, 2 must fail
+    PS1_ODD=r1 sim/h264/run_variant.py p_s1 ODD=1 RING=1 COARSE=1 --expect-pass   # both
 """
 import os
 import random
@@ -45,7 +48,6 @@ from refmem import RefMem  # noqa: E402
 
 SEED = int(os.environ.get("PS1_SEED", "1"))
 ODD = os.environ.get("PS1_ODD", "")         # "" (v1) or the me.PATTERNS name the harness's RING implements
-MEP = me.MeParams(even_only=False, pattern=ODD) if ODD else me.MeParams()
 
 
 def s(v, bits=12):
@@ -77,6 +79,7 @@ class Bench:
         self.cycles = []
         self.mix = {}
         self.n_mb = 0
+        self.p, self.cst = pseq.coarse_of(dut, odd=ODD)      # COARSE = 1: p_coarse's state lives from the reset on
 
     def fail(self, msg):
         if len(self.errors) < 20:
@@ -229,10 +232,37 @@ async def t1_sequences(dut):
     b = Bench(dut, r)
     await b.reset()
     for kind, kw, mbw, mbh, n, qp in CASES:
-        pics = pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), mbw, mbh, n, qp, kw, MEP, with_i=True)
+        pics = pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), mbw, mbh, n, qp, kw, with_i=True,
+                               p=b.p, coarse=b.cst)
         for f, pic in enumerate(pics):
             await b.picture(f, pic)
     b.report("sequences")
+
+
+@cocotb.test()
+async def t3_coarse(dut):
+    """COARSE = 1 only: a pan by a probe MV (pseq.probe_pan), 6x4 MBs, I + 4
+    P. The MB whose probe is the pan MV finds it in the first P picture;
+    later pictures get it as the gmv candidate, also in the MBs before that
+    one. A wrong probe sequence, vote or wiring changes the records."""
+    r = random.Random(SEED + 2)
+    b = Bench(dut, r)
+    if not b.cst:
+        dut._log.info("COARSE = 0: nothing to do")
+        return
+    await b.reset()
+    v, n = pseq.probe_pan(6, 4, every=bool(ODD))
+    pics = pseq.p_sequence("pan", random.Random(r.randrange(1 << 30)), 6, 4, 5, 26, {"v": v}, with_i=True,
+                           p=b.p, coarse=b.cst)
+    hits = pseq.coarse_mvs([[m["dec"] for m in pic["mbs"]] for pic in pics if pic["type"] == "P"], v)
+    early = [sum(1 for m in pic["mbs"][:n] if m["dec"].kind == bs.P16 and tuple(m["dec"].mv) == (-4 * v[0], -4 * v[1]))
+             for pic in pics if pic["type"] == "P"]
+    dut._log.info("coarse: pan %s, probe at MB %d; MBs with the pan MV per P picture %s (before MB %d: %s)",
+                  v, n, hits, n, early)
+    assert hits[0] >= 1 and max(early[1:]) >= 1, "the sequence does not exercise the coarse search"
+    for f, pic in enumerate(pics):
+        await b.picture(f, pic)
+    b.report("coarse")
 
 
 @cocotb.test()
@@ -243,7 +273,8 @@ async def t2_cycles(dut):
     b = Bench(dut, r, ic_delay=(0, 0), p_ready=1.0)
     await b.reset(dict(lat=(4, 8), gap=0.0, req_ready=1.0))
     for kind, kw in (("pan", {"v": (3, 1) if ODD else (2, 2)}), ("object", {"objects": 3})):
-        pics = pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), 6, 4, 3, 28, kw, MEP, with_i=True)
+        pics = pseq.p_sequence(kind, random.Random(r.randrange(1 << 30)), 6, 4, 3, 28, kw, with_i=True,
+                               p=b.p, coarse=b.cst)
         for f, pic in enumerate(pics):
             await b.picture(f, pic)
     b.report("cycles")

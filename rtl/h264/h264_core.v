@@ -104,7 +104,8 @@
 module h264_core #(
     parameter CX_LAT = 2,           // context store read latency (fixed: BRAM + output register)
     parameter ODD_MV = 0,           // 1: odd integer MVs with bilinear chroma MC (task Q2, docs/todo-q2-odd-mv.md)
-    parameter ME_RING = 1           // ODD_MV: p_me's refinement pattern (1 r1, 2 c1c2, 3 r1c2)
+    parameter ME_RING = 1,          // ODD_MV: p_me's refinement pattern (1 r1, 2 c1c2, 3 r1c2)
+    parameter ME_COARSE = 0         // 1: coarse motion search (p_s1 COARSE; docs/todo-q1-coarse-me.md)
 ) (
     input              clk,
     input              rst,
@@ -391,7 +392,7 @@ module h264_core #(
     wire        pb_rd, pb_slot, pb_free;
     wire [4:0]  pb_row;
     wire [127:0] pb_data;
-    p_s1 #(.ODD(ODD_MV), .RING(ME_RING)) u_p (
+    p_s1 #(.ODD(ODD_MV), .RING(ME_RING), .COARSE(ME_COARSE)) u_p (
         .clk(clk), .rst(prst), .frm_start(p_fstart), .frm_p(r_p), .mb_width(r_w), .mb_height(r_h), .qp(r_qp),
         .cur_we(s1_pop && s1_row < 5'd16), .cur_row(s1_row[3:0]), .cur_row_rep(s1_row_rep),
         .cur_row_lo_rep(s1_row_lo_rep), .cur_data(s1a_data),
