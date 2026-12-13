@@ -312,3 +312,25 @@ HeAP on an unloaded VM.
 - Both binaries print "Version 1.0.0-519-g68242b51", not "12b4fb4".
 - `build/tmp_fork/new/nextpnr-himbaechel` (`f8145bcb…`): its sources
   (`scratchpad/*.final`) were compared with `a8b6258b` and are identical.
+- Region carry capacity (prjxray tilegrid): X128..183 Y0..103 holds 1,700
+  CLB tiles (17 columns × 100 rows) = 1,700 chain sites; device 6,650.
+  Capture alone's `b.` cells: 657 CARRY4 in 290 chains (117 of 1, 112 of
+  2, longest 12), from `build/tmp_a23/cap/reg.json`: 39 % of the sites.
+- Task B checks running: `build/tmp_fork/scripts/checkB.sh` (log
+  `build/tmp_fork/checkB.log`): carry tests into `build/tmp_fork/ctB_def`,
+  `ctB_trim`, then `cap.sh … c_reg` with the region.
+- Carry tests with the region binary (`f8145bcb…`): both PASSED (frames
+  identical to `build/tmp_a23/ct_a3_{def,trim}`; 142 s and 359 s).
+- **Task C (coordinator, 2026-12-13): a reloaded placement loses the
+  derived clocks.** `pack()` reads the XDC and runs
+  `generate_constraints()`; `--no-pack` skips both and the JSON has no
+  clock constraints, so every clock is timed at `--freq` (host package
+  cp15a, E50 log). WIP fix `d9863334` on the local branch
+  `wip/reload-clocks` (on top of `a8b6258b`):
+  `XilinxImpl::ensure_clock_constraints()` (pack.cc), called first in
+  `prePlace()` and `preRoute()`, does nothing after `pack()`; otherwise it
+  rereads only the `create_clock` lines (`parse_xdc(f, true)`) and runs
+  `XC7Packer::generate_constraints()`. Binary: `build/tmp_fork/clk/`
+  (build log `clk_build.log`); checks: `scripts/checkC.sh` (capture alone
+  full flow `k_def`, checksum must be `0xb339144c`; reload-and-route
+  `k_rel`, its derived lines and per-clock targets must match `k_def`).
