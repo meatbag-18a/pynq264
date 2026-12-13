@@ -1,0 +1,3 @@
+c1c2_z       pan_10_6         qp26 intra  25.2 % skip  61.2 % P bits/MB   224.0 slots  9.51 intra % per P picture [100, 64, 9, 9, 9, 9, 9, 9, 9] ok
+c1c2_z       pan_odd_m5_3     qp26 intra  40.4 % skip   7.3 % P bits/MB   445.7 slots  9.34 intra % per P picture [100, 100, 99, 20, 9, 9, 9, 8, 9] ok
+c1c2_z       cut_pan          qp26 intra  67.6 % skip  21.1 % P bits/MB   610.0 slots  9.10 intra % per P picture [100, 64, 9, 9, 100, 100, 100, 100, 27] ok

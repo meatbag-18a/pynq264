@@ -361,3 +361,12 @@ to the MB.
 - `psad`, a second probe, the histogram, `dec4`, `probe_all` and the
   cycle-neutral variant in RTL: model or estimate only.
 - The parameter-on core together with Q2's `ODD_MV`.
+
+## Slot-sharing RTL and the default (2026-12-13, branch `todo/me-combined`)
+
+The cycle-neutral variant was built as slot sharing (gmv in the
+co-located candidate's slot when that is empty, the probe in a ring slot,
+the two slots swapped per MB) and is now part of the default
+(`ODD_MV = 1`, `ME_RING = 2`, `ME_COARSE = 1`). Results, cycles and area:
+`docs/todo-me-combined.md`, "Final state"; design and checks:
+`docs/todo-me-HANDOVER.md`.
