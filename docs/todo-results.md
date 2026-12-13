@@ -204,3 +204,54 @@ the orchestrator checked the branch and its commits, not the runs.
   the ME runs beside the intra costs.
 - **Possible follow-up:** the row-order trick would likely save about 180
   LUTs in the even-MV build too.
+
+## Q1: coarse motion search
+
+Status 2026-12-12: **model study done; RTL built on branch
+`todo/coarse-me` (tip f8aac79), not merged, and not ready to turn on:**
+with the parameter on it raises whole-MB cycles/MB. Behind `h264_core`
+parameter `ME_COARSE` (default 0 = today's behaviour). Write-up on the
+branch: `docs/todo-q1-coarse-me.md`; data in
+`docs/phases/data/q1-coarse-me/`; tools in `sim/h264/tools/coarse_me/`.
+The figures are the sub-agent's report; the orchestrator checked the
+branch and its commits, not the runs.
+
+- **Built scheme, "vote + late probe":** one candidate from a majority
+  vote for the previous P picture's dominant non-zero MV, plus one probe MV
+  that steps through the search range, evaluated after the refinement
+  ring. 2 more evaluations, 8 ME cycles.
+- **Pans** (model, QP 26, 480×272, I + 9 P; % intra MBs, today → built):
+  (10, 6) 99.9 → 16.3; (−24, 12) 100 → 17.6; scene cut then pan 99.9 →
+  34.7; (−4, 2) 11.8 → 9.0. A pan beyond ±32 × ±16 stays intra.
+- **No gain on the step 9 clips:** BD-rate −0.0 / −0.0 / −0.1 %
+  (crowd_run / old_town / minecraft, 40×24-MB crops). A full-search oracle
+  gains only −0.4 % on those crops, but −8.8 % on a bottom-left crop of
+  minecraft; only a per-MB decimated pre-search gets near that (−7.2 %),
+  at an estimated ≥ 1,000 LUT.
+- **Cost:** +169 LUT, +145 FF, no BRAM (`p_me` 1,093 → 1,201 LUT, new
+  `p_coarse` 61 LUT); `ltp` 12 → 12.
+- **Cycles, parameter on:** quick regression P frames 131.61 → 134.56
+  cycles/MB; 1080p P frames +2.2 to +6.9. I frames unchanged.
+- **Checks:** parameter off: 54/54 identical to master (`--ab`); cocotb
+  `p_coarse` 1/1, `p_me` 3/3, `p_s1` 3/3, `core` 9/9. Parameter on: the
+  same benches bit-exact against the model, regression 54/54 conformant.
+  Broken variants caught at the `p_coarse` and `p_me` level; two of them
+  are not caught by the `p_s1` bench.
+- **Finding that contradicts PLAN.md and the Q2 note above:** the ME has
+  no spare cycles in practice. Each extra evaluation shows up in whole-MB
+  cycles, up to almost 1:1, and S1 is serial per MB (`s1_intra` loads the
+  next MB only after the record, which waits for `p_s1`). So the P floor
+  is S1-bound for inter MBs, not S2-bound; PLAN.md's "S1 has room for ~5
+  more 4-cycle candidates" does not hold.
+- **To make it cycle-neutral (not built):** issue the two evaluations in
+  the 8 idle cycles between `mb_go` and the first candidate read
+  (estimated +60–80 LUT). It reworks the same `p_me` schedule as Q2's
+  `ME_RING`, so do it after the branches are combined.
+- **Open disagreement:** Q2 reported crowd_run panned by (−5, 3) as 87–100 %
+  intra with odd MVs; Q1's model gives 10.6 % on a crop of the same frame.
+  Not resolved.
+- **Not measured:** whole-frame or RTL BD-rate, real clips with a camera
+  pan, `ME_COARSE` together with `ODD_MV`, P&R.
+- `rtl/h264/eval/pnr.sh`, `rtl/top/area.sh` and
+  `formal/handoff/make_package.sh` do not list `p/p_coarse.v`; a
+  parameter-on build must add it.
