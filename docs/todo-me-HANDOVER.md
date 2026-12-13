@@ -109,7 +109,7 @@ must be (re)run**; the 05cfc80 results show what to expect.
 | `p_s1` default, COARSE=1, ODD=1 RING=1 COARSE=1 | PASSED 3/3 each | PASSED 3/3 each (`build/h264/coarse/log/b4.log`) |
 | `p_s1` ODD=1 RING=2 with and without COARSE | NOT RUN | PASSED 3/3 each |
 | `p_s1` COARSE=1 CO_BUG=3 | caught | PASSED: caught (2 of 3 fail), also with ODD=1 RING=2 |
-| `p_s1` COARSE=1 CO_BUG=2, ME_BUG=7 | **not caught** (they change no record in `p_s1`'s sequences; `p_coarse` / `p_me` catch them). Wanted: a `p_coarse` BUG the `p_s1` bench catches, e.g. BUG 4 = probe x resets to −30 | NOT RUN |
+| `p_s1` COARSE=1 CO_BUG=2, ME_BUG=7 | **not caught** (they change no record in `p_s1`'s sequences; `p_coarse` / `p_me` catch them). Wanted: a `p_coarse` BUG the `p_s1` bench catches, e.g. BUG 4 = probe x resets to −30 | `p_coarse` BUG=4 added (x wraps to −32 + step): caught by `p_coarse`, **not caught** by `p_s1` (COARSE=1, and ODD=1 RING=2 COARSE=1: 0 of 3 fail; the probe that differs never wins in the bench pictures). `p_s1` ODD=1 RING=2 COARSE=1 ME_BUG=7: **caught** (1 of 3 fail). `build/h264/coarse/log/b6.log` |
 | `core` default, ME_COARSE=1, ODD_MV=1 ME_RING=1 ME_COARSE=1 | PASSED 9/9 each | NOT RUN |
 | `core` ODD_MV=1 ME_RING=2 with and without ME_COARSE | NOT RUN | NOT RUN |
 | regression 0/0 `--ab` master | PASSED 54/54 identical, 136.11 cycles/MB | NOT RUN |
