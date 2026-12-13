@@ -276,7 +276,17 @@ module edid_proxy #(
 	wire       oldasp = vminor < 8'd3;
 	wire [7:0] thr = (b1s[7:6] == 2'd0) ? (oldasp ? 8'd104 : 8'd185) : (b1s[7:6] == 2'd1) ? 8'd149 :
 	                 (b1s[7:6] == 2'd2) ? 8'd137 : 8'd209;
-	wire       std_ok = rd != 0 && rd <= thr && (b1s[5:0] == 0 || (rd <= 8'd113 && b1s[5:0] <= 6'd25));
+	// thr and the b1s tests registered (timing: vminor/b1s -> thr -> compare with rd -> owd
+	// led sysclk). b1s is loaded in the M_B pair's ph 1 clock, then the rwait stall clock
+	// loads these, and std_ok is only used in ph 2, one clock later: same values.
+	reg  [7:0] thr_q = 0;
+	reg        b1z_q = 1'b0, b1le_q = 1'b0;
+	always @(posedge clk) begin
+		thr_q  <= thr;
+		b1z_q  <= b1s[5:0] == 0;
+		b1le_q <= b1s[5:0] <= 6'd25;
+	end
+	wire       std_ok = rd != 0 && rd <= thr_q && (b1z_q || (rd <= 8'd113 && b1le_q));
 	wire       moved = isdtd_b[0] && !sup_b[0] && best_valid;
 	wire [7:0] slot_addr = (s == 0) ? 8'd54 : (s == 1) ? 8'd72 : (s == 2) ? 8'd90 : 8'd108;
 	reg  [2:0] smode;
