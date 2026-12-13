@@ -99,7 +99,7 @@ module fe_video #(
 	wire [7:0]  hdr_mbw, hdr_mbh;
 	wire [3:0]  hdr_vpad;
 	wire        hdr_disc, hdr_ycc, hdr_lim;
-	fe_frame #(.HALVE_BELOW(HALVE_BELOW)) frame (.clk(vid_clk), .rst(vrst), .tap(vid_tap), .mode(vid_mode),
+	fe_frame #(.HALVE_BELOW(HALVE_BELOW), .BUG(BUG)) frame (.clk(vid_clk), .rst(vrst), .tap(vid_tap), .mode(vid_mode),
 		.avi(vid_avi), .pts(pts_v), .cfg_full(cfg_v[0]), .cfg_every(cfg_v[1]), .disc_set(ovf),
 		.s_v(s_v), .s_d(s_d), .s_sof(s_sof), .s_eol(s_eol), .s_lastrow(s_lastrow), .s_abort(s_abort),
 		.sel(sel), .is422(is422), .hdr_pts(hdr_pts), .hdr_mbw(hdr_mbw), .hdr_mbh(hdr_mbh),
@@ -107,13 +107,13 @@ module fe_video #(
 
 	wire        k_v, k_sof, k_eol, k_lastrow, k_abort;
 	wire [7:0]  k_y, k_cb, k_cr;
-	fe_csc csc (.clk(vid_clk), .sel(sel), .is422(is422), .i_v(s_v), .i_d(s_d), .i_sof(s_sof), .i_eol(s_eol),
+	fe_csc #(.BUG(BUG)) csc (.clk(vid_clk), .sel(sel), .is422(is422), .i_v(s_v), .i_d(s_d), .i_sof(s_sof), .i_eol(s_eol),
 		.i_lastrow(s_lastrow), .i_abort(s_abort), .o_v(k_v), .o_y(k_y), .o_cb(k_cb), .o_cr(k_cr),
 		.o_sof(k_sof), .o_eol(k_eol), .o_lastrow(k_lastrow), .o_abort(k_abort));
 
 	wire        y_v, y_sof, y_eol, y_lastrow, c_v, c_eol, c_lastrow, d_abort;
 	wire [7:0]  y, c_cb, c_cr;
-	fe_ds ds (.clk(vid_clk), .rst(vrst), .i_v(k_v), .i_y(k_y), .i_cb(k_cb), .i_cr(k_cr), .i_sof(k_sof),
+	fe_ds #(.BUG(BUG)) ds (.clk(vid_clk), .rst(vrst), .i_v(k_v), .i_y(k_y), .i_cb(k_cb), .i_cr(k_cr), .i_sof(k_sof),
 		.i_eol(k_eol), .i_lastrow(k_lastrow), .i_abort(k_abort), .y_v(y_v), .y(y), .y_sof(y_sof),
 		.y_eol(y_eol), .y_lastrow(y_lastrow), .c_v(c_v), .c_cb(c_cb), .c_cr(c_cr), .c_eol(c_eol),
 		.c_lastrow(c_lastrow), .o_abort(d_abort));
@@ -121,7 +121,7 @@ module fe_video #(
 	wire        l_push, c_push, l_full, c_full;
 	wire [66:0] l_din, c_din;
 	wire [63:0] hdr = {8'd0, hdr_lim, hdr_ycc, hdr_disc, hdr_vpad, hdr_mbh, hdr_mbw, hdr_pts};
-	fe_pack pack (.clk(vid_clk), .rst(vrst), .hdr(hdr), .y_v(y_v), .y(y), .y_sof(y_sof), .y_eol(y_eol),
+	fe_pack #(.BUG(BUG)) pack (.clk(vid_clk), .rst(vrst), .hdr(hdr), .y_v(y_v), .y(y), .y_sof(y_sof), .y_eol(y_eol),
 		.y_lastrow(y_lastrow), .c_v(c_v), .c_cb(c_cb), .c_cr(c_cr), .c_eol(c_eol), .c_lastrow(c_lastrow),
 		.i_abort(d_abort), .l_push(l_push), .l_din(l_din), .l_full(l_full), .c_push(c_push),
 		.c_din(c_din), .c_full(c_full), .ovf(ovf));
@@ -132,16 +132,16 @@ module fe_video #(
 	// ---------------- crossing
 	wire        l_valid, c_valid, l_pop, c_pop, vflush;
 	wire [66:0] l_dout, c_dout;
-	fe_afifo #(.W(67), .AW(FIFO_AW)) lfifo (.wclk(vid_clk), .wrst(vrst), .push(l_push), .din(l_din),
+	fe_afifo #(.W(67), .AW(FIFO_AW), .BUG(BUG)) lfifo (.wclk(vid_clk), .wrst(vrst), .push(l_push), .din(l_din),
 		.full(l_full), .rclk(ps_clk), .pop(l_pop), .dout(l_dout), .valid(l_valid), .rflush(vflush));
-	fe_afifo #(.W(67), .AW(FIFO_AW)) cfifo (.wclk(vid_clk), .wrst(vrst), .push(c_push), .din(c_din),
+	fe_afifo #(.W(67), .AW(FIFO_AW), .BUG(BUG)) cfifo (.wclk(vid_clk), .wrst(vrst), .push(c_push), .din(c_din),
 		.full(c_full), .rclk(ps_clk), .pop(c_pop), .dout(c_dout), .valid(c_valid), .rflush());
 	wire unsup_p, ovf_p;
 	sync_bits #(2) sst (.clk(ps_clk), .d({unsup, ovf_tog}), .q({unsup_p, ovf_p}));
 
 	// ---------------- FCLK0
 	wire err_axi, err_frame;
-	fe_inwr #(.STRIDE(IN_STRIDE), .MAXO(MAXO)) inwr (.clk(ps_clk), .en(fe_enable), .vflush(vflush),
+	fe_inwr #(.STRIDE(IN_STRIDE), .MAXO(MAXO), .BUG(BUG)) inwr (.clk(ps_clk), .en(fe_enable), .vflush(vflush),
 		.in_base(in_base),
 		.l_valid(l_valid), .l_dout(l_dout), .l_pop(l_pop), .c_valid(c_valid), .c_dout(c_dout), .c_pop(c_pop),
 		.hp_awaddr(hp_awaddr), .hp_awlen(hp_awlen), .hp_awvalid(hp_awvalid), .hp_awready(hp_awready),

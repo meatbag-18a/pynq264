@@ -111,9 +111,9 @@ def check_ffmpeg(tmp):
 
 def check_tiling():
     rng = np.random.default_rng(3)
-    for (w, h) in ((16, 16), (40, 24), (37, 19), (64, 50)):
+    for (w, h) in ((16, 16), (40, 24), (37, 19), (64, 50), (48, 20), (5, 1)):
         ycc = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
-        y, cb, cr = M.ds420(M.pad16(ycc))
+        y, cb, cr = M.to420(ycc)
         buf = M.tile(y, cb, cr)
         pw, ph = (w + 15) // 16 * 16, (h + 15) // 16 * 16
         assert len(buf) == pw * ph // 256 * 384
@@ -123,10 +123,11 @@ def check_tiling():
                 mb = (yy // 16) * (pw // 16) + xx // 16
                 assert buf[mb * 384 + (yy % 16) * 16 + xx % 16] == px(yy, xx, 0)
         for cy in range(ph // 2):
+            src = min(cy, (h + 1) // 2 - 1)            # padding rows repeat the last chroma row
             for cx in range(pw // 2):
                 mb = (cy // 8) * (pw // 16) + cx // 8
                 for c in (1, 2):
-                    s = sum(px(2 * cy + i, 2 * cx + j, c) for i in (0, 1) for j in (0, 1))
+                    s = sum(px(2 * src + i, 2 * cx + j, c) for i in (0, 1) for j in (0, 1))
                     assert buf[mb * 384 + 256 + 64 * (c - 1) + (cy % 8) * 8 + cx % 8] == (s + 2) >> 2
         y2, cb2, cr2 = M.untile(buf, pw // 16, ph // 16)
         assert (y2 == y).all() and (cb2 == cb).all() and (cr2 == cr).all()

@@ -12,10 +12,13 @@ Definitions (the RTL follows these exactly):
   the line. An odd last pixel uses the previous pair's Cr (0x800 if there is none).
 - Matrix: rtl/fe/gen_csc.py (12-bit inputs, 16 fraction bits, offset with the rounding
   half, >> 20, clamp to 0..255).
-- Padding: the last column, then the last row, are repeated up to the next multiple of 16
-  (in 4:4:4, before the chroma subsampling).
-- 4:2:0: Cb, Cr = (a + b + c + d + 2) >> 2 over each 2 x 2 block of the padded picture:
-  chroma sited in the centre of the block (H.264 chroma_sample_loc_type 1).
+- Column padding: the last column is repeated up to the next multiple of 16 (in 4:4:4,
+  before the chroma subsampling).
+- 4:2:0: Cb, Cr = (a + b + c + d + 2) >> 2 over each 2 x 2 block: chroma sited in the
+  centre of the block (H.264 chroma_sample_loc_type 1). A last row without a partner (odd
+  height) is paired with its own copy.
+- Row padding: the last luma row and the last chroma row are repeated up to the next
+  multiple of 16 (8) rows.
 """
 import sys
 from pathlib import Path
@@ -99,8 +102,20 @@ def untile(buf, mbw, mbh):
     return y, cb, cr
 
 
+def to420(ycc):
+    """(h, w, 3) YCbCr 4:4:4 -> padded planes Y (16 mbh, 16 mbw), Cb, Cr (8 mbh, 8 mbw)."""
+    h, w, _ = ycc.shape
+    p = np.pad(ycc, ((0, h % 2), (0, -w % 16), (0, 0)), mode="edge")
+    y, cb, cr = ds420(p)
+    y = y[:h]
+    rows = -h % 16
+    return (np.pad(y, ((0, rows), (0, 0)), mode="edge"),
+            np.pad(cb, ((0, (h + rows) // 2 - cb.shape[0]), (0, 0)), mode="edge"),
+            np.pad(cr, ((0, (h + rows) // 2 - cr.shape[0]), (0, 0)), mode="edge"))
+
+
 def planes(raw, sel, is422):
-    return ds420(pad16(csc(unpack(raw, is422), sel)))
+    return to420(csc(unpack(raw, is422), sel))
 
 
 def frame_bytes(raw, sel, is422):

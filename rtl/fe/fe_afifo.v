@@ -14,7 +14,8 @@
 `default_nettype none
 module fe_afifo #(
 	parameter integer W  = 67,
-	parameter integer AW = 9
+	parameter integer AW = 9,
+	parameter integer BUG = 0
 ) (
 	input  wire         wclk,
 	input  wire         wrst,
@@ -51,7 +52,7 @@ module fe_afifo #(
 		rg1    <= rgray;
 		rg2    <= rg1;
 		rptr_w <= g2b(rg2);
-		full   <= wused_n >= (1 << AW) - 1;
+		full   <= wused_n >= (BUG == 8 ? (1 << AW) + 2 : (1 << AW) - 1);
 		if (wr)
 			mem[wptr[AW-1:0]] <= din;
 		if (wrst)
@@ -73,8 +74,10 @@ module fe_afifo #(
 		wg2    <= wg1;
 		wptr_r <= g2b(wg2);
 		if (rflush) begin
-			rptr  <= wptr_r;
-			rgray <= wptr_r ^ (wptr_r >> 1);
+			if (BUG != 9) begin
+				rptr  <= wptr_r;
+				rgray <= wptr_r ^ (wptr_r >> 1);
+			end
 			valid <= 1'b0;
 		end else if (fetch) begin
 			rptr  <= rnext;

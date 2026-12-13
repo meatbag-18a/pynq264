@@ -15,7 +15,9 @@
 // if a FIFO is full or the previous frame's terminator is still waiting; a data entry
 // that finds its FIFO full aborts the frame (`ovf`). i_abort aborts the frame in progress.
 `default_nettype none
-module fe_pack (
+module fe_pack #(
+	parameter integer BUG = 0          // bench self-test (sim/fe/run.py --bugs)
+) (
 	input  wire        clk,
 	input  wire        rst,
 	input  wire [63:0] hdr,
@@ -51,9 +53,10 @@ module fe_pack (
 	assign l_din  = {lk, llr, ld};
 	assign c_din  = {ck, clr_, cd};
 	// lost in this clock: a header pair or a data entry that found a FIFO full
-	wire lost = (hdr_w && !hdr_ok) || (lw && lk == K_DATA && l_full) || (cw && ck == K_DATA && c_full);
+	wire lost = (hdr_w && !hdr_ok) ||
+	            (BUG != 7 && ((lw && lk == K_DATA && l_full) || (cw && ck == K_DATA && c_full)));
 	wire kill = lost || i_abort || rst;
-	wire [63:0] lsr_n = {y, lsr[63:8]};
+	wire [63:0] lsr_n = BUG == 6 ? {lsr[55:0], y} : {y, lsr[63:8]};
 	wire [63:0] sb_n  = {c_cb, sb[63:8]};
 	wire [63:0] sr_n  = {c_cr, sr[63:8]};
 	wire        busy  = live_l || live_c || open_l || open_c || lw || cw;
@@ -121,7 +124,8 @@ module fe_pack (
 			if (busy || kill) begin
 				// the previous frame is not through: this one is not opened; a frame
 				// still in progress is cut
-				ovf    <= 1'b1;
+				if (busy || lost)
+					ovf <= 1'b1;
 				live_l <= 1'b0;
 				live_c <= 1'b0;
 				if (!kill) begin
@@ -139,7 +143,7 @@ module fe_pack (
 				live_c <= 1'b1;
 				lw <= 1'b1; lk <= K_HDR; ld <= hdr; llr <= 1'b0;
 				cw <= 1'b1; ck <= K_HDR; cd <= hdr; clr_ <= 1'b0; ctwo <= 1'b0;
-				lsr  <= {y, 56'd0};
+				lsr  <= BUG == 6 ? {56'd0, y} : {y, 56'd0};
 				lcnt <= 3'd1;
 				ccnt <= 3'd0;
 			end

@@ -56,6 +56,7 @@ def run(name, params=None, tests=None, tag=None):
     runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True, includes=[RTL, HDMI],
                  parameters=params, timescale=("1ps", "1ps"), build_args=["-DSIM", "-g2012"])
     env = {"PYTHONPATH": f"{HERE}:{CAPSIM}"}
+    module = os.environ.get("BENCH_MODULE", module)
     tests = tests or os.environ.get("BENCH_TESTS")
     kw = {"test_filter": tests} if tests else {}
     results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,

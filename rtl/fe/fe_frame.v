@@ -29,7 +29,8 @@
 module fe_frame #(
 	parameter integer HALVE_BELOW = 2400,
 	parameter integer MAX_W = 1920,
-	parameter integer MAX_H = 1088
+	parameter integer MAX_H = 1088,
+	parameter integer BUG = 0
 ) (
 	input  wire        clk,
 	input  wire        rst,
@@ -93,7 +94,7 @@ module fe_frame #(
 	reg  [52:0] mode_prev = 53'd0;
 	reg  [4:0]  fmt_prev = 5'd0;
 	reg  [32:0] pts_vs = 33'd0, period = 33'd0;
-	wire        rgb_lim = a_q == 2'd1 || (a_q != 2'd2 && a_vic >= 8'd2);
+	wire        rgb_lim = a_q == 2'd1 || (a_q != 2'd2 && a_vic >= 8'd2 && BUG != 18);
 	wire        is601 = a_c == 2'd1 || (a_c == 2'd3 && (a_ec == 3'd0 || a_ec == 3'd2 || a_ec == 3'd3)) ||
 	                    (a_c == 2'd0 && sd);
 	wire [4:0]  fmt = {cfg_full, f_422, f_type};
@@ -127,7 +128,7 @@ module fe_frame #(
 	reg  [12:0] hcnt = 13'd0, h_l = 13'd0;
 	reg  [11:0] row = 12'd0, v_l = 12'd0;
 	wire        ok   = m_ok && m_same && f_same && !f_unsup;
-	wire        take = cfg_every || !halve || phase;
+	wire        take = cfg_every || !halve || phase || BUG == 15;
 	wire        go   = ok && take;
 	wire        px_first = de_d && first;
 	wire        px_last  = de_d && !de_i;
@@ -165,7 +166,7 @@ module fe_frame #(
 					v_l <= v_active;
 					sel <= {f_type, cfg_full};
 					is422    <= f_422;
-					hdr_pts  <= pts;
+					hdr_pts  <= BUG == 17 ? pts_vs : pts;
 					hdr_mbw  <= w16[11:4];
 					hdr_mbh  <= h16[11:4];
 					hdr_vpad <= 4'd0 - v_active[3:0];
@@ -185,7 +186,7 @@ module fe_frame #(
 				if (px_last) begin
 					hcnt <= 13'd0;
 					row  <= row_n + 12'd1;
-					if (hc_n + 13'd1 != h_n) begin      // wrong line length
+					if (hc_n + 13'd1 != h_n && BUG != 16) begin      // wrong line length
 						s_abort <= 1'b1;
 						cap     <= 1'b0;
 						disc    <= 1'b1;

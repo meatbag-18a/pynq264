@@ -119,8 +119,8 @@ class Encoder:
     until release() is called). Checks the protocol: a handed-over buffer is not written
     until it is released."""
 
-    def __init__(self, dut, hp, hold=0, take_delay=0, auto=True):
-        self.dut, self.hp, self.clk = dut, hp, dut.ps_clk
+    def __init__(self, dut, hp, hold=0, take_delay=0, auto=True, clk=None):
+        self.dut, self.hp, self.clk = dut, hp, (clk if clk is not None else dut.ps_clk)
         self.hold, self.take_delay, self.auto = hold, take_delay, auto
         self.frames = []           # dicts: buf, pts, mbw, mbh, flags, data
         self.drops = 0
@@ -244,3 +244,48 @@ def match(enc_frames, expected):
             raise AssertionError("frame of unexpected size")
         out.append(hits[0])
     return out
+
+
+# ---------------------------------------------------------------- FIFO entry level
+K_DATA, K_HDR, K_EOF, K_ABORT = 0, 1, 2, 3
+
+
+def entry(kind, data=0, lastrow=0):
+    return (kind << 65) | (lastrow << 64) | data
+
+
+def hdr_word(pts, mbw, mbh, vpad, disc=0, ycc=0, lim=0):
+    return pts | (mbw << 33) | (mbh << 41) | (vpad << 49) | (disc << 53) | (ycc << 54) | (lim << 55)
+
+
+def ds_rows(ycc):
+    """(h, w, 3) YCbCr 4:4:4 -> what fe_ds emits: column-padded luma rows (h of them) and
+    the chroma rows (ceil(h / 2)); from the model's pad16 + ds420."""
+    h = ycc.shape[0]
+    y, cb, cr = M.ds420(M.pad16(ycc))
+    return y[:h], cb[:(h + 1) // 2], cr[:(h + 1) // 2]
+
+
+def fifo_entries(ycc, pts=0, disc=0, ycc_flag=0, lim=0):
+    """The luma and chroma FIFO contents fe_pack produces for one frame."""
+    h, w, _ = ycc.shape
+    y, cb, cr = ds_rows(ycc)
+    hdr = entry(K_HDR, hdr_word(pts, (w + 15) // 16, (h + 15) // 16, -h % 16, disc, ycc_flag, lim))
+    lu, ch = [hdr], [hdr]
+    for r in range(h):
+        row = y[r].tobytes()
+        lu += [entry(K_DATA, int.from_bytes(row[k:k + 8], "little"), int(r == h - 1)) for k in range(0, len(row), 8)]
+    for r in range(cb.shape[0]):
+        b, c = cb[r].tobytes(), cr[r].tobytes()
+        last = int(r == cb.shape[0] - 1)
+        for k in range(0, len(b), 8):
+            ch.append(entry(K_DATA, int.from_bytes(b[k:k + 8], "little"), last))
+            ch.append(entry(K_DATA, int.from_bytes(c[k:k + 8], "little"), last))
+    lu.append(entry(K_EOF))
+    ch.append(entry(K_EOF))
+    return lu, ch
+
+
+def ycc_bytes(ycc):
+    """Expected buffer contents for a YCbCr 4:4:4 picture (padding, 4:2:0, tiling)."""
+    return M.tile(*M.to420(ycc))

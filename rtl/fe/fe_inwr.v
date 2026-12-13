@@ -26,7 +26,8 @@
 `default_nettype none
 module fe_inwr #(
 	parameter [31:0]  STRIDE = 32'h0040_0000,
-	parameter integer MAXO   = 8
+	parameter integer MAXO   = 8,
+	parameter integer BUG    = 0
 ) (
 	input  wire        clk,
 	input  wire        en,
@@ -169,7 +170,7 @@ module fe_inwr #(
 	reg  [53:0] q_mem [0:3];
 	reg  [2:0]  q_w = 3'd0, q_r = 3'd0;
 	wire [53:0] q_head = q_mem[q_r[1:0]];
-	wire        frame_end = fst == F_WRITE && l_done && c_done && axi_idle;
+	wire        frame_end = fst == F_WRITE && l_done && c_done && (axi_idle || BUG == 12);
 	wire        good = l_ok && c_ok && !kill && en;
 
 	always @(posedge clk) begin
@@ -232,7 +233,7 @@ module fe_inwr #(
 			lh_d    <= {l_dout[63:0], l_h0};
 			lh_v    <= 1'b1;
 			lh_addr <= l_addr;
-			lh_rep  <= l_lr ? h_vpad : 4'd0;
+			lh_rep  <= (l_lr && BUG != 10) ? h_vpad : 4'd0;
 			l_half  <= 1'b0;
 			if (l_mbx != h_mbw - 8'd1) begin
 				l_mbx  <= l_mbx + 8'd1;
@@ -260,7 +261,7 @@ module fe_inwr #(
 			l_bad <= 1'b1;                               // data after the last row
 		if (l_end) begin
 			l_done <= 1'b1;
-			l_ok   <= lkind == K_EOF;
+			l_ok   <= lkind == K_EOF && l_complete && !l_half && !l_bad;
 			if (lkind == K_EOF && !kill && (!l_complete || l_half || l_bad))
 				err_frame <= 1'b1;
 		end
@@ -278,10 +279,10 @@ module fe_inwr #(
 			ch_rep  <= c_lr ? h_vpad[3:1] : 3'd0;
 			c_sel   <= ~c_sel;
 			if (!c_sel)
-				c_addr <= c_addr + 32'd64;
+				c_addr <= c_addr + (BUG == 11 ? 32'd56 : 32'd64);
 			else if (c_mbx != h_mbw - 8'd1) begin
 				c_mbx  <= c_mbx + 8'd1;
-				c_addr <= c_addr + 32'd320;
+				c_addr <= c_addr + (BUG == 11 ? 32'd328 : 32'd320);
 			end else begin
 				c_mbx <= 8'd0;
 				if (c_lr) begin
@@ -305,7 +306,7 @@ module fe_inwr #(
 			c_bad <= 1'b1;
 		if (c_end) begin
 			c_done <= 1'b1;
-			c_ok   <= ckind == K_EOF;
+			c_ok   <= ckind == K_EOF && c_complete && !c_sel && !c_bad;
 			if (ckind == K_EOF && !kill && (!c_complete || c_sel || c_bad))
 				err_frame <= 1'b1;
 		end
@@ -346,7 +347,7 @@ module fe_inwr #(
 				fst <= F_DROP;
 				if (en) begin
 					drop_pulse <= 1'b1;
-					pend_disc  <= 1'b1;
+					if (BUG != 14) pend_disc <= 1'b1;
 				end
 			end
 		end
@@ -366,7 +367,7 @@ module fe_inwr #(
 				q_w       <= q_w + 3'd1;
 				pend_disc <= 1'b0;
 			end else begin
-				b_free[cur] <= 1'b1;
+				if (BUG != 13) b_free[cur] <= 1'b1;
 				pend_disc   <= 1'b1;
 			end
 		end

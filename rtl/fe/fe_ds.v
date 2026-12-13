@@ -14,7 +14,9 @@
 // pixels on odd rows (and on an even last row), c_eol on the last sample of the row,
 // c_lastrow on the last chroma row. o_abort: in stream order with the luma.
 `default_nettype none
-module fe_ds (
+module fe_ds #(
+	parameter integer BUG = 0          // bench self-test (sim/fe/run.py --bugs)
+) (
 	input  wire       clk,
 	input  wire       rst,
 	input  wire       i_v,
@@ -79,8 +81,9 @@ module fe_ds (
 	reg [8:0]  hs_cb, hs_cr;
 	wire [9:0] cx_c   = y_sof ? 10'd0 : cx;
 	wire       rpar_c = y_sof ? 1'b0 : rpar;
-	wire [10:0] s_cb = {2'd0, hs_cb} + (q_rpar ? {2'd0, lbq[8:0]} + 11'd2 : {2'd0, hs_cb} + 11'd2);
-	wire [10:0] s_cr = {2'd0, hs_cr} + (q_rpar ? {2'd0, lbq[17:9]} + 11'd2 : {2'd0, hs_cr} + 11'd2);
+	wire [10:0] rnd = BUG == 4 ? 11'd1 : 11'd2;
+	wire [10:0] s_cb = {2'd0, hs_cb} + (q_rpar ? {2'd0, lbq[8:0]} + rnd : {2'd0, hs_cb} + rnd);
+	wire [10:0] s_cr = {2'd0, hs_cr} + (q_rpar ? {2'd0, lbq[17:9]} + rnd : {2'd0, hs_cr} + rnd);
 	always @(posedge clk) begin
 		if (y_v && xc[0])
 			lbq <= lb[cx_c];
@@ -111,7 +114,7 @@ module fe_ds (
 					rpar <= ~rpar_c;
 			end
 		end
-		if (q_v && (q_rpar || q_last)) begin
+		if (q_v && (q_rpar || (q_last && BUG != 5))) begin
 			c_v       <= 1'b1;
 			c_cb      <= s_cb[9:2];
 			c_cr      <= s_cr[9:2];

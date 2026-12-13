@@ -31,7 +31,9 @@ module fe_mac (
 	end
 endmodule
 
-module fe_csc (
+module fe_csc #(
+	parameter integer BUG = 0          // bench self-test (sim/fe/run.py --bugs)
+) (
 	input  wire        clk,
 	input  wire [3:0]  sel,          // coefficient set (quasi-static: changes between frames)
 	input  wire        is422,
@@ -81,8 +83,8 @@ module fe_csc (
 				u2 <= c3;
 				u0 <= cr_e;
 			end else begin
-				u2 <= cb_m[12:1];
-				u0 <= cr_m[12:1];
+				u2 <= BUG == 2 ? cb_k : cb_m[12:1];
+				u0 <= BUG == 2 ? cr_k : cr_m[12:1];
 			end
 		end
 		if (v3) begin
@@ -114,11 +116,11 @@ module fe_csc (
 	genvar j;
 	generate for (j = 0; j < 3; j = j + 1) begin : row
 		fe_mac m0 (.clk(clk), .a(u0),   .k(k[54*j +: 18]),      .c({{2{o[32*j + 31]}}, o[32*j +: 32]}), .p(pa[j]));
-		fe_mac m1 (.clk(clk), .a(u1d),  .k(k[54*j + 18 +: 18]), .c(pa[j]), .p(pb[j]));
+		fe_mac m1 (.clk(clk), .a(BUG == 3 ? u1 : u1d),  .k(k[54*j + 18 +: 18]), .c(pa[j]), .p(pb[j]));
 		fe_mac m2 (.clk(clk), .a(u2dd), .k(k[54*j + 36 +: 18]), .c(pb[j]), .p(pc[j]));
 	end endgenerate
 	function [7:0] clamp(input [33:0] v);
-		clamp = v[33] ? 8'd0 : |v[32:28] ? 8'd255 : v[27:20];
+		clamp = v[33] ? 8'd0 : (|v[32:28] && BUG != 1) ? 8'd255 : v[27:20];
 	endfunction
 	reg [ML-1:0]   dv = 0;
 	reg [4*ML-1:0] df = 0;
