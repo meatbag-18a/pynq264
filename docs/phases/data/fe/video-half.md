@@ -109,13 +109,11 @@ lines with the CEA 1080p horizontal timing, i.e. the 1080p60 line rate):
   a 1080p60 source delivers 16 pixels per 10.77 clocks: a factor 3.6 of margin at the line
   rate (a factor 7 for 1080p30).
 - `fe_video`, 1920 × 24 (8 padding rows, as 1080 → 1088), DDR always ready: the FIFOs stay
-  nearly empty during the picture and peak at 143 (luma) and 154 (chroma) of 511 entries
-  while the last line's bursts are repeated; that backlog is gone long before the next
-  frame: the last line's repetitions are 3,360 bursts for 1080p, about 3.4 line times at
-  the 1.5 clocks per burst measured above (an estimate; the vertical blanking of 1080p is
-  45 lines).
-- The same with 12 padding rows, AWREADY / WREADY low 40 % of the time and B responses up
-  to 30 clocks late: peaks 212 / 215 entries, no overflow, same bytes.
+  nearly empty during the picture and peak at 169 (luma) and 112 (chroma) of 511 entries
+  while the last line's copies (3,360 1-beat bursts for 1080p) are written.
+- The same with 12 padding rows, AWREADY / WREADY low 40 % of the time, B responses up
+  to 30 clocks late and a 25-line vertical blanking: peaks 227 / 215 entries, no
+  overflow, same bytes (with an 8-line blanking this case overflows the luma FIFO).
 - Drain after the last active line against the vertical blanking (bench `drain`:
   `fe_inwr` alone, FIFO entries fed at the real rate of each timing, the mode's width and
   row padding, AWREADY / WREADY low 40 % of the time; drain = last active pixel to the
@@ -161,8 +159,10 @@ compared byte for byte with the reference model `sim/fe/models/fe_model.py`.
 - No independent reference for: the BT.601 → BT.709 sets beyond the float check, and the
   4:2:2 chroma interpolation beyond the ramp check (it is this document's definition).
 
-**Benches** (46 tests in 9 benches; all pass in one run of `sim/fe/run.py`, see "Area and
-depth" for the RTL state):
+**Benches** (46 tests in 9 benches). On the final RTL (`506c105`) all 46 pass: the block
+benches `afifo` 6, `csc` 5, `ds` 4, `frame` 5, `pack` 5 in one full run whose RTL of these
+blocks is unchanged since; `inwr` 9, `drain` 1, `video_ovf` 1 and `video` 10 re-run on the
+final `fe_inwr`:
 
 | bench | DUT | tests | covers |
 |---|---|---:|---|
@@ -234,8 +234,9 @@ row (three equal modes).
 | 18 | `fe_frame`: RGB default range ignores the VIC | `frame` |
 | 19 | `fe_inwr`: header tags of the two FIFOs not compared (`fe_err[3]`) | `inwr` (`fifo_desync`) |
 
-All 24 runs (19 faults, five of them also end to end) failed their bench as required (on
-the final RTL: see "Area and depth"). BUG 7 had stopped being caught after the area pass:
+All 24 runs (19 faults, five of them also end to end) failed their bench as required on
+the final RTL (the eight `fe_inwr` runs after its last change, the other 16 in a full
+`--bugs` run with the other blocks' final RTL). BUG 7 had stopped being caught after the area pass:
 with the fault, the frames that lost an entry were still cut by the next frame start,
 because the 97 % stall lasted past their end; the short-stall phase of `video_ovf` now
 catches it (`fe_err` 10 instead of 2). BUG 17 now means "PTS one tick early".
@@ -245,7 +246,7 @@ catches it (`fe_err` 10 instead of 2). BUG 17 now means "PTS one tick early".
 `rtl/fe/syn.sh` (`synth_xilinx -flatten -abc9`, each block alone, as `rtl/top/blk_syn.sh`),
 yosys 0.71. Depth = longest combinational path in cells (`ltp` after deleting flip-flops,
 RAMs and DSPs; LUT, CARRY4 and MUXF count one each). "First" is the first version (commit
-`a9aab49`), "area pass" commit `9e5d020`, "final" the RTL of this section's commit. LUT
+`a9aab49`), "area pass" commit `9e5d020`, "final" commit `506c105`. LUT
 counts LUT1-6 only; LUT-RAM is separate (flat: 9 RAM32M for the hand-off queue = 36 LUT
 sites, 31 SRL16E = 67 in all). Flat results vary by ~±10 LUT with unrelated small changes
 (ABC); per-block numbers are steadier.
