@@ -13,7 +13,10 @@ module cap_modea_top (
 	wire [27:0] vtap;
 	wire [52:0] vmode;
 	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(1), .DEBUG(0), .MSYS_CORE(1)) b (.*,
-		.clk_core(), .clk_core_locked(), .vid_clk(vclk), .vid_rst(), .vid_tap(vtap), .vid_mode(vmode));
+		.clk_core(), .clk_core_locked(), .vid_clk(vclk), .vid_rst(), .vid_tap(vtap), .vid_mode(vmode),
+		// CAPTURE = 2 ports and the AVI fields: not used here
+		.cap_clk(1'b0), .cap_valid(), .cap_data(), .cap_ready(1'b0), .pts_gray(), .gp0_st(),
+		.gp0_st_clr(1'b0), .vid_avi(), .ps_clk());
 	(* keep *) reg [27:0] vtap_sink = 28'd0;
 	(* keep *) reg [52:0] vmode_sink = 53'd0;
 	always @(posedge vclk) begin

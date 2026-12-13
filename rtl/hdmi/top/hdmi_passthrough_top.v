@@ -12,5 +12,8 @@ module hdmi_passthrough_top (
 	// 4 s after the source HPD first goes high. Cold power-up fix candidate, unused
 	// while the cold-start issue does not reproduce (docs/todo-results.md "H").
 	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1)) b (.*,
-		.clk_core(), .clk_core_locked(), .vid_clk(), .vid_rst(), .vid_tap(), .vid_mode());
+		.clk_core(), .clk_core_locked(), .vid_clk(), .vid_rst(), .vid_tap(), .vid_mode(),
+		// CAPTURE = 2 ports and the AVI fields: not used here
+		.cap_clk(1'b0), .cap_valid(), .cap_data(), .cap_ready(1'b0), .pts_gray(), .gp0_st(),
+		.gp0_st_clr(1'b0), .vid_avi(), .ps_clk());
 endmodule

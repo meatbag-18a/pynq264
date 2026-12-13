@@ -61,7 +61,11 @@ module hdmi_audio #(
 	output wire        m_valid_o,
 	output wire [63:0] m_data_o,
 	input  wire        m_ready_i,
-	output wire [32:0] pts_gray_o        // sysclk 90 kHz PTS, Gray code (pts_sync it elsewhere)
+	output wire [32:0] pts_gray_o,       // sysclk 90 kHz PTS, Gray code (pts_sync it elsewhere)
+	// AVI InfoFrame fields for mode A's colour converter (clk_px; read-only tap of the
+	// parser's registers): {avi_valid, VIC (PB4), YQ (PB5[7:6]), Q (PB3[3:2]),
+	// EC (PB3[6:4]), C (PB2[7:6]), Y (PB1[7:5])}
+	output wire [20:0] avi_o
 );
 	// ---------------- JTAG ctrl -> pulses in both domains
 	wire [31:0] ctrl;
@@ -103,18 +107,22 @@ module hdmi_audio #(
 	pts90k #(.INC(PTS_INC), .MOD(PTS_MOD), .INIT(PTS_INIT)) ptsc (.clk(clk_sys), .pts(pts_sys), .pts_gray(pts_gray), .tick());
 	pts_sync ptss (.clk(clk_px), .gray(pts_gray), .pts(pts_px));
 	assign pts_gray_o = pts_gray;
+	wire         avi_valid;
+	wire [223:0] avi_pb;
+	assign avi_o = {avi_valid, avi_pb[39:32], avi_pb[47:46], avi_pb[27:26], avi_pb[30:28], avi_pb[23:22],
+		avi_pb[15:13]};
 	wire [19:0] khz_sys = (rx_khz > 32'hfffff) ? 20'hfffff : rx_khz[19:0];
 	wire [19:0] khz_px;
 	cdc_hold #(.W(20), .PER_LOG2(HOLD_LOG2)) khz (.aclk(clk_sys), .d(khz_sys), .bclk(clk_px), .q(khz_px));
 
 	// ---------------- decoder (pixel clock)
-	wire         aud_valid, cs_valid, acr_valid, avi_valid, aif_valid;
+	wire         aud_valid, cs_valid, acr_valid, aif_valid;
 	wire [23:0]  aud_l, aud_r, avi_hdr, aif_hdr;
 	wire [10:0]  aud_flags;
 	wire [191:0] cs_l, cs_r;
 	wire [19:0]  acr_n, acr_cts, fs_hz;
 	wire [2:0]   fs_code;
-	wire [223:0] avi_pb, aif_pb;
+	wire [223:0] aif_pb;
 	wire [7:0]   other_type;
 	wire [15:0]  c_pkt, c_frm, c_nomark, c_hc, c_hb, c_sc, c_sb, c_perr, c_blk, c_l1, c_acr, c_acrb, c_avi, c_avib,
 	             c_aif, c_aifb, c_null, c_oth;

@@ -27,6 +27,13 @@
 //   the audio FIFO's read side runs on FCLK0 and is written to the DDR ring
 //   (docs/capture-interface.md); hdmi_audio's capture RAM is left out. Only the audio
 //   FIFO's read side connects the capture tap to the PS: the repeater path is unchanged.
+// CAPTURE = 2 (mode A, rtl/top/mode_a_top.v): the capture engine and the PS7 are outside
+//   (rtl/ps7/ps7_mode_a.v, which needs more of the PS7 than ps7_capture has): the audio
+//   FIFO's read side (cap_valid / cap_data / cap_ready, in cap_clk = FCLK0 from that
+//   wrapper), the 90 kHz PTS (pts_gray) and the STATUS_GP0 words (gp0_st, cleared by a
+//   toggle of gp0_st_clr) are ports. With CAPTURE = 0 or 1 those inputs are unused and
+//   may be left open (cap_valid / cap_data then read 0; pts_gray and gp0_st are driven
+//   whenever AUDIO / STATUS_GP0 build them).
 // DEBUG = 1 (all bring-up tops): everything above. DEBUG = 0 (mode A, rtl/top/): no JTAG
 //   (neither USER1 nor USER2), no frame CRC, no 32-bit error counters, no snapshots, no
 //   capture statistics and no Gate A registers (ps7_capture DEBUG). The LEDs and BTN0-2
@@ -80,7 +87,18 @@ module hdmi_rx_board #(
 	output wire        vid_clk,          // recovered pixel clock
 	output wire        vid_rst,          // its reset
 	output wire [27:0] vid_tap,          // {de, hsync, vsync, hdmi, rgb[23:0]}
-	output wire [52:0] vid_mode          // {interlaced, h_pol, v_pol, v_active, v_total, h_active, h_total}
+	output wire [52:0] vid_mode,         // {interlaced, h_pol, v_pol, v_active, v_total, h_active, h_total}
+	// CAPTURE = 2: the capture engine's side of the audio path and the status words
+	input  wire         cap_clk,         // FCLK0 from the PS wrapper outside
+	output wire         cap_valid,
+	output wire [63:0]  cap_data,
+	input  wire         cap_ready,
+	output wire [32:0]  pts_gray,        // 90 kHz PTS, Gray code (sysclk); 0 without AUDIO
+	output wire [127:0] gp0_st,          // STATUS_GP0 words (slow levels, any clock)
+	input  wire         gp0_st_clr,      // CAPTURE = 2: toggles to clear the sticky flag
+	// AVI InfoFrame fields (vid_clk; hdmi_audio avi_o; 0 without AUDIO): {valid, VIC[7:0],
+	// YQ[1:0], Q[1:0], EC[2:0], C[1:0], Y[2:0]}
+	output wire [20:0]  vid_avi
 );
 	// ---------------- system clock domain (125 MHz)
 	wire c200_u, c200, l200;
@@ -211,8 +229,7 @@ module hdmi_rx_board #(
 	end endgenerate
 
 	// bring-up status words for the capture engine's registers (STATUS_GP0; built at the end)
-	wire [127:0] gp0_st;
-	wire         gp0_st_clr;
+	wire         st_clr_i;       // the clear toggle: from ps7_capture, or the port (CAPTURE = 2)
 
 	// ---------------- Phase 4 audio (capture-tap consumer, own JTAG chain)
 	generate if (AUDIO) begin : aud
@@ -226,24 +243,40 @@ module hdmi_rx_board #(
 		wire        c_clk, c_valid, c_ready;
 		wire [63:0] c_data;
 		wire [32:0] c_pts_gray;
-		hdmi_audio #(.CAPTURE_OUT(CAPTURE), .DEBUG(DEBUG)) a (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .tap_isl(tap_isl),
+		hdmi_audio #(.CAPTURE_OUT(CAPTURE != 0), .DEBUG(DEBUG)) a (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .tap_isl(tap_isl),
 			.tap_isl_start(tap_isl_start),
 			.tap_isl_nib(tap_nib), .clk_sys(sysclk), .rx_khz(rx_khz), .tck(tck), .jsel(jsel), .jcapture(jcap),
 			.jshift(jsh), .jupdate(jupd), .jtdi(jtdi), .jtdo(jtdo), .aud_seen(),
-			.clk_rd(c_clk), .m_valid_o(c_valid), .m_data_o(c_data), .m_ready_i(c_ready), .pts_gray_o(c_pts_gray));
-		if (CAPTURE) begin : cap
+			.clk_rd(c_clk), .m_valid_o(c_valid), .m_data_o(c_data), .m_ready_i(c_ready), .pts_gray_o(c_pts_gray),
+			.avi_o(vid_avi));
+		assign pts_gray = c_pts_gray;
+		if (CAPTURE == 2) begin : capx
+			assign c_clk     = cap_clk;
+			assign c_ready   = cap_ready;
+			assign st_clr_i  = gp0_st_clr;
+			assign cap_valid = c_valid;
+			assign cap_data  = c_data;
+		end else if (CAPTURE) begin : cap
 			ps7_capture #(.DEBUG(DEBUG), .STATUS(STATUS_GP0)) pc (.aclk(c_clk), .s_valid(c_valid),
 				.s_data(c_data), .s_ready(c_ready), .pts_gray(c_pts_gray), .btn(btn),
-				.st(gp0_st), .st_clr(gp0_st_clr));
+				.st(gp0_st), .st_clr(st_clr_i));
+			assign cap_valid = 1'b0;
+			assign cap_data  = 64'd0;
 		end else begin : nocap
 			assign c_clk   = 1'b0;
 			assign c_ready = 1'b0;
-			assign gp0_st_clr = 1'b0;
+			assign st_clr_i = 1'b0;
+			assign cap_valid = 1'b0;
+			assign cap_data  = 64'd0;
 		end
 		assign ps_clk = c_clk;
 	end else begin : noaud
-		assign gp0_st_clr = 1'b0;
+		assign st_clr_i = 1'b0;
 		assign ps_clk = 1'b0;
+		assign pts_gray = 33'd0;
+		assign vid_avi = 21'd0;
+		assign cap_valid = 1'b0;
+		assign cap_data  = 64'd0;
 	end endgenerate
 
 	// ---------------- transmit
@@ -341,7 +374,7 @@ module hdmi_rx_board #(
 	end
 	// ---------------- bring-up status words (STATUS_GP0)
 	generate if (STATUS_GP0) begin : gst
-		hdmi_gp0_status gs (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .clr_tog(gp0_st_clr),
+		hdmi_gp0_status gs (.clk_px(rx1), .rst_px(rx_rst), .clr_px(clr), .clr_tog(st_clr_i),
 			.err_any(err_any), .err_last(err_last), .flags(flags), .lane_locked(lane_locked),
 			.v_pol(v_pol), .h_pol(h_pol), .rx_cls(rx_cls), .drp_error(drp_error), .core_locked(l200),
 			.h_active(h_active), .h_total(h_total), .v_active(v_active), .v_total(v_total),
