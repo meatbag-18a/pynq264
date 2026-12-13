@@ -166,11 +166,11 @@ async def fifo_watch(dut, peak):
         peak[1] = max(peak[1], int(dut.dut.cfifo.wused.value))
 
 
-async def wide(dut, h, hp_kw, name):
+async def wide(dut, h, hp_kw, name, vbp=3):
     """1920 pixels wide with the CEA 1080p horizontal timing (2200 clocks per line at
     148.5 MHz against FCLK0 100 MHz), h lines: the line rate of 1080p60."""
     rng = np.random.default_rng(40 + h)
-    t = Timing(1920, h, vfp=3, vs=2, vbp=3, **T1080)
+    t = Timing(1920, h, vfp=3, vs=2, vbp=vbp, **T1080)
     frames = [rand_frame(rng, 1920, h, "random" if k == 3 else "ramp") for k in range(5)]
     vid, enc, hp = await setup(dut, avi=M.avi_word(y=1, c=2), hp_kw=hp_kw)
     peak = [0, 0]
@@ -178,6 +178,7 @@ async def wide(dut, h, hp_kw, name):
     await play(dut, vid, hp, t, frames)
     w.cancel()
     idx = match(enc.frames, expect(frames, 5, True))
+    dut._log.info(f"{name}: frames {idx}, fe_err {int(dut.fe_err.value)}, drops {enc.drops}, peak {peak}")
     assert idx == list(range(idx[0], 5)) and len(idx) >= 2, idx
     check_meta(vid, enc.frames, idx, t, ycc=1, lim=1)
     assert enc.frames[0]["mbw"] == 120
@@ -199,8 +200,11 @@ async def wide_1080_timing(dut):
 @cocotb.test()
 async def wide_backpressure(dut):
     """1920 x 20 (12 padding rows) with AWREADY / WREADY low 40 % of the time and B responses
-    up to 30 clocks late: same bytes, no overflow."""
-    await wide(dut, 20, dict(aw_stall=0.4, w_stall=0.4, b_delay=(0, 30)), "1920x20, stalls")
+    up to 30 clocks late (at most 8 bursts outstanding): same bytes, no overflow. The
+    vertical blanking is 25 lines here (1080p has 45): the 4,800 bursts of the last line's
+    13 copies need about 9 line times at this DDR rate, and an 8-line blanking overflows
+    the luma FIFO (seen while building)."""
+    await wide(dut, 20, dict(aw_stall=0.4, w_stall=0.4, b_delay=(0, 30)), "1920x20, stalls", vbp=20)
 
 
 @cocotb.test()

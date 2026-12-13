@@ -138,11 +138,12 @@ module fe_inwr #(
 	wire        aw_free = !hp_awvalid || hp_awready;
 	wire        slot    = aw_free && outst < MAXO;
 	// a stream may be issued while its own burst is not on the W channel (its head then is
-	// the next entry); the other stream may follow in the clock of the last beat
+	// the next entry); the other stream, or a further copy of an entry that stays at the
+	// head, may follow in the clock of the last beat
 	wire        l_rdy = writing && !l_done && !l_complete && l_isd && (l_lr || l_more);
 	wire        c_rdy = writing && !c_done && !c_complete && c_isd;
-	wire        l_can = l_rdy && slot && (!w_act || (w_end && w_ch));
-	wire        c_can = c_rdy && slot && (!w_act || (w_end && !w_ch));
+	wire        l_can = l_rdy && slot && (!w_act || (w_end && (w_ch || w_keep)));
+	wire        c_can = c_rdy && slot && (!w_act || (w_end && (!w_ch || w_keep)));
 	wire        iss_l = l_can && (!c_can || !prio_c);
 	wire        iss_c = c_can && !iss_l;
 	wire        l_last_copy = !l_lr || BUG == 10 || l_rep == h_vpad;
