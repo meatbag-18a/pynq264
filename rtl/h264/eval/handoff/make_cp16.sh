@@ -17,13 +17,13 @@ RG='-o region=b.:128,0,183,103 -o region=fe.:128,0,183,103'
 E='--router2-cong-mult 0.5 --router2-bb-budget'
 printf '%s\n' \
 	'# name<TAB>clock MHz (-)<TAB>stop rule<TAB>router args (-)<TAB>placer args (-)<TAB>expected iteration-1 overuse (-)<TAB>placement' \
-	"PR"$'\t-\tplace\t-\t'"$PL $RG" \
-	"PR65"$'\t-\tplace\t-\t'"$PL $RG -o lut-density=0.65" \
-	"PN"$'\t-\tplace\t-\t'"$PL" \
-	"ER"$'\t-\trule\t'"$E"$'\t-\t-\tPR' \
-	"ER65"$'\t-\trule\t'"$E"$'\t-\t-\tPR65' \
-	"EN"$'\t-\trule\t'"$E"$'\t-\t-\tPN' \
-	$'AR\t-\trule\t-\t-\t-\tPR' > "$T/variants"
+	"PR"$'\t-\tplace\t-\t'"$PL $RG"$'\t-\t-\t1' \
+	"PR65"$'\t-\tplace\t-\t'"$PL $RG -o lut-density=0.65"$'\t-\t-\t1' \
+	"ER"$'\t-\trule\t'"$E"$'\t-\t-\tPR\t1' \
+	"ER65"$'\t-\trule\t'"$E"$'\t-\t-\tPR65\t1' \
+	$'AR\t-\trule\t-\t-\t-\tPR\t1' \
+	"PN"$'\t-\tplace\t-\t'"$PL"$'\t-\t-\t2' \
+	"EN"$'\t-\trule\t'"$E"$'\t-\t-\tPN\t2' > "$T/variants"
 printf '%s\n' 'clk_px 155' 'clk_sys 130' 'clk_core 86' 'clk_rd 100' > "$T/gates"
 cat > "$T/readme.md" <<'EOT'
 # cp16: place and route the real mode A design
@@ -38,7 +38,7 @@ HeAP stops after 15 iterations without a better placement instead of 5).
 |---|---|
 | PR | placement, capture region: `b.` (HDMI receive, passthrough, audio) and `fe.` (video front end) in x 128-183, y 0-103, beside the HDMI I/O |
 | PR65 | as PR, plus `-o lut-density=0.65` |
-| PN | placement without a region (control) |
+| PN | placement without a region (control; it and EN start only after every other job has started) |
 | ER, ER65, EN | route PR, PR65, PN with the box-budget router (`--router2-cong-mult 0.5 --router2-bb-budget`) |
 | AR | route PR with the default router |
 
@@ -56,14 +56,15 @@ tail -f run.log
 
 **Time and memory.** A placement of a design this size took 1-2.5 h here with the old stop
 rule; with patience 15 expect longer, perhaps 2-4 h. ~1.4 GB per placement, ~2 GB per router.
-`run.sh` runs as many jobs at once as cores and RAM/3 GB allow. A router job stops by itself
+At most **4 jobs run at once** (placements and routers together; a router job starts only
+when its placement has finished). The control placement PN and its router EN come last. A router job stops by itself
 when its overuse rises 8 iterations in a row. You can stop any job by hand once its trend is
 clear; `./collect.sh` works on whatever is there.
 
 **Bring back one file:** `results-cp16.tgz` (logs, summaries, the placements, and `top.fasm` of
 any job that routed), into `build/handoff/` on the VM.
 EOT
-PLACER_ARGS="" ROUTE_ARGS="-o carry-trim=on --timing-allow-fail" FREQ=100 FLOW=reload STALL_MIN=300 \
+PLACER_ARGS="" ROUTE_ARGS="-o carry-trim=on --timing-allow-fail" FREQ=100 FLOW=reload STALL_MIN=300 PARALLEL=4 \
 	VARIANTS_FILE="$T/variants" GATES="$T/gates" README_EXTRA="$T/readme.md" \
 	$H/make_package.sh cp16 $N/top.json $N/top.xdc "$BIN"
 P=build/handoff/cp16

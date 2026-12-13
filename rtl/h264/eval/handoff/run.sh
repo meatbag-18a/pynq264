@@ -23,7 +23,8 @@
 # Everything runs in a detached GNU screen session named cp-<tag>:
 #   ./run.sh                     start (prints how to attach)
 #   screen -r cp-<tag>           watch; Ctrl-a " lists windows, Ctrl-a d detaches
-#   VARIANTS="A B" ./run.sh      a subset;  PARALLEL=n concurrent routers
+#   VARIANTS="A B" ./run.sh      a subset;  PARALLEL=n concurrent jobs (placements and routers;
+#                                default: the package's PARALLEL file, else from cores and RAM)
 #   SKIP_PLACE=1 ./run.sh        reuse an existing out/P/placed.json
 #   NO_SCREEN=1 ./run.sh         no screen: everything in the background, logs only
 #   STALL_MIN=n                  kill a job whose log has not grown for n minutes while packing/placing
@@ -221,7 +222,7 @@ have_placements() {
 
 controller() {
 	mapfile -t ALL < <(grep -vE '^\s*(#|$)' ROUTE_VARIANTS | cut -f1)
-	local vs=(${VARIANTS:-${ALL[*]}}) par=${PARALLEL:-}
+	local vs=(${VARIANTS:-${ALL[*]}}) par=${PARALLEL:-$(cat PARALLEL 2>/dev/null)}
 	if [[ -z $par ]]; then
 		local cores avail; cores=$(nproc); avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
 		par=$(( cores < avail / 3 ? cores : avail / 3 )); (( par > ${#vs[@]} + 1 )) && par=$(( ${#vs[@]} + 1 )); (( par < 1 )) && par=1
@@ -241,8 +242,23 @@ controller() {
 	fi
 	while (( ${#queue[@]} + ${#active[@]} > 0 )); do
 		local still=(); for v in "${active[@]}"; do [[ -f out/$v/exit ]] || still+=("$v"); done; active=("${still[@]}")
+		# Start the first queued job that is ready: a router job only once its placement (7th
+		# column) has ended, and never before a queued job of a lower group (8th column, default 1;
+		# e.g. a control placement in group 2 starts only after every group-1 job has started).
+		# PARALLEL (environment or the package's PARALLEL file) caps all jobs, waiting ones included.
 		while (( ${#active[@]} < par && ${#queue[@]} > 0 )); do
-			v=${queue[0]}; queue=("${queue[@]:1}"); rm -f out/$v/exit
+			local i pick=-1 g gmin=999999
+			for v in "${queue[@]}"; do g=$(grep -P "^$v\t" ROUTE_VARIANTS | cut -s -f8); g=${g:-1}; [[ $g == - ]] && g=1; (( g < gmin )) && gmin=$g; done
+			for i in "${!queue[@]}"; do
+				v=${queue[$i]}; [[ $v == P ]] && { pick=$i; break; }
+				local line src; line=$(grep -P "^$v\t" ROUTE_VARIANTS); g=$(cut -s -f8 <<<"$line"); g=${g:-1}; [[ $g == - ]] && g=1
+				(( g > gmin )) && continue
+				src=$(cut -s -f7 <<<"$line"); [[ -z $src || $src == - ]] && src=P
+				if [[ $(cut -f3 <<<"$line") != place && $FLOW != full && $(grep -P "^$src\t" ROUTE_VARIANTS | cut -f3) == place && ! -f out/$src/exit ]]; then continue; fi
+				pick=$i; break
+			done
+			(( pick < 0 )) && break
+			v=${queue[$pick]}; queue=("${queue[@]:0:$pick}" "${queue[@]:$((pick+1))}"); rm -f out/$v/exit
 			if [[ $v == P ]]; then start P _place; else start "$v" _route "$v"; fi; active+=("$v")
 		done
 		sleep 10

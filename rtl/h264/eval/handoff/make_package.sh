@@ -30,9 +30,12 @@
 #      clock, printed with PASS/FAIL for every placement-only variant (stop rule "place").
 #      STALL_MIN: this package's default for run.sh's STALL_MIN (minutes without log output
 #      while packing/placing before a job is killed; run.sh's own default is 25).
+#      PARALLEL: this package's cap on concurrent jobs (placements and routers together).
 #      Variants file: stop rule stopN stops after iteration N; an optional 6th column
 #      gives the expected overused wires after iteration 1 (run.log prints PASS/DIFFERS);
-#      an optional 7th column names the shipped placement the variant routes (default P).
+#      an optional 7th column names the shipped placement the variant routes (default P);
+#      an optional 8th column is the job's group (default 1): no job starts while a job of a
+#      lower group is still queued.
 # Writes build/handoff/<tag>/ and build/handoff/<tag>.tgz (+ .sha256).
 # Needs `source pynq/env.sh` (PRJXRAY_DB_DIR) and build/chipdb/.
 set -euo pipefail
@@ -62,6 +65,7 @@ cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
 [[ -n ${FREQ:-} ]] && echo "$FREQ" > "$P/FREQ"
 [[ -n ${GATES:-} ]] && cp "$GATES" "$P/GATES"
 [[ -n ${STALL_MIN:-} ]] && echo "$STALL_MIN" > "$P/STALL_MIN"
+[[ -n ${PARALLEL:-} ]] && echo "$PARALLEL" > "$P/PARALLEL"   # cap on concurrent jobs
 [[ -n ${ROUTE_ARGS:-} ]] && echo "$ROUTE_ARGS" > "$P/ROUTE_ARGS"   # extra args on every variant (e.g. -o carry-trim=on)   # --freq for designs with several XDC clocks
 { echo "tag $TAG, made $(date -Is) from $(git rev-parse --short HEAD)"; echo "netlist $JSON"; echo "binary $BIN"
   echo "placer: $(cat "$P/PLACER_ARGS")"; echo "every variant: $(cat "$P/ROUTE_ARGS" 2>/dev/null)"; [[ -f $P/FREQ ]] && echo "--freq $(cat "$P/FREQ")"; [[ -f $P/STALL_MIN ]] && echo "STALL_MIN default $(cat "$P/STALL_MIN") min"; [[ -f $P/GATES ]] && { echo "post-placement gates (MHz):"; cat "$P/GATES"; }; [[ -n ${PLACED:-} ]] && echo "placement shipped (FLOW=reload, SKIP_PLACE=1): $PLACED${PLACED_NOTE:+ ($PLACED_NOTE)}"
