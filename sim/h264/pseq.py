@@ -51,7 +51,7 @@ def probe_pan(mbw, mbh, min_len=8, every=False):
     candidate of later pictures)."""
     st, p = me.CoarseState(), me.MeParams()
     for n in range(mbw * mbh):
-        mv = st.next_probe(every)       # every: the odd-MV DUT's probe (all integer MVs)
+        mv = st.next_probe(every, me.COARSE_RTL.get("probe_step1", False))       # every: the odd-MV DUT's probe (all integer MVs)
         if n >= mbw + 1 and max(abs(mv[0]), abs(mv[1])) >= min_len and \
                 me.in_area(mv, me.search_area(n % mbw, n // mbw, mbw, mbh, p)) and \
                 (not every or me.in_area(mv, me.search_area(1, 0, mbw, mbh, p))):    # usable in the top row too

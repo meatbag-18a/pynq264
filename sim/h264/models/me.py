@@ -102,6 +102,13 @@ class MeParams:
     ring_centre: str = "mvp"        # "mvp" or "zero"
     probe: int = 0                  # rotating full-range probes per MB (1 candidate each)
     probe_all: bool = False         # probes on every integer MV (65 x 33, for odd-MV mode) instead of the even ones
+    vote_sat: int = 0               # the vote's count saturates at this value (0: no limit)
+    probe_step1: bool = False       # the probe counters step by (1, 1) instead of (10, 5) / (23, 5)
+    zc: bool = False                # slot sharing, no extra evaluation (needs gmv, probe = 1): gmv takes
+                                    # the co-located slot when the MB has no co-located MV (rounded, clipped
+                                    # and de-duplicated there; if it survives, the first ring point is not
+                                    # evaluated); the probe takes the place of the last ring point and is
+                                    # dropped (not clipped) outside the area
     late: bool = False              # probe / psad candidates are evaluated after the refinement (they
                                     # can win, but the ring is never centred on one)
     psad: int = 0                   # rotating probes with a partial SAD (4 rows per read); best -> 1 candidate
@@ -111,7 +118,7 @@ class MeParams:
 
     @property
     def coarse(self):
-        return bool(self.gmv or self.ring or self.probe or self.psad or self.dec4 or self.full)
+        return bool(self.gmv or self.ring or self.probe or self.psad or self.dec4 or self.full or self.zc)
 
 
 def to_even(v):
@@ -193,6 +200,7 @@ class CoarseState:
         self.run_max = 0
         self.vote = None
         self.vote_n = 0
+        self.vote_sat = 0
         self.px = self.py = 0
         self.ref_y = self.src_y = None      # numpy luma of the current P picture (pre-search options)
         self.ref_d = self.src_d = None      # 4x4 means (dec4)
@@ -200,6 +208,7 @@ class CoarseState:
     def start_p(self, src, ref, p):
         self.hist, self.run_best, self.run_max = {}, None, 0
         self.vote, self.vote_n = None, 0
+        self.vote_sat = p.vote_sat
         if p.psad or p.dec4 or p.full:
             import numpy as np
             self.ref_y = np.array(ref.y.p, dtype=np.int32).reshape(ref.y.h, ref.y.w)
@@ -219,28 +228,30 @@ class CoarseState:
         if self.vote_n == 0:
             self.vote, self.vote_n = mv, 1
         elif mv == self.vote:
-            self.vote_n += 1
+            if not self.vote_sat or self.vote_n < self.vote_sat:
+                self.vote_n += 1
         else:
             self.vote_n -= 1
 
     def end_p(self, p):
         self.gmv = self.vote if p.gmv == "vote" else self.run_best
 
-    def next_probe(self, every=False):
-        if every:                   # all integer MVs: counters mod 65 and 33 (coprime), steps 23 and 5
+    def next_probe(self, every=False, step1=False):
+        if every:                   # all integer MVs: counters mod 65 and 33 (coprime), steps 23 and 5 (or 1 and 1)
             mv = (self.px - 32, self.py - 16)
-            self.px = (self.px + 23) % 65
-            self.py = (self.py + 5) % 33
+            self.px = (self.px + (1 if step1 else 23)) % 65
+            self.py = (self.py + (1 if step1 else 5)) % 33
             return mv
         mv = (2 * self.px - 32, 2 * self.py - 16)
-        self.px = (self.px + PROBE_AX) % PROBE_NX
-        self.py = (self.py + PROBE_AY) % PROBE_NY
+        self.px = (self.px + (1 if step1 else PROBE_AX)) % PROBE_NX
+        self.py = (self.py + (1 if step1 else PROBE_AY)) % PROBE_NY
         return mv
 
 
 # The scheme built in the RTL (p_me / p_s1 COARSE = 1, p_coarse.v). With odd
 # MVs (ODD_MV = 1) also probe_all=True (p_coarse ALL = 1).
-COARSE_RTL = dict(gmv="vote", probe=1, late=True)
+COARSE_RTL = dict(zc=True, gmv="vote", probe=1, vote_sat=63, probe_step1=True)
+COARSE_V1 = dict(gmv="vote", probe=1, late=True)        # the first built scheme (two extra evaluations)
 
 
 def coarse_state(colmv):
@@ -257,7 +268,7 @@ def clip_mv(mv, area, p):
     return min(max(x, area[0]), area[1]), min(max(y, area[2]), area[3])
 
 
-def coarse_candidates(st, src, mbx, mby, mvp, area, p, dec):
+def coarse_candidates(st, src, mbx, mby, mvp, area, p, dec, col_inter=False):
     """The extra candidates of one MB (integer pel, before even/clip), in
     the order gmv, ring, probes, psad, dec4, full: (early, late) lists.
     Early ones follow the co-located candidate; late ones (probe / psad
@@ -265,6 +276,11 @@ def coarse_candidates(st, src, mbx, mby, mvp, area, p, dec):
     the window reads of the pre-search options (1 SAD-unit cycle each)."""
     out, late = [], []
     x0, y0 = 16 * mbx, 16 * mby
+    if p.zc:
+        if st.gmv is not None and not col_inter:
+            out.append(st.gmv)
+        late.append(st.next_probe(p.probe_all, p.probe_step1))
+        return out, late
     if p.gmv and st.gmv is not None:
         out.append(st.gmv)
     if p.ring:
@@ -432,22 +448,31 @@ def decide_p_mb(src, rec, win, mbx, mby, qp, nbs, col, left_dec, top_dec, p=MePa
         seen[mv] = (sad, cost)
         return cost
 
-    extra, late = coarse_candidates(coarse, src, mbx, mby, mvp, area, p, dec) if p.coarse else ((), ())
+    extra, late = coarse_candidates(coarse, src, mbx, mby, mvp, area, p, dec,
+                                    bool(p.use_col and col is not None and col[0])) if p.coarse else ((), ())
     dec.xc_early, dec.xc_late = tuple(extra), tuple(late)
-    for mv in candidates(skq, mvp, (a, b, c), col, area, p, extra):
+    gmv_used = False
+    if p.zc:        # gmv in the co-located slot: rounded, clipped and de-duplicated like it
+        cands = candidates(skq, mvp, (a, b, c), (True, (4 * extra[0][0], 4 * extra[0][1])) if extra else col, area, p)
+        gmv_used = bool(extra) and len(cands) > len(candidates(skq, mvp, (a, b, c), None, area, p))
+    else:
+        cands = candidates(skq, mvp, (a, b, c), col, area, p, extra)
+    for mv in cands:
         cost = evaluate(mv)
         if best is None or cost < best[1]:
             best = (mv, cost)
-    for pattern in refine_passes(p):
+    for k, pattern in enumerate(refine_passes(p)):
         centre = best[0]
-        for dx, dy in pattern:
-            mv = (centre[0] + dx, centre[1] + dy)
+        pts = [(centre[0] + dx, centre[1] + dy) for dx, dy in pattern]
+        if p.zc and k == 0:     # the probe in the last ring slot; no first point if gmv was evaluated
+            pts = pts[1 if gmv_used else 0:-1] + [late[0]]
+        for mv in pts:
             if not in_area(mv, area):
                 continue
             cost = evaluate(mv)
             if cost < best[1]:
                 best = (mv, cost)
-    for mv in late:
+    for mv in (() if p.zc else late):
         mv = clip_mv(mv, area, p)
         cost = evaluate(mv)
         if cost < best[1]:

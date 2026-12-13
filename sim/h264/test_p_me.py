@@ -153,16 +153,17 @@ class Bench:
             d.col_inter.value = int(col[0])
             d.col_mvx.value, d.col_mvy.value = col[1][0] & M12, col[1][1] & M12
             if self.cst:
-                d.gmv_valid.value = int(bool(dec.xc_early))
+                # gmv is used only without a co-located MV; with one, a valid gmv must be ignored
+                d.gmv_valid.value = 1 if dec.xc_early else (self.r.getrandbits(1) if col[0] else 0)
                 gx, gy = dec.xc_early[0] if dec.xc_early else (self.r.randrange(-32, 33), self.r.randrange(-16, 17))
                 d.gmv_x.value, d.gmv_y.value = gx & 255, gy & 255
                 d.prb_x.value, d.prb_y.value = dec.xc_late[0][0] & 255, dec.xc_late[0][1] & 255
             d.go.value = 1
             await FallingEdge(d.clk)
             d.go.value = 0
-            if self.cst:            # sampled at go only
+            if self.cst:            # gmv is sampled at go only; the probe holds until done (p_coarse)
                 d.gmv_valid.value = self.r.getrandbits(1)
-                d.prb_x.value, d.prb_y.value = self.r.getrandbits(8), self.r.getrandbits(8)
+                d.gmv_x.value, d.gmv_y.value = self.r.getrandbits(8), self.r.getrandbits(8)
             evs, cyc = [], 1
             while True:
                 await RisingEdge(d.clk)
@@ -264,7 +265,13 @@ def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None, early=(), 
     lam = me.LAMBDA16[qp]
     area = me.search_area(mbx, mby, src.mbw, src.mbh, p)
     evals, best = [], None
-    for mv in me.candidates(skip, mvp, nbs, col, area, p, early):
+    gmv_used = False
+    if p.zc:
+        cands = me.candidates(skip, mvp, nbs, (True, (4 * early[0][0], 4 * early[0][1])) if early else col, area, p)
+        gmv_used = bool(early) and len(cands) > len(me.candidates(skip, mvp, nbs, None, area, p))
+    else:
+        cands = me.candidates(skip, mvp, nbs, col, area, p, early)
+    for mv in cands:
         sad = me.sad16(src, win, mbx, mby, mv)
         cost = 16 * sad + lam * me.mv_bits(mv, skip, mvp)
         evals.append((mv, sad, cost))
@@ -272,15 +279,17 @@ def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None, early=(), 
             best = (mv, cost)
     for pattern in me.refine_passes(p):
         c = best[0]
-        for dx, dy in pattern:
-            mv = (c[0] + dx, c[1] + dy)
+        pts = [(c[0] + dx, c[1] + dy) for dx, dy in pattern]
+        if p.zc:
+            pts = pts[1 if gmv_used else 0:-1] + [late[0]]
+        for mv in pts:
             if me.in_area(mv, area):
                 sad = me.sad16(src, win, mbx, mby, mv)
                 cost = 16 * sad + lam * me.mv_bits(mv, skip, mvp)
                 evals.append((mv, sad, cost))
                 if cost < best[1]:
                     best = (mv, cost)
-    for mv in late:
+    for mv in (() if p.zc else late):
         mv = me.clip_mv(mv, area, p)
         sad = me.sad16(src, win, mbx, mby, mv)
         evals.append((mv, sad, lam * me.mv_bits(mv, skip, mvp) + 16 * sad))
@@ -312,8 +321,10 @@ async def t3_ties(dut):
             # coarse: the gmv candidate repeats A's MV (not de-duplicated), the probe ties too
             import me
             rnd = (lambda v: v) if ODD else me.to_even
-            early = ((rnd(a_mv[0] // 4), rnd(a_mv[1] // 4)),) if b.cst and k != 1 else ()
-            late = ((-30 + 4 * k, 14),) if b.cst else ()
+            # coarse: gmv repeats A's MV (de-duplicated: k = 0), is absent (1) or new (2: no first ring
+            # point); the probe is outside the area (0: dropped) or inside and ties
+            early = ((rnd(a_mv[0] // 4) + 4 * (k == 2), rnd(a_mv[1] // 4)),) if b.cst and k != 1 else ()
+            late = (((-30, 14), (6, -8), (-12, 14))[k],) if b.cst else ()
             evals = search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, None, b.p, early, late)
             dec = type("D", (), {})()
             dec.evals, dec.skip_mv = evals, skip

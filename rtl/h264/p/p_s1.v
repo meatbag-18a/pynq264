@@ -150,7 +150,7 @@ module p_s1 #(
         if (COARSE) begin : co
             p_coarse #(.MVW(MVW), .ALL(ODD), .BUG(CO_BUG)) u_co (
                 .clk(clk), .rst(rst), .frm_start(frm_start), .frm_p(frm_p),
-                .mv_valid(res_v && d_inter && fp), .mvx(d_mvx), .mvy(d_mvy), .adv(me_go),
+                .mv_valid(res_v && d_inter && fp), .mvx(d_mvx), .mvy(d_mvy), .adv(me_done),
                 .gmv_valid(gmv_valid), .gmv_x(gmv_x), .gmv_y(gmv_y), .prb_x(prb_x), .prb_y(prb_y));
         end else begin : no_co
             assign gmv_valid = 1'b0;

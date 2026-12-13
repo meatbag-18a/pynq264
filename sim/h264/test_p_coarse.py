@@ -73,7 +73,7 @@ async def t1_random(dut):
             wts[-1] = 1
         p_inter = r.choice((0.0, 0.3, 0.9, 1.0))
         for _ in range(r.choice((1, 3, 20, 100, 400))):
-            want = st.next_probe(bool(ALL))
+            want = st.next_probe(bool(ALL), p.probe_step1)
             await ReadOnly()
             got = (s8(d.prb_x.value), s8(d.prb_y.value))
             assert got == want, "picture %d: probe %s, model %s" % (pic, got, want)

@@ -82,11 +82,35 @@ CFGS = {
     "gmv_psad12": dict(gmv=True, psad=12),
     "gmv_dec4": dict(gmv=True, dec4=True),
     "gmv_probe1_dec4": dict(gmv=True, probe=1, dec4=True),
+    # zero-cycle trade-offs: every coarse evaluation is paid for with a ring corner
+    "pay": dict(gmv="vote", probe=1, late=True, xc_dedup=True, pay=True),
+    "pay_half": dict(gmv="vote", probe=1, late=True, xc_dedup=True, pay=True, probe_every=2),
+    "pay_probe": dict(probe=1, late=True, pay=True),
+    "pay_gmv": dict(gmv="vote", xc_dedup=True, pay=True),
+    "pay_col": dict(gmv="vote", probe=1, late=True, xc_dedup=True, pay=True, gmv_for_col=True),
+    # slot sharing: gmv in the co-located slot when that is empty, the probe in ring slot (+2, +2)
+    "z1": dict(zc=True, gmv="vote", probe=1),
+    "z2": dict(zc=True, gmv="vote", probe=1, probe_every=2),
+    "z1s": dict(zc=True, gmv="vote", probe=1, vote_sat=63, probe_step1=True),
+    "z1s15": dict(zc=True, gmv="vote", probe=1, vote_sat=15, probe_step1=True),
+    "odd_z1": dict(zc=True, gmv="vote", probe=1, even_only=False, refine_pts=16, probe_all=True),
+    "odd_z2": dict(zc=True, gmv="vote", probe=1, probe_every=2, even_only=False, refine_pts=16, probe_all=True),
+    "dedup": dict(gmv="vote", probe=1, late=True, xc_dedup=True),
+    # the RTL's schemes on todo/me-combined: z = COARSE_RTL (slot sharing), v1 = the first built scheme;
+    # r1 = ODD_MV = 1 with the step-1 ring
+    "z": dict(me.COARSE_RTL),
+    "r1": dict(even_only=False, pattern="r1"),
+    "r1_z": dict(even_only=False, pattern="r1", probe_all=True, **me.COARSE_RTL),
+    "r1_v1": dict(even_only=False, pattern="r1", probe_all=True, **me.COARSE_V1),
+    "r1_full": dict(even_only=False, pattern="r1", full=True),
     # with odd MVs and the 16-point refinement (task Q2's mode); the probes stay on the even grid
     "odd": dict(even_only=False, refine_pts=16),
     "odd_vote_probe1l": dict(even_only=False, refine_pts=16, gmv="vote", probe=1, late=True),
     "odd_vote_probe1": dict(even_only=False, refine_pts=16, gmv="vote", probe=1),
     "odd_vote_probe1la": dict(even_only=False, refine_pts=16, gmv="vote", probe=1, late=True, probe_all=True),
+    "odd_pay": dict(even_only=False, refine_pts=16, gmv="vote", probe=1, late=True, probe_all=True, xc_dedup=True,
+                    pay=True),
+    "odd_full": dict(even_only=False, refine_pts=16, full=True),
 }
 
 

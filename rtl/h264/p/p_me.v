@@ -41,16 +41,16 @@
 // each) at {q, (j - y) mod 4} (ly_rot_rep), so no data is rotated on
 // either side (ODD or not).
 //
-// COARSE = 1 (coarse search, docs/todo-q1-coarse-me.md; me.MeParams(gmv =
-// "vote", probe = 1, late = True)): two more evaluations per MB (at most
-// 16 in all with 8 ring points). Both MVs come from p_coarse (integer pel;
-// even unless ODD), sampled at go:
-//   gmv_*  the dominant MV of the previous P picture: candidate 7, after
-//          the co-located one, clipped as the others but not de-duplicated
-//          (a repeated MV changes nothing: strictly lower wins);
-//   prb_*  the rotating full-range probe: clipped into the area and
-//          evaluated after the ring points (the last ring slot), so it can
-//          win but the ring is never centred on it.
+// COARSE = 1 (coarse search, docs/todo-q1-coarse-me.md; me.MeParams(
+// **me.COARSE_RTL)): two MVs from p_coarse (integer pel; even unless ODD)
+// share existing slots, so an MB has no more evaluations than without:
+//   gmv_*  the dominant MV of the previous P picture, sampled at go: it
+//          takes the co-located candidate's slot when the MB has no
+//          co-located MV (rounded, clipped and de-duplicated there). If it
+//          is evaluated, the first ring point is not.
+//   prb_*  the rotating full-range probe (held by p_coarse until done):
+//          it takes the place of the last ring point, so it can win but
+//          the ring is never centred on it; outside the area it is dropped.
 // COARSE = 0 (default): the ports are unused and the logic is as before.
 //
 // Monitor outputs ev_* (one pulse per evaluated MV, in evaluation order)
@@ -64,7 +64,7 @@ module p_me #(
     parameter RING = 0,             // ODD: refinement pattern 1 r1, 2 c1c2, 3 r1c2 (0: the step-2 ring)
     parameter COARSE = 0,           // 1: the gmv candidate and the late probe (see above)
     parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped, 5, 6: see the current MB,
-                                    // 7 (COARSE): the gmv candidate is de-duplicated
+                                    // 7 (COARSE): the first ring point is evaluated although gmv was
 ) (
     input              clk,
     input              rst,
@@ -226,19 +226,19 @@ module p_me #(
     reg  signed [7:0] xmin, xmax, ymin, ymax;
     reg  [2:0]  kxl, kxh, kyl, kyh;     // xmin = -16 kxl, xmax = 16 kxh, ... (CLIP16)
     reg  signed [MVW-1:0] rawx [0:6], rawy [0:6];
-    localparam NC = COARSE ? 8 : 7; // candidates (7 = gmv)
+    localparam NC = 7;              // candidates
     localparam NRING = (ODD && RING == 3) ? 12 : 8; // refinement points
-    localparam NR = NRING + (COARSE ? 1 : 0);       // ring slots (the last = the late probe)
-    localparam MAXE = 6 + NRING + (COARSE ? 2 : 0); // evals per MB at most (<= 6 distinct candidates)
+    localparam NR = NRING;                          // ring slots (COARSE: the last = the probe)
+    localparam MAXE = 6 + NRING;                    // evals per MB at most (<= 6 distinct candidates)
     localparam IW = (MAXE > 16) ? 5 : 4;            // eval index
     localparam EW = (MAXE >= 16) ? 5 : 4;           // eval counters (count up to MAXE)
     localparam NE = 1 << IW;
     reg  [NC-1:0] present;
+    reg         gfl, gsv;           // COARSE: slot 6 holds gmv; ... and it survived the de-duplication
+    wire [NC-1:0] dd = dedup(present);
     reg  signed [9:0] ex [0:NC-1], ey [0:NC-1];
     reg  signed [7:0] cx [0:NC-1], cy [0:NC-1];
     reg  [NC-1:0] todo;             // candidates still to issue (CAND) / ring points (RING)
-    reg  signed [9:0] lpx, lpy;     // the late probe (COARSE)
-    reg  signed [7:0] lcx, lcy;     // ... clipped
     reg  signed [7:0] rx [0:NR-1], ry [0:NR-1];
     reg  signed [7:0] bmx, bmy;     // best so far (integer)
     reg  [21:0] bcost;
@@ -297,10 +297,11 @@ module p_me #(
             end
             rawx[6] <= col_mvx; rawy[6] <= col_mvy;
             present <= {col_inter, nb_inter, 3'b111};
-            if (COARSE) begin
-                present[NC-1] <= gmv_valid;
-                ex[NC-1] <= gmv_x; ey[NC-1] <= gmv_y;
-                lpx <= prb_x; lpy <= prb_y;
+            gfl <= 1'b0;
+            if (COARSE && !col_inter) begin     // gmv in the co-located slot
+                rawx[6] <= $signed({gmv_x, 2'b00}); rawy[6] <= $signed({gmv_y, 2'b00});
+                present[6] <= gmv_valid;
+                gfl <= gmv_valid;
             end
             ph <= P_C1;
         end
@@ -316,14 +317,11 @@ module p_me #(
                 cx[i] <= CLIP16 ? clip16(ex[i], xmin, xmax, kxl, kxh) : clip(ex[i], xmin, xmax);
                 cy[i] <= CLIP16 ? clip16(ey[i], ymin, ymax, kyl, kyh) : clip(ey[i], ymin, ymax);
             end
-            if (COARSE) begin
-                lcx <= CLIP16 ? clip16(lpx, xmin, xmax, kxl, kxh) : clip(lpx, xmin, xmax);
-                lcy <= CLIP16 ? clip16(lpy, ymin, ymax, kyl, kyh) : clip(lpy, ymin, ymax);
-            end
             ph <= P_C3;
         end
         P_C3: begin
-            todo <= dedup(present);
+            todo <= dd;
+            gsv <= gfl && dd[6];    // gmv will be evaluated
             e_iss <= {EW{1'b0}};
             q <= 2'd0;
             ph <= P_CAND;
@@ -360,9 +358,10 @@ module p_me #(
                     todo_r[i] <= 1'b1;
                 end
             end
-            if (COARSE) begin       // the late probe, after the ring points
-                rx[NR-1] <= lcx; ry[NR-1] <= lcy;
-                todo_r[NR-1] <= 1'b1;
+            if (COARSE) begin
+                if (gsv && BUG != 7) todo_r[0] <= 1'b0;
+                rx[NR-1] <= prb_x; ry[NR-1] <= prb_y;       // the probe in the last ring slot
+                todo_r[NR-1] <= in_area(prb_x, prb_y);
             end
             ph <= P_RING;
         end
@@ -377,13 +376,13 @@ module p_me #(
         endcase
     end
 
-    function [NC-1:0] dedup;        // candidates 0..6 only (not the gmv candidate)
+    function [NC-1:0] dedup;
         input [NC-1:0] pr;
         integer a, b;
         begin
             dedup = pr;
             if (BUG != 2)
-                for (a = 1; a < ((BUG == 7) ? NC : 7); a = a + 1)
+                for (a = 1; a < 7; a = a + 1)
                     for (b = 0; b < a; b = b + 1)
                         if (pr[a] && pr[b] && cx[a] == cx[b] && cy[a] == cy[b]) dedup[a] = 1'b0;
         end
