@@ -43,7 +43,7 @@ module fe_afifo #(
 	(* ASYNC_REG = "TRUE" *) reg [AW:0] rg2 = 0;
 	(* ASYNC_REG = "TRUE" *) reg [AW:0] wg1 = 0;
 	(* ASYNC_REG = "TRUE" *) reg [AW:0] wg2 = 0;
-	reg  [AW:0] rptr_w = 0, wptr_r = 0;
+	reg  [AW:0] rptr_w = 0;
 
 	wire        wr      = push && !full && !wrst;
 	wire [AW:0] wused   = wptr - rptr_w;
@@ -65,7 +65,7 @@ module fe_afifo #(
 	end
 
 	sync_bits srst (.clk(rclk), .d(wrst), .q(rflush));
-	assign more = wptr_r != rptr;
+	assign more = wg2 != rgray;                  // (Gray codes are equal when the pointers are)
 	wire        fetch = more && (!valid || pop) && !rflush;
 	wire [AW:0] rnext = rptr + 1'b1;
 	always @(posedge rclk)
@@ -74,11 +74,10 @@ module fe_afifo #(
 	always @(posedge rclk) begin
 		wg1    <= wgray;
 		wg2    <= wg1;
-		wptr_r <= g2b(wg2);
 		if (rflush) begin
 			if (BUG != 9) begin
-				rptr  <= wptr_r;
-				rgray <= wptr_r ^ (wptr_r >> 1);
+				rptr  <= g2b(wg2);
+				rgray <= wg2;
 			end
 			valid <= 1'b0;
 		end else if (fetch) begin
