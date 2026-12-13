@@ -120,7 +120,7 @@ async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_dro
     while ps_hold and pl.drops < 2 and not src_task.done():
         await ClockCycles(dut.aclk, 100)        # the PS reads nothing until the video half has
                                                 # dropped frames (ring full, the encoder waits)
-    s = Seq(MBW, MBH, idr_interval)
+    s = Seq(MBW, MBH, idr_interval, dut.enc.core)
     seen = []
     k = 0
     while True:

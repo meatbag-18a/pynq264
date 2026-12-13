@@ -2,7 +2,9 @@
 straight from the picture, the refmem.py memory model on the spec 4.2 channels, random gaps
 and back-pressure) on the frames that the bench `enc_core` put through enc_top, read from
 its dump ($ENC_DUMP, default build/enc/enc_core_dump.pkl; run enc_core first). Every slice
-NAL must be byte-identical to the one enc_top's NAL ring held.
+NAL must be byte-identical to the one enc_top's NAL ring held. The core is reset before
+every sequence, as enc_top's core is (hard or soft reset, then Start): with ME_COARSE = 1 the
+coarse-search state (global MV, probe counters) lives from the reset on.
 """
 import os
 import pickle
@@ -10,6 +12,7 @@ import random
 from pathlib import Path
 
 import cocotb
+from cocotb.triggers import FallingEdge
 
 import intra
 import refstore
@@ -28,6 +31,11 @@ async def c1_same_nals(dut):
     await b.reset()
     total = 0
     for name, frames in sorted(dump.items()):
+        dut.rst.value = 1
+        for _ in range(4):
+            await FallingEdge(dut.clk)
+        dut.rst.value = 0
+        await FallingEdge(dut.clk)
         mbw, mbh = frames[0]["mbw"], frames[0]["mbh"]
         am = refstore.AddrMap(mbw, mbh, base=0x1000)
         for i, d in enumerate(frames):

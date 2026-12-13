@@ -43,6 +43,7 @@ import check_pframes as cp
 import intra
 import me
 import mvpred
+import pseq
 import refstore
 
 from enctb import *     # noqa: F401,F403
@@ -71,12 +72,24 @@ def tiles_to_yuv(data, mbw, mbh):
     return pic.yuv()
 
 
-class Seq:
-    """The sequencer's decisions and the model encoder, frame by frame."""
+def me_of(core):
+    """(me.MeParams, me.CoarseState or None) of the h264_core instance `core`, from its
+    parameters ODD_MV, ME_RING, ME_COARSE, as the sim/h264 core bench does (pseq.odd_of,
+    pseq.coarse_of). ENC_ODD (a me.PATTERNS name, "" = even search), if set, must agree."""
+    return pseq.coarse_of(core, "ME_COARSE", odd=pseq.odd_of(core, "ENC_ODD", "ODD_MV", "ME_RING"))
 
-    def __init__(self, mbw, mbh, idr_interval):
+
+class Seq:
+    """The sequencer's decisions and the model encoder, frame by frame. core: the
+    h264_core instance (its motion-search parameters select the model's). Make a new Seq
+    after every reset of the core (the coarse-search state starts at the reset)."""
+
+    def __init__(self, mbw, mbh, idr_interval, core):
         self.mbw, self.mbh, self.idr_interval = mbw, mbh, idr_interval
         self.mvctx, self.colmv = mvpred.MvContext(mbw, mbh), mvpred.ColMvStore(mbw * mbh)
+        self.p, coarse = me_of(core)
+        if coarse is not None:
+            self.colmv.coarse = coarse
         self.first, self.need_idr, self.since, self.idrs, self.fn, self.pp = True, False, 0, 0, 0, 0
         self.ref = None
         self.frames = []
@@ -87,13 +100,21 @@ class Seq:
         fn = 0 if idr else (self.fn + 1) & 15
         f = dict(mbw=mbw, mbh=mbh, qp=qp, idr=int(idr), fn=fn, id=self.idrs, src=src.yuv(),
                  rec_base=REF0 + STRIDE * self.pp, ref_base=REF0 + STRIDE * (1 - self.pp), aborted=aborted)
+        coarse = getattr(self.colmv, "coarse", None)
+        if aborted and not idr and coarse is not None:
+            # the core started this P picture and dropped it: its coarse state (p_coarse.v)
+            # takes the picture's MV vote as gmv at the next frm_start. The benches drop a
+            # picture by holding all its reference reads, so no MB finishes: an empty vote
+            # (gmv invalid) and no probe step.
+            coarse.start_p(src, self.ref, self.p)
+            coarse.end_p(self.p)
         if not aborted:
             fp = bs.FrameParams(mbw, mbh, "I" if idr else "P", idr, fn, self.idrs if idr else 0, qp)
             if idr:
                 mbs, rec = me.encode_i_frame(src, qp, self.mvctx, self.colmv)
                 f["want"], f["intra"], f["skip"] = bs.slice_nal(fp, mbs), mbw * mbh, 0
             else:
-                mbs, rec, decs = me.encode_p_frame(src, self.ref, qp, self.mvctx, self.colmv)
+                mbs, rec, decs = me.encode_p_frame(src, self.ref, qp, self.mvctx, self.colmv, self.p)
                 want, mbinfo, dis = cp.p_slice_nal(fp, mbs, decs)
                 assert not dis, dis[:2]
                 kinds = [k for k, _ in mbinfo]
@@ -175,7 +196,7 @@ async def e1_ip_64x48(dut):
     await tb.hard_reset()
     tb.stalls(0.2, lat=(1, 20), b_delay=(0, 20))
     r = random.Random(SEED)
-    s = Seq(4, 3, 6)
+    s = Seq(4, 3, 6, dut.core)
     await tb.start(qp=30, idr_interval=6)
     qps = [30, 26, 34, 20, 28, 28, 38, 24, 30]
     for i, src in enumerate(cp.content("pan", r, 4, 3, 9, v=(2, -2))):
@@ -192,7 +213,7 @@ async def e2_qcif(dut):
     await tb.hard_reset()
     tb.stalls(0.1, lat=(1, 12), b_delay=(0, 8))
     r = random.Random(SEED + 1)
-    s = Seq(11, 9, 10)
+    s = Seq(11, 9, 10, dut.core)
     await tb.start(qp=27, idr_interval=10)
     for i, src in enumerate(cp.content("object", r, 11, 9, 3)):
         await one(tb, s, src, 27, f"176x144 f{i}", (1 << 32) + 3000 * i)
@@ -206,7 +227,7 @@ async def e3_stall_abort(dut):
     await tb.hard_reset()
     tb.stalls(0.2, lat=(1, 20), b_delay=(0, 20))
     r = random.Random(SEED + 2)
-    s = Seq(4, 3, 0)
+    s = Seq(4, 3, 0, dut.core)
     await tb.start(qp=24, idr_interval=0, wd_limit=3000)
     srcs = list(cp.content("pan", r, 4, 3, 6, v=(-2, 2)))
     for i in range(3):
@@ -243,7 +264,7 @@ async def e4_reset_queue(dut):
     await tb.hard_reset()
     tb.stalls(0.3, lat=(1, 30), b_delay=(0, 30))
     r = random.Random(SEED + 3)
-    s = Seq(3, 2, 4)
+    s = Seq(3, 2, 4, dut.core)
     await tb.start(qp=22, idr_interval=4)
     srcs = list(cp.content("pan", r, 3, 2, 7, v=(2, 2)))
     for i in range(2):
@@ -258,7 +279,7 @@ async def e4_reset_queue(dut):
     await tb.soft_reset(0x30000)
     assert tb.axi_idle(), "AXI bursts open after the soft reset"
     # Start again; three frames queued at once: the encoder runs back to back
-    s = Seq(3, 2, 4)
+    s = Seq(3, 2, 4, dut.core)
     await tb.start(qp=22, idr_interval=4)
     fs = []
     for i in range(3, 6):
