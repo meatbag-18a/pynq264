@@ -326,7 +326,28 @@ parameters), `test_core.py`, `test_p_me.py`, `test_p_s1.py`,
 ports do not depend on the parameters), `me.MeParams()` (kept as the
 even search for the study tools).
 
-Running after it (logs in `build/h264/coarse/log/`): `b7.sh` → `b7.log`
+**Results after it (all PASSED, 12:35–12:48):**
+- Block benches at the new defaults (`run.py p_coarse p_me p_s1 p_refwin`):
+  1/1, 3/3, 3/3, 2/2; all off (`p_me ODD=0 COARSE=0`, `p_s1 ODD=0
+  COARSE=0`, `p_refwin ODDX=0`): 3/3, 3/3, 2/2; `p_me BUG=7` caught (3 of
+  3 fail); `ME_ODD=r1` against the c1c2 harness stops with the
+  cross-check error. Simulated times equal those of the same
+  configurations before the change.
+- `core` at the default: 9/9.
+- Regression `vl_d00` (`-GODD_MV=0 -GME_COARSE=0`) `--ab` master: 54/54
+  identical, 136.11 cycles/MB. `vl_d` (no `-G`) `--ab vl_t_c1`: 54/54
+  identical (streams, recon, FRAME lines), so the default build is the
+  one measured as c1: 134.99 cycles/MB.
+- Data: `coarse-z/regress_d*_default_commit.json`.
+
+Not done / open: master's traced run for the per-stage cycle comparison
+(master's `build_core.sh` ignores `VFLAGS`; add `-DME_TRACE` via
+`VL_ARGS` in `build/h264/trace/run.sh`); `p_s1` ltp 15 with even +
+coarse (not the default; fix idea in "Yosys at the tip"); `p_coarse`
+BUG 4 not caught by the `p_s1` bench; r1c2 + coarse not measured in the
+model.
+
+Scripts/logs of these checks (in `build/h264/coarse/log/`): `b7.sh` → `b7.log`
 (block benches at the new defaults and all off), `heavy2.sh` →
 `heavy2.log` (Verilator `vl_d` default and `vl_d00` all off; regression
 `d00 --ab master` and `d --ab vl_t_c1`; core bench at the default).
