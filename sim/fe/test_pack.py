@@ -19,7 +19,7 @@ def norm(e, luma=False):
     """Terminators and the luma header carry no data (the bits are whatever was there)."""
     k = e >> 65
     if k == K_HDR and not luma:
-        return e & ~(1 << 64)              # (the last-row bit of a header means nothing)
+        return e & ~((1 << 64) | (3 << 56))    # (the last-row bit of a header means nothing; tag)
     return e if k == K_DATA else k << 65
 
 
@@ -31,6 +31,7 @@ class Bench:
         self.l_full = lambda cyc: 0
         self.c_full = lambda cyc: 0
         self.cyc = 0
+        self.tags = {"l": [], "c": []}  # header tags (bits 57:56), checked in step and counting
         self.block = None          # (fifo, entries, clocks): full for `clocks` once it holds `entries`
         self.block_until = 0
         cocotb.start_soon(self._run())
@@ -40,12 +41,18 @@ class Bench:
         while True:
             await RisingEdge(dut.clk)
             self.cyc += 1
-            if int(dut.l_push.value):
-                assert not int(dut.l_full.value), "push into a full luma FIFO"
-                self.lu.append(norm(xint(dut.l_din.value), luma=True))
-            if int(dut.c_push.value):
-                assert not int(dut.c_full.value), "push into a full chroma FIFO"
-                self.ch.append(norm(xint(dut.c_din.value)))
+            for n, log in (("l", self.lu), ("c", self.ch)):
+                if int(getattr(dut, n + "_push").value):
+                    assert not int(getattr(dut, n + "_full").value), f"push into a full {n} FIFO"
+                    e = xint(getattr(dut, n + "_din").value)
+                    if e >> 65 == K_HDR:
+                        self.tags[n].append((e >> 56) & 3)
+                    log.append(norm(e, luma=n == "l"))
+            lt, ct = self.tags["l"], self.tags["c"]
+            k = min(len(lt), len(ct)) - 1
+            if k >= 0:
+                assert lt[k] == ct[k], f"header tags differ: luma {lt}, chroma {ct}"
+                assert k == 0 or lt[k] == (lt[k - 1] + 1) % 4, f"header tags do not count: {lt}"
             self.ovf += int(dut.ovf.value)
             lf, cf = self.l_full(self.cyc), self.c_full(self.cyc)
             if self.block:

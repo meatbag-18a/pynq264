@@ -39,6 +39,8 @@ BENCHES = {
     "frame": ("fe_frame", rtl("fe_frame.v"), "test_frame", {}),
     "pack": ("fe_pack", rtl("fe_pack.v"), "test_pack", {}),
     "inwr": ("fe_inwr", rtl("fe_inwr.v"), "test_inwr", {}),
+    # drain after the last active line against the vertical blanking of real video timings
+    "drain": ("fe_inwr", rtl("fe_inwr.v"), "test_drain", {}),
     "video": ("fe_video_tb", TB, "test_video", {}),
     # small FIFOs: overflow and recovery
     "video_ovf": ("fe_video_tb", TB, "test_video_ovf", {"FIFO_AW": 5}),
@@ -63,6 +65,7 @@ BUGS = [
     (16, "frame", None, "fe_frame: line length not checked"),
     (17, "frame", None, "fe_frame: PTS taken at vsync"),
     (18, "frame", None, "fe_frame: RGB default range ignores the VIC"),
+    (19, "inwr", None, "fe_inwr: header tags of the two FIFOs not compared (fe_err[3])"),
     # the same faults seen from fe_video end to end
     (4, "video", "rgb_small", "fe_ds rounding, end to end"),
     (11, "video", "rgb_small", "fe_inwr Cr offset, end to end"),

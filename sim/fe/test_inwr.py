@@ -264,6 +264,40 @@ async def framing_errors(dut):
 
 
 @cocotb.test()
+async def fifo_desync(dut):
+    """The two FIFOs out of step (one lost a whole frame; fe_pack never does that): the
+    header tags differ, err_frame is set, nothing is written for the stream that is ahead
+    until the other has dropped its stale frame, then the frame both hold is written and
+    handed over (frm_flags[0]) with the right bytes. Both directions."""
+    hp, feed, enc, rng = await init(dut)
+    await good_frame(dut, hp, feed, enc, rng, flags=1)
+    for lost in ("l", "c"):
+        p1, p2 = pic(rng, 32, 20), pic(rng, 48, 20)
+        lu1, ch1 = fifo_entries(p1, pts=1)
+        lu2, ch2 = fifo_entries(p2, pts=2)
+        lu2[0] |= 1 << 56                                     # tags: frame 1 -> 0, frame 2 -> 1
+        ch2[0] |= 1 << 56
+        if lost == "l":
+            feed.push(lu2, ch1 + ch2)
+        else:
+            feed.push(lu1 + lu2, ch2)
+        n = len(enc.frames)
+        await idle(dut, hp, feed)
+        assert int(dut.err_frame.value) == 1, lost
+        assert len(enc.frames) == n + 1, lost
+        f = enc.frames[-1]
+        assert f["data"] == ycc_bytes(p2) and f["pts"] == 2 and f["flags"] == 1, lost
+        assert enc.drops == 0
+        dut.en.value = 0
+        await ClockCycles(dut.clk, 3)
+        dut.en.value = 1
+        enc.owned.clear()
+        await ClockCycles(dut.clk, 3)
+        await good_frame(dut, hp, feed, enc, rng, flags=1)
+        assert int(dut.err_frame.value) == 0
+
+
+@cocotb.test()
 async def axi_error(dut):
     """SLVERR / DECERR on a burst (first, middle, the very last with late B responses): the
     frame is not handed over, err_axi is set and stays until disable, the buffer is free

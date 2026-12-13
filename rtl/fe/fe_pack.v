@@ -6,9 +6,10 @@
 // 3 abort. Each FIFO carries, per frame: header, data ..., end of frame or abort.
 // - Luma: one entry per 8 pixels, lines in raster order.
 // - Chroma: per 8 chroma samples of a row one Cb entry, then one Cr entry.
-// - Header data (`hdr`, in the chroma FIFO's header entry only; the luma header's data and
-//   every terminator's data are don't-care): {8'd0, lim, ycc, disc, vpad[3:0], mbh[7:0],
-//   mbw[7:0], pts[32:0]}.
+// - Header data (`hdr`, in the chroma FIFO's header entry; every terminator's data is
+//   don't-care): {6'd0, tag[1:0], lim, ycc, disc, vpad[3:0], mbh[7:0], mbw[7:0], pts[32:0]}.
+//   The luma header carries only the tag (bits 57:56; the rest is don't-care). `tag` counts
+//   the frames opened (mod 4); fe_inwr compares the two FIFOs' tags (fe_err[3]).
 // Entries are pushed in the clock of the sample that completes them, straight from the
 // shift registers (no entry registers): the luma FIFO's data input is the luma shift
 // register; the chroma FIFO's is the header, the Cb shift register or, one clock later,
@@ -52,6 +53,7 @@ module fe_pack #(
 	reg [55:0] lsr, sb;                          // the 7 samples before the current one
 	reg [63:0] sr;
 	reg  [2:0] lcnt = 3'd0, ccnt = 3'd0;
+	reg  [1:0] tag = 2'd0;                       // frames opened, mod 4
 
 	wire [63:0] lsr_n = BUG == 6 ? {lsr, y} : {y, lsr};
 	wire [63:0] sb_n  = {c_cb, sb};
@@ -64,9 +66,10 @@ module fe_pack #(
 	wire        c_data = cb_data || ctwo;
 	assign l_push = hdr_w ? hdr_ok : l_data ? !l_full : lt && !l_full;
 	assign c_push = hdr_w ? hdr_ok : c_data ? !c_full : ct && !c_full;
-	assign l_din  = {hdr_w ? K_HDR : l_data ? K_DATA : {1'b1, lt_ab}, y_lastrow, lsr_n};
+	assign l_din  = {hdr_w ? K_HDR : l_data ? K_DATA : {1'b1, lt_ab}, y_lastrow, lsr_n[63:58],
+	                 hdr_w ? tag : lsr_n[57:56], lsr_n[55:0]};
 	assign c_din  = {hdr_w ? K_HDR : c_data ? K_DATA : {1'b1, ct_ab}, ctwo ? c_lr : c_lastrow,
-	                 hdr_w ? hdr : ctwo ? sr : sb_n};
+	                 hdr_w ? {hdr[63:58], tag, hdr[55:0]} : ctwo ? sr : sb_n};
 	// lost in this clock: a header pair or a data entry that found a FIFO full
 	wire lost = (hdr_w && !hdr_ok) || (BUG != 7 && ((l_data && l_full) || (c_data && c_full)));
 	wire cut  = sof && busy;                                 // a frame starts inside a frame
@@ -89,6 +92,7 @@ module fe_pack #(
 		ctwo <= 1'b0;
 		// ---- entries
 		if (hdr_w && hdr_ok) begin
+			tag    <= tag + 2'd1;
 			live_l <= 1'b1; live_c <= 1'b1;
 			open_l <= 1'b1; open_c <= 1'b1;
 			ccnt   <= 3'd0;
