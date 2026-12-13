@@ -12,10 +12,19 @@ LAT = 10
 
 async def init(dut):
     cocotb.start_soon(Clock(dut.clk, 6734, "ps").start())
-    for s in ("i_v", "i_d", "i_sof", "i_eol", "i_lastrow", "i_abort", "is422"):
+    for s in ("i_v", "i_d", "i_sof", "i_eol", "i_lastrow", "i_abort", "is422", "hold"):
         getattr(dut, s).value = 0
-    dut.sel.value = 1
-    await ClockCycles(dut.clk, 4)
+    await select(dut, 1)
+
+
+async def select(dut, sel):
+    """Ask for a coefficient set and wait until it is loaded."""
+    dut.sel_req.value = sel
+    for _ in range(60):
+        await RisingEdge(dut.clk)
+        if int(dut.ready.value) and int(dut.sel.value) == sel:
+            return
+    raise AssertionError(f"set {sel} not loaded")
 
 
 async def collect(dut, out, flags):
@@ -51,9 +60,8 @@ def special_pixels():
 
 
 async def run_set(dut, sel, is422, rng, widths, zero_gap=False):
-    dut.sel.value = sel
     dut.is422.value = int(is422)
-    await ClockCycles(dut.clk, 4)
+    await select(dut, sel)
     lines = [rng.integers(0, 1 << 24, w, dtype=np.uint32) for w in widths]
     lines.append(special_pixels())
     gaps = [0 if zero_gap else int(rng.integers(0, 5)) for _ in lines]
@@ -111,9 +119,8 @@ async def latency_and_abort(dut):
     """A pixel and an abort marker come out exactly 10 clocks later; an abort in the middle
     of a 4:2:2 line leaves no state behind (the next frame starts on an even pixel)."""
     await init(dut)
-    dut.sel.value = 7
     dut.is422.value = 1
-    await ClockCycles(dut.clk, 4)
+    await select(dut, 7)
     rng = np.random.default_rng(4)
     row = rng.integers(0, 1 << 24, 5, dtype=np.uint32)
     for x in range(3):                       # three pixels of a line, then an abort
@@ -134,3 +141,32 @@ async def latency_and_abort(dut):
     mon.cancel()
     want = M.csc(M.unpack(line[None], True), 7)[0]
     assert (np.array(out) == want).all()
+
+
+@cocotb.test()
+async def reload_rules(dut):
+    """The set is not reloaded while `hold` is high or within 16 clocks after it (pixels of
+    the frame are still in the pipeline): pixels sent meanwhile use the old set; `ready`
+    is low during a reload and the new set is complete when it rises."""
+    await init(dut)
+    rng = np.random.default_rng(7)
+    await select(dut, 3)
+    dut.hold.value = 1
+    dut.sel_req.value = 8
+    out, flags = [], []
+    mon = cocotb.start_soon(collect(dut, out, flags))
+    line = rng.integers(0, 1 << 24, 40, dtype=np.uint32)
+    await send_lines(dut, [line], [0])
+    dut.hold.value = 0                       # frame over: its last pixels are in the pipeline
+    for _ in range(14):
+        await RisingEdge(dut.clk)
+        assert int(dut.ready.value) and int(dut.sel.value) == 3
+    await ClockCycles(dut.clk, 4)
+    mon.cancel()
+    assert (np.array(out) == M.csc(M.unpack(line[None], False), 3)[0]).all()
+    await select(dut, 8)
+    out, flags = [], []
+    mon = cocotb.start_soon(collect(dut, out, flags))
+    await send_lines(dut, [line], [LAT + 4])
+    mon.cancel()
+    assert (np.array(out) == M.csc(M.unpack(line[None], False), 8)[0]).all()

@@ -24,6 +24,17 @@ class Src:
         self.aborts = 0
         self.pix = []          # (data, sof, eol, lastrow) of the current capture
         cocotb.start_soon(self._mon())
+        cocotb.start_soon(self._csc())
+
+    async def _csc(self):
+        """fe_csc's side: the requested set is loaded (at once) whenever no frame is held."""
+        dut = self.dut
+        dut.csc_sel.value = 15
+        dut.csc_ready.value = 1
+        while True:
+            await RisingEdge(self.clk)
+            if not int(dut.hold.value):
+                dut.csc_sel.value = int(dut.sel_req.value)
 
     async def _mon(self):
         dut = self.dut
@@ -34,7 +45,7 @@ class Src:
             if int(dut.s_v.value):
                 sof = int(dut.s_sof.value)
                 if sof:
-                    self.sofs.append(dict(sel=int(dut.sel.value), is422=int(dut.is422.value),
+                    self.sofs.append(dict(sel=int(dut.csc_sel.value), is422=int(dut.is422.value),
                                           pts=int(dut.hdr_pts.value), mbw=int(dut.hdr_mbw.value),
                                           mbh=int(dut.hdr_mbh.value), vpad=int(dut.hdr_vpad.value),
                                           disc=int(dut.hdr_disc.value), ycc=int(dut.hdr_ycc.value),
@@ -44,21 +55,25 @@ class Src:
 
     nframe = 0
 
-    async def frame(self, w, h, period=3000, mode=None, hdmi=1, data=None, lines=None, widths=None,
+    async def frame(self, w, h, period=20, mode=None, hdmi=1, data=None, lines=None, widths=None,
                     hblank=4, early_vsync_at=None):
         """vsync, then `lines` (default h) lines of `w` pixels; mode defaults to (w, h)."""
         dut = self.dut
         self.nframe += 1
-        self.pts = (self.pts + period) & ((1 << 33) - 1)
-        dut.pts.value = self.pts
         dut.mode.value = mode if mode is not None else mode_word(w, h)
+        for _ in range(period - 7):                      # the PTS ticks one by one
+            self.pts = (self.pts + 1) & ((1 << 33) - 1)
+            dut.pts.value = self.pts
+            await RisingEdge(self.clk)
         base = hdmi << 24
         dut.tap.value = base | (1 << 25)                 # vsync (v_pol = 1: active high)
         await ClockCycles(self.clk, 3)
         dut.tap.value = base
-        await ClockCycles(self.clk, 6)
-        self.first_pts = self.pts + 7
-        dut.pts.value = self.first_pts                   # the PTS moves on before the first pixel
+        for _ in range(7):                               # the PTS moves on before the first pixel
+            self.pts = (self.pts + 1) & ((1 << 33) - 1)
+            dut.pts.value = self.pts
+            await RisingEdge(self.clk)
+        self.first_pts = self.pts
         n = h if lines is None else lines
         for r in range(n):
             lw = widths.get(r, w) if widths else w
@@ -75,7 +90,7 @@ class Src:
         await ClockCycles(self.clk, 4)
 
 
-async def init(dut, cfg_full=1, cfg_every=0):
+async def init(dut, cfg_full=1, cfg_every=1):
     cocotb.start_soon(Clock(dut.clk, 6734, "ps").start())
     dut.tap.value = 0
     dut.mode.value = 0
@@ -105,7 +120,7 @@ async def rate_rule(dut):
     """90 kHz periods: 3000 / 3003 / 3750 (30, 29.97, 24 fps) every frame; 1500 / 1501 /
     1800 (60, 59.94, 50 fps) every second frame; the threshold is 2400 ticks; cfg_every
     takes all."""
-    src = await init(dut)
+    src = await init(dut, cfg_every=0)
     for period in (3000, 3003, 3750, 2400, 9000):
         await captured(src, 3, period=period)                 # let the measurement settle
         got = await captured(src, 6, period=period)

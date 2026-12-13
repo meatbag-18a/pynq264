@@ -94,7 +94,8 @@ module fe_video #(
 	// ---------------- pixel domain
 	wire        s_v, s_sof, s_eol, s_lastrow, s_abort, is422, unsup, ovf;
 	wire [23:0] s_d;
-	wire [3:0]  sel;
+	wire [3:0]  sel, sel_req;
+	wire        csc_ready, csc_hold;
 	wire [32:0] hdr_pts;
 	wire [7:0]  hdr_mbw, hdr_mbh;
 	wire [3:0]  hdr_vpad;
@@ -102,12 +103,13 @@ module fe_video #(
 	fe_frame #(.HALVE_BELOW(HALVE_BELOW), .BUG(BUG)) frame (.clk(vid_clk), .rst(vrst), .tap(vid_tap), .mode(vid_mode),
 		.avi(vid_avi), .pts(pts_v), .cfg_full(cfg_v[0]), .cfg_every(cfg_v[1]), .disc_set(ovf),
 		.s_v(s_v), .s_d(s_d), .s_sof(s_sof), .s_eol(s_eol), .s_lastrow(s_lastrow), .s_abort(s_abort),
-		.sel(sel), .is422(is422), .hdr_pts(hdr_pts), .hdr_mbw(hdr_mbw), .hdr_mbh(hdr_mbh),
+		.sel_req(sel_req), .csc_sel(sel), .csc_ready(csc_ready), .hold(csc_hold), .is422(is422), .hdr_pts(hdr_pts), .hdr_mbw(hdr_mbw), .hdr_mbh(hdr_mbh),
 		.hdr_vpad(hdr_vpad), .hdr_disc(hdr_disc), .hdr_ycc(hdr_ycc), .hdr_lim(hdr_lim), .unsup(unsup));
 
 	wire        k_v, k_sof, k_eol, k_lastrow, k_abort;
 	wire [7:0]  k_y, k_cb, k_cr;
-	fe_csc #(.BUG(BUG)) csc (.clk(vid_clk), .sel(sel), .is422(is422), .i_v(s_v), .i_d(s_d), .i_sof(s_sof), .i_eol(s_eol),
+	fe_csc #(.BUG(BUG)) csc (.clk(vid_clk), .sel_req(sel_req), .hold(csc_hold), .sel(sel), .ready(csc_ready),
+		.is422(is422), .i_v(s_v), .i_d(s_d), .i_sof(s_sof), .i_eol(s_eol),
 		.i_lastrow(s_lastrow), .i_abort(s_abort), .o_v(k_v), .o_y(k_y), .o_cb(k_cb), .o_cr(k_cr),
 		.o_sof(k_sof), .o_eol(k_eol), .o_lastrow(k_lastrow), .o_abort(k_abort));
 

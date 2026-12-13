@@ -11,6 +11,11 @@
 // 2. Matrix: per output three chained multiply-adds (p <= a * k + c, one DSP48E1 each with
 //    A/B, M and P registers), the second and third input delayed by one and two clocks;
 //    then >> 20 and clamp to 0..255.
+// Coefficients: the twelve sets are in a 256 x 32 ROM (block RAM). The set `sel_req` is
+// loaded, one word per clock, into two shift chains (3 offsets, 9 coefficients) whenever
+// it differs from the set held and `hold` has been low for 16 clocks (no pixel of a
+// captured frame is in the pipeline then). sel / ready tell fe_frame what is loaded; it
+// captures a frame only with the right set complete.
 // Latency: 10 clocks from i_* to o_*; the markers travel with the pixel.
 `default_nettype none
 module fe_mac (
@@ -35,7 +40,10 @@ module fe_csc #(
 	parameter integer BUG = 0          // bench self-test (sim/fe/run.py --bugs)
 ) (
 	input  wire        clk,
-	input  wire [3:0]  sel,          // coefficient set (quasi-static: changes between frames)
+	input  wire [3:0]  sel_req,      // coefficient set wanted
+	input  wire        hold,         // a frame is being captured
+	output reg  [3:0]  sel = 4'd15,  // set loaded (15: none yet)
+	output wire        ready,        // ... completely
 	input  wire        is422,
 	input  wire        i_v,
 	input  wire [23:0] i_d,          // {ch2, ch1, ch0}
@@ -44,7 +52,6 @@ module fe_csc #(
 	output reg  [7:0]  o_y, o_cb, o_cr,
 	output wire        o_sof, o_eol, o_lastrow, o_abort
 );
-	`include "fe_csc_coef.vh"
 	localparam integer ML = 6;       // matrix latency
 
 	// ---------------- unpack
@@ -100,12 +107,41 @@ module fe_csc #(
 	end
 
 	// ---------------- matrix
+	(* rom_style = "block" *) reg [31:0] rom [0:255];
+	initial begin
+		`include "fe_csc_coef.vh"
+	end
 	reg  [161:0] k = 162'd0;
 	reg  [95:0]  o = 96'd0;
+	reg  [31:0]  rq;
+	reg  [3:0]   ld_n = 4'd0;        // word being read
+	reg          ld = 1'b0, ld_q = 1'b0;
+	reg  [3:0]   ld_nq;
+	reg  [4:0]   quiet = 5'd0;       // clocks since hold was high (saturating at 16)
+	assign ready = !ld && !ld_q;
+	always @(posedge clk) begin
+		quiet <= hold ? 5'd0 : quiet[4] ? quiet : quiet + 5'd1;
+		rq    <= rom[{sel, ld_n}];
+		ld_q  <= ld;
+		ld_nq <= ld_n;
+		if (ld) begin
+			ld_n <= ld_n + 4'd1;
+			if (ld_n == 4'd11)
+				ld <= 1'b0;
+		end else if (!ld_q && !hold && quiet[4] && sel != sel_req) begin
+			sel  <= sel_req;
+			ld   <= 1'b1;
+			ld_n <= 4'd0;
+		end
+		if (ld_q) begin                  // the word read in the previous clock
+			if (ld_nq < 4'd3)
+				o <= {rq, o[95:32]};
+			else
+				k <= {rq[17:0], k[161:18]};
+		end
+	end
 	reg  [11:0]  u1d, u2d, u2dd;
 	always @(posedge clk) begin
-		k    <= fe_ktab(sel);
-		o    <= fe_otab(sel);
 		u1d  <= u1;
 		u2d  <= u2;
 		u2dd <= u2d;
