@@ -349,20 +349,20 @@ async def axi_error_and_disable(dut):
 @cocotb.test()
 async def unsupported(dut):
     """YCbCr 4:2:0 input (AVI Y = 3) and a 1936-pixel-wide mode: nothing is written or
-    handed over and fe_err[2] is set; a supported mode afterwards is captured, the flag
-    stays until fe_enable falls."""
+    handed over and fe_err[2] is set (once the mode has been seen at two frames in a row); a
+    supported mode afterwards is captured, the flag stays until fe_enable falls."""
     rng = np.random.default_rng(80)
     t = Timing(64, 48, **SLOW)
     frames = [rand_frame(rng, 64, 48) for _ in range(10)]
     vid, enc, hp = await setup(dut, avi=M.avi_word(y=3))
-    await play(dut, vid, hp, t, frames[:4])
+    await play(dut, vid, hp, t, frames[:4] + frames[:3])
     assert not enc.frames and hp.nburst == 0 and int(dut.fe_err.value) == 4
     dut.fe_enable.value = 0
     await ClockCycles(dut.ps_clk, 4)
     dut.fe_enable.value = 1
     dut.vid_avi.value = 0
     tw = Timing(1936, 4, vfp=2, **T1080)
-    await play(dut, vid, hp, tw, [rand_frame(rng, 1936, 4, "ramp")] * 4)
+    await play(dut, vid, hp, tw, [rand_frame(rng, 1936, 4, "ramp")] * 7)
     assert not enc.frames and hp.nburst == 0 and int(dut.fe_err.value) == 4
     await play(dut, vid, hp, t, frames[4:10])
     idx = match(enc.frames, expect(frames, 1, False))

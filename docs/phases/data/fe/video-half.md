@@ -113,7 +113,7 @@ lines with the CEA 1080p horizontal timing, i.e. the 1080p60 line rate):
   while the last line's bursts are repeated; that backlog is gone long before the next
   frame (the vertical blanking of 1080p is 45 lines; draining takes under 2).
 - The same with 12 padding rows, AWREADY / WREADY low 40 % of the time and B responses up
-  to 30 clocks late: peaks 213 / 216 entries, no overflow, same bytes.
+  to 30 clocks late: peaks 212 / 215 entries, no overflow, same bytes.
 - Not measured: the real S_AXI_HP port. The design needs it to accept, in an active
   1080p60 line, an address every ~4 clocks and a beat every ~3 clocks with up to 8 bursts
   outstanding; whether the PS7's HP port and DDRC keep that up with 16- and 8-byte writes
@@ -137,7 +137,7 @@ compared byte for byte with the reference model `sim/fe/models/fe_model.py`.
 - No independent reference for: the BT.601 → BT.709 sets beyond the float check, and the
   4:2:2 chroma interpolation beyond the ramp check (it is this document's definition).
 
-**Benches** (BENCHES_TOTAL tests in 8 benches, all pass):
+**Benches** (43 tests in 8 benches; all pass: 42 in one run of `sim/fe/run.py`, `video.unsupported` in a rerun after its frame count was raised for the two-frames rule):
 
 | bench | DUT | tests | covers |
 |---|---|---:|---|
@@ -183,3 +183,36 @@ report `interlaced` with otherwise equal values at two frames in a row (its vsyn
 test fires once for the disturbance and once for the return), which set `fe_err[2]`;
 `fe_frame` now reports an unsupported mode only when it sees it at two judged frames in a
 row (three equal modes).
+
+**Broken variants** (`sim/fe/run.py --bugs`; parameter `BUG` of the RTL, 0 in every build):
+
+| BUG | fault | caught by |
+|---:|---|---|
+| 1 | `fe_csc`: no clamp at 255 | `csc` |
+| 2 | `fe_csc`: 4:2:2 odd pixels not interpolated | `csc` |
+| 3 | `fe_csc`: second matrix input one clock early | `csc` |
+| 4 | `fe_ds`: 2 × 2 mean rounds with + 1 | `ds`; `video` (`rgb_small`) |
+| 5 | `fe_ds`: no chroma row for an even last row | `ds` |
+| 6 | `fe_pack`: bytes of a luma beat reversed | `pack` |
+| 7 | `fe_pack`: a data entry lost to a full FIFO does not abort the frame | `video_ovf` |
+| 8 | `fe_afifo`: `full` without margin | `afifo` |
+| 9 | `fe_afifo`: no flush on the write-side reset | `afifo` |
+| 10 | `fe_inwr`: last row not repeated | `inwr`; `video` (`wide_backpressure`) |
+| 11 | `fe_inwr`: Cr at the wrong offset | `inwr`; `video` (`rgb_small`) |
+| 12 | `fe_inwr`: hand-off without waiting for the B responses | `inwr` |
+| 13 | `fe_inwr`: buffer of an abandoned frame not freed | `inwr` |
+| 14 | `fe_inwr`: no `frm_flags[0]` after a drop | `inwr` |
+| 15 | `fe_frame`: every frame of a 60 fps source | `frame`; `video` (`frame_rate`) |
+| 16 | `fe_frame`: line length not checked | `frame`; `video` (`mode_change_and_loss`) |
+| 17 | `fe_frame`: PTS taken at vsync | `frame` |
+| 18 | `fe_frame`: RGB default range ignores the VIC | `frame` |
+
+All 23 runs (18 faults, five of them also end to end) failed their bench as required.
+
+## Area (yosys only)
+
+`rtl/fe/syn.sh` (`synth_xilinx -flatten -abc9`, each block alone, as `rtl/top/blk_syn.sh`),
+yosys 0.71. Depth = longest combinational path in cells (LUT, CARRY4, MUXF each count one)
+after removing flip-flops, RAMs and DSPs.
+
+AREA_TABLE
