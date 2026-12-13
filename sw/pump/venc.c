@@ -36,6 +36,10 @@ void venc_start(struct venc *v, const struct venc_hal *hal, const struct venc_cf
 	v->hdr.bt709 = 1;
 	v->hdr.num_ref_frames = 1;
 	v->hdr.deblocking_off = 1;
+	/* the video half (rtl/fe) makes 4:2:0 by a 2 x 2 mean: chroma at the block's centre,
+	 * chroma_sample_loc_type 1 (docs/phases/data/chroma-siting.md); it is the only source */
+	v->hdr.chroma_loc = 1;
+	v->hdr.chroma_loc_type = 1;
 	v->hdr_len = h264_sps_pps(v->hdr_bytes, &v->hdr);
 	venc_plan(&v->cfg, &plan);
 	struct rc_cfg rc = { cfg->bitrate, cfg->rc_mode, cfg->qp_min, cfg->qp_max,

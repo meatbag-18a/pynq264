@@ -216,7 +216,10 @@ PAT/PMT, audio and a due PCR-only packet, higher than null packets.
 constraint_set0/1 (Constrained Baseline), level_idc 51, POC type 2, num_ref_frames 1,
 frame cropping to the displayed size (1920×1080: 8 rows), VUI with video_format 5,
 `video_full_range_flag` (`range`), colour description BT.709 (primaries, transfer, matrix
-= 1); PPS: CAVLC, pic_init_qp 26, deblocking_filter_control_present_flag 1 (the slices
+= 1), chroma_loc_info with chroma_sample_loc_type 1 for both fields (the front end's 4:2:0
+chroma is the mean of each 2 × 2 block, so it sits at the block's centre; ffprobe:
+`chroma_location=center`; always on, no control key: `docs/phases/data/chroma-siting.md`);
+PPS: CAVLC, pic_init_qp 26, deblocking_filter_control_present_flag 1 (the slices
 disable the loop filter).
 
 **SMPTE 302M payload:** a 4-byte AES3 header (audio_packet_size = 7 × samples, 16 bits;

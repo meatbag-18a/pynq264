@@ -102,7 +102,11 @@ unsigned h264_sps(uint8_t *out, const struct h264_hdr_cfg *c)
 		u(&w, 8, 1);            /* transfer_characteristics: BT.709 */
 		u(&w, 8, 1);            /* matrix_coefficients: BT.709 */
 	}
-	u(&w, 1, 0);                /* chroma_loc_info_present_flag */
+	u(&w, 1, c->chroma_loc ? 1 : 0);   /* chroma_loc_info_present_flag */
+	if (c->chroma_loc) {
+		ue(&w, c->chroma_loc_type); /* chroma_sample_loc_type_top_field */
+		ue(&w, c->chroma_loc_type); /* chroma_sample_loc_type_bottom_field */
+	}
 	u(&w, 1, 0);                /* timing_info_present_flag */
 	u(&w, 1, 0);                /* nal_hrd_parameters_present_flag */
 	u(&w, 1, 0);                /* vcl_hrd_parameters_present_flag */

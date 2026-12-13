@@ -55,7 +55,7 @@ encoder bitstream yet).
 | `capture.c/.h` | Audio source backends: PL capture engine (`capture_regs.h`, F1) or synthetic; cache invalidation, release, PL PTS clock tracking. Host-built with `PUMP_HOST` (synthetic only). |
 | `capture_regs.h` | PL capture engine register map (owned by F1, docs/capture-interface.md). |
 | `tsnet.c/.h` | The MPEG-TS stream on GEM0: slots in DDR, GEM descriptors, control-port glue, status; mode A start-up. |
-| `h264hdr.c/.h` | SPS/PPS (VUI: range, BT.709) and AUD, byte-identical to `sim/hardh264/h264hdr.py`. Pure. |
+| `h264hdr.c/.h` | SPS/PPS (VUI: range, BT.709, chroma location) and AUD, byte-identical to `sim/hardh264/h264hdr.py`. Pure. |
 | `rc.c/.h` | Frame-level rate control (integer Q8 model, virtual buffer, CBR/VBR, frame cap, scene-cut guard). Pure. |
 | `venc.c/.h` | Mode A on the PS: encoder index → rate control → next QP; access units (with SPS/PPS before IDRs) to the mux; `struct venc_hal`. Pure. |
 | `venc_pl.c/.h`, `venc_regs.h` | The HAL on the PL encoder's registers (DRAFT interface). Target only, not run yet. |

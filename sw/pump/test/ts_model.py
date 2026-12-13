@@ -266,8 +266,7 @@ def gen_header(path):
         out.append(c_bytes(name.replace("pes", "ts"), b"".join(ts_packets(0x101, 0, p))))
     out.append(h264_vectors())
     out.append(c_bytes("v_pmt_video_cc7", pmt(7, 0, 48000, video=True)))
-    hh = h264hdr_mod()
-    hdr = hh.sps(1920, 1080, num_ref_frames=1) + hh.pps(deblocking_off=True)
+    hdr = venc_hdr()
     pk = []
     cc = 0
     for k, (idr, n, pts) in enumerate(VIDEO_AUS):
@@ -284,28 +283,41 @@ def gen_header(path):
 
 
 # SPS/PPS/AUD configurations checked against sw/pump/h264hdr.c (Phase 7): width, height,
-# full_range, bt709, deblocking_off. 1920x1080 crops 8 rows; 640x360 and 320x180 crop 8 and
-# 12; 1366x768 crops 10 columns; 16x16 is the smallest picture.
-H264_CFGS = [(1920, 1080, 1, 1, 1), (1920, 1080, 0, 1, 1), (1920, 1080, 1, 0, 0),
-             (1280, 720, 1, 1, 1), (640, 360, 0, 0, 1), (320, 180, 1, 1, 1),
-             (1366, 768, 1, 1, 0), (176, 144, 0, 1, 1), (16, 16, 1, 1, 1),
-             (1920, 2032, 1, 1, 1)]
+# full_range, bt709, deblocking_off, chroma_sample_loc_type (-1: not signalled, the default).
+# 1920x1080 crops 8 rows; 640x360 and 320x180 crop 8 and 12; 1366x768 crops 10 columns;
+# 16x16 is the smallest picture. Type 1 is what the PS writes (venc.c), 0 and 5 the other
+# ue(v) lengths.
+H264_CFGS = [(1920, 1080, 1, 1, 1, -1), (1920, 1080, 0, 1, 1, -1), (1920, 1080, 1, 0, 0, -1),
+             (1280, 720, 1, 1, 1, -1), (640, 360, 0, 0, 1, -1), (320, 180, 1, 1, 1, -1),
+             (1366, 768, 1, 1, 0, -1), (176, 144, 0, 1, 1, -1), (16, 16, 1, 1, 1, -1),
+             (1920, 2032, 1, 1, 1, -1),
+             (1920, 1080, 1, 1, 1, 1), (1920, 1080, 0, 1, 1, 1), (320, 180, 1, 0, 1, 1),
+             (16, 16, 0, 0, 0, 1), (1280, 720, 1, 1, 1, 0), (1366, 768, 1, 1, 1, 5)]
+
+
+def venc_hdr():
+    """The SPS+PPS venc.c writes for 1920x1080 full range: BT.709, chroma type 1, loop filter
+    off in the slices"""
+    hh = h264hdr_mod()
+    return hh.sps(1920, 1080, num_ref_frames=1, chroma_loc=1) + hh.pps(deblocking_off=True)
 
 
 def h264_vectors():
     """SPS+PPS bytes from sim/hardh264/h264hdr.py, the reference the C writer must match"""
     h264hdr = h264hdr_mod()
-    s = ["struct h264_vec { uint16_t w, h; uint8_t full, bt709, dbk; uint8_t len; "
+    s = ["struct h264_vec { uint16_t w, h; uint8_t full, bt709, dbk; int8_t cl; uint8_t len; "
          "uint8_t b[64]; };\nstatic const struct h264_vec v_h264[] = {\n"]
-    for w, h, full, bt, dbk in H264_CFGS:
-        b = h264hdr.sps(w, h, full_range=bool(full), bt709=bool(bt), num_ref_frames=1) + \
+    for w, h, full, bt, dbk, cl in H264_CFGS:
+        b = h264hdr.sps(w, h, full_range=bool(full), bt709=bool(bt), num_ref_frames=1,
+                        chroma_loc=None if cl < 0 else cl) + \
             h264hdr.pps(deblocking_off=bool(dbk))
         assert len(b) <= 64
-        s.append("\t{ %d, %d, %d, %d, %d, %d, { %s } },\n" % (
-            w, h, full, bt, dbk, len(b), ", ".join("0x%02x" % x for x in b)))
+        s.append("\t{ %d, %d, %d, %d, %d, %d, %d, { %s } },\n" % (
+            w, h, full, bt, dbk, cl, len(b), ", ".join("0x%02x" % x for x in b)))
     s.append("};\n")
     s.append(c_bytes("v_aud_idr", h264hdr.aud(True)))
     s.append(c_bytes("v_aud_p", h264hdr.aud(False)))
+    s.append(c_bytes("v_hdr_venc", venc_hdr()))
     return "".join(s)
 
 

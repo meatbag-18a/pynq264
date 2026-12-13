@@ -19,7 +19,11 @@ core's, byte for byte.
 
 VUI options (Phase 7): `--limited-range` (video_full_range_flag = 0; the
 default is full range) and `--no-colour-desc` (no colour description; the
-default signals BT.709 primaries, transfer and matrix).
+default signals BT.709 primaries, transfer and matrix), `--chroma-loc T`
+(chroma_loc_info_present_flag = 1, chroma_sample_loc_type_top_field =
+_bottom_field = T; not signalled by default, so the regression's headers stay
+as they were). The PS signals T = 1, the siting of the video half's 2 x 2
+chroma mean (docs/phases/data/chroma-siting.md).
 
 The PS writes the same bytes in the real system (PLAN.md section 3):
 sw/pump/h264hdr.c, checked byte for byte against this file by make
@@ -77,8 +81,10 @@ def nal(nal_type, rbsp, ref_idc=3):
     return b"\x00\x00\x00\x01" + bytes([(ref_idc << 5) | nal_type]) + ebsp(rbsp)
 
 
-def sps(width, height, level_idc=51, full_range=True, bt709=True, num_ref_frames=1):
-    """width/height: displayed size; coded size is rounded up to 16."""
+def sps(width, height, level_idc=51, full_range=True, bt709=True, num_ref_frames=1,
+        chroma_loc=None):
+    """width/height: displayed size; coded size is rounded up to 16. chroma_loc: None (not
+    signalled) or the chroma_sample_loc_type (0..5) of both fields."""
     mbw = (width + 15) // 16
     mbh = (height + 15) // 16
     w = BitWriter()
@@ -121,7 +127,10 @@ def sps(width, height, level_idc=51, full_range=True, bt709=True, num_ref_frames
         w.u(8, 1)       # colour_primaries BT.709
         w.u(8, 1)       # transfer_characteristics BT.709
         w.u(8, 1)       # matrix_coefficients BT.709
-    w.u(1, 0)           # chroma_loc_info_present_flag
+    w.u(1, 0 if chroma_loc is None else 1)  # chroma_loc_info_present_flag
+    if chroma_loc is not None:
+        w.ue(chroma_loc)    # chroma_sample_loc_type_top_field
+        w.ue(chroma_loc)    # chroma_sample_loc_type_bottom_field
     w.u(1, 0)           # timing_info_present_flag
     w.u(1, 0)           # nal_hrd_parameters_present_flag
     w.u(1, 0)           # vcl_hrd_parameters_present_flag
@@ -173,7 +182,10 @@ if __name__ == "__main__":
                     help="VUI video_full_range_flag = 0 (default: full range)")
     ap.add_argument("--no-colour-desc", action="store_true",
                     help="VUI without the BT.709 colour description")
+    ap.add_argument("--chroma-loc", type=int, choices=range(6), metavar="T",
+                    help="VUI chroma_sample_loc_type T for both fields (the PS writes 1)")
     a = ap.parse_args()
     sys.stdout.buffer.write(sps(a.width, a.height, num_ref_frames=a.num_ref_frames,
-                                full_range=not a.limited_range, bt709=not a.no_colour_desc)
+                                full_range=not a.limited_range, bt709=not a.no_colour_desc,
+                                chroma_loc=a.chroma_loc)
                             + pps(deblocking_off=a.deblocking_off))

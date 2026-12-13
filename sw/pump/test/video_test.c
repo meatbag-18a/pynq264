@@ -53,10 +53,12 @@ static void hdr_tests(void)
 	char what[96];
 	for (unsigned i = 0; i < sizeof v_h264 / sizeof v_h264[0]; i++) {
 		const struct h264_vec *v = &v_h264[i];
-		struct h264_hdr_cfg c = { v->w, v->h, 51, v->full, v->bt709, 1, v->dbk };
+		struct h264_hdr_cfg c = { v->w, v->h, 51, v->full, v->bt709, 1, v->dbk,
+		                          v->cl >= 0, (uint8_t)(v->cl >= 0 ? v->cl : 0) };
 		unsigned n = h264_sps_pps(b, &c);
-		snprintf(what, sizeof what, "SPS+PPS %ux%u full %u bt709 %u dbk-off %u = h264hdr.py",
-		         v->w, v->h, v->full, v->bt709, v->dbk);
+		snprintf(what, sizeof what,
+		         "SPS+PPS %ux%u full %u bt709 %u dbk-off %u chroma-loc %d = h264hdr.py",
+		         v->w, v->h, v->full, v->bt709, v->dbk, v->cl);
 		bytes_eq(what, v->b, v->len, b, n);
 	}
 	EQU("AUD length", H264_AUD_LEN, h264_aud(b, 1));
@@ -93,8 +95,10 @@ static void mux_video_tests(void)
 	EQU("PMT with video: CRC over the section is 0", 0,
 	    ts_crc32(p + 5, 3 + (((p[6] & 15) << 8) | p[7])));
 
-	struct h264_hdr_cfg hc = { 1920, 1080, 51, 1, 1, 1, 1 };
+	struct h264_hdr_cfg hc = { 1920, 1080, 51, 1, 1, 1, 1, 1, 1 };   /* as venc.c */
 	unsigned hl = h264_sps_pps(hdr_buf, &hc);
+	bytes_eq("SPS+PPS as venc.c writes it = h264hdr.py", v_hdr_venc, sizeof v_hdr_venc,
+	         hdr_buf, hl);
 	static const uint32_t pts_hi[] = V_VIDEO_AU_PTS_HI;
 	au_n = au_h = au_rel = 0;
 	for (unsigned k = 0; k < V_VIDEO_AUS; k++) {
@@ -392,6 +396,8 @@ static void venc_tests(void)
 	EQU("AU 0 IDR", 1, a.idr);
 	EQU("AU 0 has SPS+PPS", v.hdr_len, a.hdr_len);
 	CHECK("AU 0 SPS bytes", a.hdr && a.hdr[4] == 0x67);
+	bytes_eq("venc SPS+PPS (chroma type 1) = h264hdr.py", v_hdr_venc, sizeof v_hdr_venc,
+	         v.hdr_bytes, v.hdr_len);
 	EQU("AU 0 wraps: first span", 4096, a.n[0]);
 	EQU("AU 0 wraps: second span", len0 - 4096, a.n[1]);
 	CHECK("AU 0 spans point into the ring", a.p[0] == ring + RING - 4096 && a.p[1] == ring);

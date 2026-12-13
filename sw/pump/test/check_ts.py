@@ -36,11 +36,12 @@ Checks, written from ISO/IEC 13818-1 and SMPTE 302M (not from pump's code):
     last packet; PCR interpolated between the PCRs around the packet);
   - --video-md5 FILE: ffmpeg's decode of the video, frame by frame, equals the MD5 list
     (cycled: the host test loops a short stream); with --ffmpeg ffmpeg must decode the video
-    without a message.
+    without a message; ffprobe reports Constrained Baseline, level 51, BT.709 and
+    chroma_location --chroma-location (default center: the VUI's chroma_sample_loc_type 1).
 
   check_ts.py FILE.ts [--rate BPS] [--allow-gaps] [--no-synth] [--ffmpeg] [--strict-end]
               [--min-seconds S] [--wav OUT.wav] [--video] [--video-md5 FILE]
-              [--min-video-frames N] [--no-video-decode]
+              [--min-video-frames N] [--no-video-decode] [--chroma-location NAME]
 """
 import hashlib
 import argparse
@@ -419,6 +420,9 @@ def main():
     ap.add_argument("--video", action="store_true", help="require the H.264 stream (mode A)")
     ap.add_argument("--video-md5", help="per-frame MD5s of the expected decoded video (cycled)")
     ap.add_argument("--min-video-frames", type=int, default=0)
+    ap.add_argument("--chroma-location", default="center",
+                    help="ffprobe's chroma_location the SPS must give (default center: "
+                         "chroma_sample_loc_type 1, what venc.c signals)")
     ap.add_argument("--no-video-decode", action="store_true",
                     help="the video is filler (rate-control simulation): no ffmpeg video decode")
     a = ap.parse_args()
@@ -590,13 +594,14 @@ def main():
                 if not vs or vs.get("codec_name") != "h264":
                     c.e("ffprobe: no H.264 video stream")
                 else:
-                    info.append("ffprobe: %s %s, %sx%s, level %s, range %s, %s/%s/%s" % (
+                    info.append("ffprobe: %s %s, %sx%s, level %s, range %s, %s/%s/%s, chroma %s" % (
                         vs.get("codec_name"), vs.get("profile"), vs.get("width"),
                         vs.get("height"), vs.get("level"), vs.get("color_range"),
                         vs.get("color_primaries"), vs.get("color_transfer"),
-                        vs.get("color_space")))
+                        vs.get("color_space"), vs.get("chroma_location")))
                     if vs.get("profile") != "Constrained Baseline" or vs.get("level") != "51" \
-                            or vs.get("color_space") != "bt709":
+                            or vs.get("color_space") != "bt709" \
+                            or vs.get("chroma_location") != a.chroma_location:
                         c.e("ffprobe video: %s" % vs)
             dec = subprocess.run(["ffmpeg", "-v", "error", "-i", a.file, "-map", "0:a:0",
                                   "-f", "s32le", "-"], capture_output=True)
