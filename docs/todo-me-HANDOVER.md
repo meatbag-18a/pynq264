@@ -253,6 +253,45 @@ Helper scripts of this work are in `build/h264/coarse/` (not in git):
    After it: all four gates again (all-off `--ab` master with explicit
    `-GODD_MV=0 -GME_COARSE=0`; default conformant; cycles; benches).
 
+## Progress of the second agent (2026-12-13, from 08:45)
+
+Commits after 8894ebc: a643faa (`p_coarse` BUG 4, BUG = 0 unchanged),
+then handover updates. Everything in the table above marked PASSED at
+"tip" was run by this agent or the first.
+
+Running in the background when last written (09:12), all in
+`build/h264/coarse/` (scripts not in git, logs in `log/`):
+- `heavy.sh` → `log/heavy.log`: Verilator builds `build/h264/vl_t_{00,01,c0,c1}`
+  (00 from 8894ebc, the others from a643faa: same logic), then regressions
+  `t_00 --ab master`, `t_c1`, `t_c0`, `t_01` (results in
+  `build/h264/regress/t_*/results.json`; cycles with
+  `python3 build/h264/coarse/tools/cyc.py build/h264/regress/t_00/results.json build/h264/regress/t_c1/results.json`),
+  then 1080p (`build/h264/p1080/run1080.sh NAME TB` for master, c1, c0:
+  padded inputs `build/h264/p1080/*_1088.yuv`, logs `build/h264/p1080/<clip>_<name>.log`,
+  prints decode==recon and cycles/MB per frame), then yosys
+  (`syn2.sh`: tags `y_*` in `build/h264/odd_mv/synth/`, master blocks from
+  `build/h264/master_now/rtl/h264` = `git archive master`, which has the same
+  `rtl/h264` as master's Verilator binary).
+- `b5.sh` → `log/b5.log`: core benches (default, c1c2 + coarse, c1c2,
+  even + coarse), each under the lock.
+If they died: rerun the script; each step is independent.
+
+Model numbers for the final default (c1c2_z, swapped slots; QP 26 pans;
+BD-rate PSNR-Y against `base`), run 08:50 (`log/q5_*.log`, data appended to
+`build/h264/coarse/{clips,pans}.jsonl`):
+- step 9 crops: crowd_run −21.3 %, minecraft −4.4 %, old_town −0.3 %,
+  mean −8.7 % (c1c2 without coarse: −21.6 / −4.8 / −0.3, mean −8.9 %);
+  real pan −26.0 % (c1c2: −6.4 %).
+- pans, intra %: (−4, 2) 12.9; (10, 6) 25.2 [100, 64, 9, …];
+  (−5, 3) 40.4 [100, 100, 99, 20, 9, …]; cut_pan 67.6
+  [100, 64, 9, 9, 100, 100, 100, 100, 27]; crowd_run frame panned (−5, 3)
+  47.1 [99, 99, 20, 9, 9].
+
+Planned for the default-change commit (not started): benches derive the
+pattern from the DUT's parameters via `cocotb.top` (helper in `pseq`,
+env variables only cross-checked), harness defaults ODD=1 RING=2
+COARSE=1 / ODDX=1, `h264_core` 1/2/1, comments in `build_core.sh`.
+
 ## Pitfalls
 
 - **Icarus**: a function that reads module signals other than its
