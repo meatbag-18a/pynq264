@@ -199,11 +199,47 @@ attributed to meatbag-18a, set in the submodule's local git config.
       iteration 13 against the 0.5 baseline's best of 1.76M), which is why
       HeAP ran on.
 
+- `dd7d580` xilinx: `-o heap-patience=N`, HeAP's stall limit (closure
+  plan; hand-over `docs/prompts/fork-patience-region-HANDOVER.md`).
+  - **Why.** HeAP's main loop ends after 5 iterations in a row without a
+    better legal placement (`stalled < 5`). On the host the same core
+    netlist (package cp12d) stopped at iteration 10 (63–67 MHz after
+    placement) or ran 28–29 (80–83 MHz): the stop rule's luck is worth
+    ±15–20 % Fmax.
+  - **Syntax.** `-o heap-patience=N`, an integer from 1 to 1000 (else an
+    error). Absent or 5: nothing changes.
+  - **Semantics.** N iterations in a row without a better legal wirelength
+    end the loop. The placement with the least legal wirelength is kept as
+    before, so a larger N never gives a worse legal wirelength; the Fmax
+    after the refinement can still differ either way. The other loop
+    condition (solved wirelength above 80 % of the legal one) still
+    applies; it has never ended one of our runs (largest ratio seen 0.56,
+    at iteration 28–29 of a core run), so with a large N it would end a
+    core run near iteration 40–45 (an extrapolation).
+  - **How.** `PlacerHeapCfg::patience` (default 5) replaces the constant;
+    `XilinxImpl::configurePlacerHeap` sets it. The log names the value when
+    it is not 5 and, after the loop, always prints `best legal placement:
+    iteration #B of I, wirelen = W; stopped <why>`.
+  - Checks (2026-12-13, binary sha256 `d69880a7…`; the rebuild from the
+    commit's checkout is bit-identical to the tested binary):
+    - carry test design without options: frames identical to `95024cd`,
+      and with `-o carry-trim=on` identical as well; run.sh checks OK;
+    - capture alone (`final_cap_modea_top`, `--freq 100`, seed 1,
+      placement only): no option and `=5` give `95024cd`'s checksum
+      `0xb339144c` (17 iterations, best legal 185,898 at 12); `=12` runs 24
+      iterations and keeps the same best (185,898 at 12), checksum
+      `0x1cb24581`; after placement `clk_px` 149.12 → 151.49, `clk_sys`
+      154.61 → 155.26, `clk_rd` 137.21 → 148.99, `tclk_g` 469.70 both (the
+      differences come from the refinement, not a better HeAP result);
+      HeAP 101–109 s → 127–136 s on the VM.
+    - **Pending on the host:** the H.264 core and the combined design.
+
 ## Status
 
-- Pinned: `95024cd` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
+- Pinned: `dd7d580` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
   fork's `carry-di-bypass`. Its default behaviour in the full flow is
-  `dce200b`'s (carry-trim, regions and the LUT density target are opt-in).
+  `dce200b`'s (carry-trim, regions, the LUT density target and the HeAP
+  patience are opt-in).
 - T2 (`f29e8ae`) checked without hardware (`rtl/h264/eval/carry_test/`): the test design
   routes, the bypassed DIs use the AX-DX leg, every CARRY4 DI and S stays
   on its yosys net (`check_carry_di.py`), and the bitstream round-trips
@@ -220,12 +256,15 @@ attributed to meatbag-18a, set in the submodule's local git config.
 
 ## Installed binary
 
-Installed by hand on 2026-12-12 (an incremental build of `95024cd` in
+Installed by hand on 2026-12-13 (an incremental build of `dd7d580` in
 `pynq/src/nextpnr/build`), without running `install.sh`:
-- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `95024cd`, sha256
-  `543a6bbe8cb56fab1dc73af3523e9368b654ca7e75201722d0c72d75433d02de`. It
-  still prints "Version 12b4fb4": the version string comes from the cmake
-  configure step, which predates the fork commits.
+- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `dd7d580`, sha256
+  `d69880a76c1555ec5088f96981559db8eb7e96b1a82937623accdb96d90612d8`. It
+  still prints "Version 1.0.0-519-g68242b51": the version string comes from
+  the cmake configure step, which predates the later fork commits.
+- `pynq/opt/bin/nextpnr-himbaechel.95024cd`: the previous fork binary
+  (`95024cd`), sha256
+  `543a6bbe8cb56fab1dc73af3523e9368b654ca7e75201722d0c72d75433d02de`.
 - `pynq/opt/bin/nextpnr-himbaechel.68242b5`: the previous fork binary
   (`68242b5`), sha256
   `34cf2769c00b584f1d04a7c5d65d076420d890b861c12b487571e4ce65b84e54`.
@@ -247,5 +286,5 @@ Installed by hand on 2026-12-12 (an incremental build of `95024cd` in
   (honoured by the `nextpnr-xilinx` shim).
 
 The next normal `pynq/install.sh` rebuilds nextpnr from the pin and
-installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae`, `.dce200b`, `.9935c3f` and `.68242b5` files stay
+installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae`, `.dce200b`, `.9935c3f`, `.68242b5` and `.95024cd` files stay
 until removed.

@@ -300,3 +300,15 @@ HeAP on an unloaded VM.
   in `scripts/cap.sh` reproduces the checksum of `build/tmp_a23/cap/base.log`.
 - `region_check.py` needs a `.pkl` from `pnr_index.py <placed.json> <pkl>` and
   the file from `-o region-labels=`.
+
+## Continuation, 2026-12-13 (second agent)
+
+- **Task A released**: `dd7d580e` on `carry-di-bypass` (tree `2e7fcb86`,
+  identical to `22b08df7`'s), pushed. Rebuilt from the checkout: sha256
+  `d69880a7…`, bit-identical to the tested binary. Installed as
+  `pynq/opt/bin/nextpnr-himbaechel`; the previous one is
+  `pynq/opt/bin/nextpnr-himbaechel.95024cd`. Pin, `NEXTPNR_FORK_HASH` and
+  `vendor/nextpnr.md` updated in the main repo. Coordinator told.
+- Both binaries print "Version 1.0.0-519-g68242b51", not "12b4fb4".
+- `build/tmp_fork/new/nextpnr-himbaechel` (`f8145bcb…`): its sources
+  (`scratchpad/*.final`) were compared with `a8b6258b` and are identical.
