@@ -40,6 +40,29 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0h. Update, 2026-12-13 14:35: cp16 built; encoder benches follow the new core
+
+- **`build/handoff/cp16.tgz`** is built and handed to the user (host
+  binary `build/nextpnr-skl/obj/nextpnr-himbaechel`, sha256 `61e8acbc…`,
+  `-O3 -march=skylake`; every job has `--timing-allow-fail` so a placement
+  that misses timing does not stop its router jobs). Results come back as
+  `results-cp16.tgz`.
+- Smoke test of that binary (capture alone, region, patience 8, routed,
+  correct targets): `clk_px` 145.48 / 148.5, `clk_sys` 112.69 / 125. **The
+  capture logic misses its clocks even alone**, not only from distance in
+  the combined design; fixing it means pipelining in the capture RTL.
+- **Encoder-half benches after the motion merge:** fast 32/32, broken
+  19/19, `enc_core` 4/4, `core_ref` 1/1, `pl` 2/2 (commits `a8fa4b3`,
+  `e104572`, `762b920`). The bench model now reads `ODD_MV` / `ME_RING` /
+  `ME_COARSE` from the core instance; a dropped frame resets the coarse
+  state (the core's `prst` does). A 64×48 P frame grew 669 → 1,127 bytes:
+  legitimate. The c1c2 ring has no diagonal ±2 points, so a pure diagonal
+  step-2 pan right after an IDR goes intra in the first P frame (the
+  coarse search only helps from the next one). Small effect on larger
+  pictures (11×9 MBs: +0.3 %). Known limitation; no action planned.
+- Chroma siting agent: phase 1 committed (`fa97e29`); running the pump
+  tests, ffprobe check and a `mirrorctl` change.
+
 ## 0g. Update, 2026-12-13 14:00: all fork fixes released; cp16 in preparation
 
 - Fork `carry-di-bypass` at **`4af8fe5`** (pushed; pinned in `1160ef4`):
