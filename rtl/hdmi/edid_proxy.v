@@ -433,7 +433,7 @@ module edid_proxy #(
 				else begin
 					sup_c[cnd - 4'd4] <= e_sup;
 					ncea <= cnd[2:0] - 3'd3;
-					if ({1'b0, ca} + 9'd36 > 9'd255) mst <= M_CH;
+					if (ca >= 8'd220) mst <= M_CH;       // ca + 36 > 255
 					else begin cnd <= cnd + 4'd1; ca <= ca + 8'd18; mst <= M_P0; end
 				end
 				// set up the CEA pass (M_CH goes straight to the base pass without a CEA block)
@@ -499,14 +499,15 @@ module edid_proxy #(
 				end
 				r <= bel; mst <= M_CH;
 			end
-			// merged LPCM SAD, then the VCDB if missing
-			M_CAUD: if (j == 0 && !((lpcm || basic) && a_rates != 0 && {1'b0, w} + 9'd4 <= 9'd255)) mst <= M_CVC;
+			// merged LPCM SAD, then the VCDB if missing ("fits" tests are constant compares on w,
+			// not 9-bit adds: timing, the add + compare carry chains led the sysclk critical path)
+			M_CAUD: if (j == 0 && !((lpcm || basic) && a_rates != 0 && w <= 8'd251)) mst <= M_CVC;  // w + 4 <= 255
 			else begin
 				owe <= 1'b1; oa <= w; w <= w + 8'd1;
 				owd <= (j == 0) ? 8'h23 : (j == 1) ? 8'h09 : (j == 2) ? {5'd0, a_rates} : {5'd0, a_dep};
 				if (j == 3) begin j <= 0; mst <= M_CVC; end else j <= j + 5'd1;
 			end
-			M_CVC: if (j == 0 && !(!has_vcdb && {1'b0, w} + 9'd3 <= 9'd255)) begin
+			M_CVC: if (j == 0 && !(!has_vcdb && w <= 8'd252)) begin   // w + 3 <= 255
 				dstart <= w; kept <= 0; k <= 0; ca <= 8'd128 + dd; ph <= 0; mst <= M_CDTD;
 			end else begin
 				owe <= 1'b1; oa <= w; w <= w + 8'd1;
@@ -516,7 +517,7 @@ module edid_proxy #(
 			end
 			// supported CEA DTDs, while they fit
 			M_CDTD: if (j == 0 && ph == 0 && k == ncea) mst <= M_CFILL;
-			else if (j == 0 && ph == 0 && !(sup_c[k] && {1'b0, w} + 9'd18 <= 9'd255)) begin
+			else if (j == 0 && ph == 0 && !(sup_c[k] && w <= 8'd237)) begin   // w + 18 <= 255
 				k <= k + 3'd1; ca <= ca + 8'd18;
 			end else if (ph == 0) begin ra <= ca + {3'd0, j}; rwait <= 1'b1; ph <= 2'd1; end
 			else begin

@@ -13,9 +13,9 @@
 // token, in one window starts a new scan (re-centring on error increase).
 // `rescan` forces one.
 //
-// The eye map good[tap][offset] is a 32 x 10 LUT-RAM with one address: written at `tap`
-// at the end of each count window (all ten offsets at once), read at `sp` while the
-// search walks it (the two never overlap). The 320-flop map it replaces, with a variable
+// The eye map good[tap][offset] is a 32 x 10 LUT-RAM: written at `tap` at the end of each
+// count window (all ten offsets at once); the search reads it one clock ahead (timing:
+// the read and its 10:1 offset select are registered into `gbit`, see below). The 320-flop map it replaces, with a variable
 // write index and a row register, cost ~500 LUT and ~350 FF more per lane
 // (docs/phases/07-capture-area.md, ii1/ii3).
 module rx_lane_align #(
@@ -79,16 +79,14 @@ module rx_lane_align #(
 	reg [9:0]  bad;
 	wire [9:0] enough;         // >= MIN_TOK control tokens at offset
 	wire st_settle_end, st_count, win_end;
-	// eye map gm[tap][offset]: LUT-RAM, one address (tap while counting, sp while searching)
-	wire [4:0] ga;
+	// eye map gm[tap][offset]: LUT-RAM, written at tap (end of a count window), read at spn
 	wire [9:0] gw;             // good at the current tap, per offset (written at the window end)
 	reg  [9:0] gm [0:31];
 	integer n;
 	initial for (n = 0; n < 32; n = n + 1) gm[n] = 10'd0;
 	always @(posedge clk)
 		if (st_count && win_end)
-			gm[ga] <= gw;
-	wire [9:0] gq = gm[ga];    // good at the search position, per offset
+			gm[tap] <= gw;
 	generate for (i = 0; i < 10; i = i + 1) begin : cnt
 		reg [7:0]  tok;
 		always @(posedge clk) begin
@@ -108,8 +106,31 @@ module rx_lane_align #(
 	reg [3:0]  best_off;
 	assign st_settle_end = (st == S_SETTLE) && (t == SETTLE);
 	assign st_count = (st == S_COUNT);
-	assign ga = (st == S_SEARCH) ? sp[4:0] : tap;
 	assign win_end = t[WIN_LOG2];
+	// Read-ahead (timing: the FSM -> address mux -> LUT-RAM -> offset select -> search
+	// path missed the pixel clock). {son, spn} is the search position one clock ahead of
+	// {so, sp}: 0/0 outside S_SEARCH, set to 1/0 by the clock that enters S_SEARCH (whose
+	// sp/so are 0/0), then stepped like sp/so. gbit = gm[spn][son] registered, so in
+	// every S_SEARCH clock gbit == gm[sp][so] as the old combinational read gave it (sp
+	// == 32 does not use it). The map is not written during S_SEARCH, and the only write
+	// next to the prefetch of position 0 (tap 31, same clock) is at another address, so
+	// the registered read sees the same contents. Outputs unchanged clock for clock
+	// (sim/hdmi/lane_align_eq.sh).
+	reg  [5:0] spn = 6'd0;
+	reg  [3:0] son = 4'd0;
+	reg        gbit = 1'b0;
+	wire [9:0] gq = gm[spn[4:0]];
+	always @(posedge clk) begin
+		gbit <= gq[son];
+		if (!rst && st == S_SEARCH && !(sp == 32 && so == 9)) begin
+			spn <= (spn == 32) ? 6'd0 : spn + 6'd1;
+			if (spn == 32) son <= son + 4'd1;
+		end else if (!rst && st_count && win_end && tap_last) begin
+			spn <= 6'd1; son <= 4'd0;
+		end else begin
+			spn <= 6'd0; son <= 4'd0;
+		end
+	end
 	// lock monitor
 	reg [7:0]  mon_err;
 	reg        mon_tok;
@@ -151,7 +172,7 @@ module rx_lane_align #(
 			end
 			S_SEARCH: begin
 				// walk offsets 0..9, taps 0..31 (sp == 32 closes the run)
-				if (sp < 32 && gq[so]) begin
+				if (sp < 32 && gbit) begin
 					if (run == 0)
 						run_start <= sp[4:0];
 					run <= run + 6'd1;
