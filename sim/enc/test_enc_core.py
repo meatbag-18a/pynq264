@@ -22,7 +22,8 @@ the same input and compares the NALs.
 e1_ip_64x48      4 x 3 MBs, 9 frames, IDR every 6, pan, QP changing every frame.
 e2_qcif          176 x 144 (11 x 9 MBs): IDR + 2 P, moving object.
 e3_stall_abort   4 x 3 MBs, WD_LIMIT 3000: the reference reads of one P picture are held
-                 back until the core's watchdog drops it: error entry, next frame IDR, then P;
+                 back until the core's watchdog drops it; the entry waits for the open reads
+                 to drain: error entry, next frame IDR, then P;
                  the stream without the dropped frame decodes to the reconstruction.
 e4_reset_queue   3 x 2 MBs: a soft reset in the middle of a P picture (AXI drains), Start
                  again, then three frames queued back to back (the encoder never idle).
@@ -152,7 +153,9 @@ def ffmpeg_check(dut, frames, name):
                   W, H, len(data))
     dump[name] = [{k: f[k] for k in ("mbw", "mbh", "qp", "idr", "fn", "id", "src", "nal")} for f in frames]
     DUMP.parent.mkdir(parents=True, exist_ok=True)
-    DUMP.write_bytes(pickle.dumps(dump))
+    old = pickle.loads(DUMP.read_bytes()) if DUMP.exists() else {}      # other tests' sequences stay
+    old.update(dump)
+    DUMP.write_bytes(pickle.dumps(old))
 
 
 async def one(tb, s, src, qp, name, pts):
@@ -212,10 +215,18 @@ async def e3_stall_abort(dut):
     tb.ref.hold_r = True
     f = s.encode(srcs[3], 24, aborted=True)
     assert tb.video.capture(4, 3, tiles(srcs[3]), 9000) is not None
+    for _ in range(40000):                  # the core gives up after WD_LIMIT clocks without progress
+        await RisingEdge(dut.clk)
+        if v(dut.st_dropped):
+            break
+    else:
+        raise AssertionError("the core's watchdog did not drop the frame")
+    await tb.clocks(200)
+    assert await tb.entries() == 0, "entry pushed while reference reads are outstanding"
+    tb.ref.hold_r = False                   # DDR answers again: the open reads drain
     e = await tb.get(limit=4000000)
     assert e["err"] and not e["idr"] and e["fn"] == 3, f"dropped frame: {e}"
     dut._log.info("frame 3 dropped by the watchdog: %d NAL bytes in the ring, %d cycles", e["len"], e["cycles"])
-    tb.ref.hold_r = False
     assert await tb.rd(ABORTS) == 1
     for i in (4, 5):
         g = await one(tb, s, srcs[i], 24, f"abort f{i}", 3000 * i)

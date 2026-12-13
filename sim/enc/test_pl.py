@@ -113,7 +113,7 @@ async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_dro
         assert e["pts"] == h["pts"], f"entry {k}: PTS {e['pts']} is not the next handed-over frame's ({h['pts']})"
         assert (h["mbw"], h["mbh"]) == (MBW, MBH)
         # which source frame: the one whose first active pixel had this PTS
-        idx = [i for i, p in enumerate(pl.vid.first_pts) if (h["pts"] - p) & 0x1FFFFFFFF <= 1]
+        idx = [i for i, p in enumerate(pl.vid.first_pts) if (h["pts"] - p + 1) & 0x1FFFFFFFF <= 2]     # the video half's copy lags the counter
         assert len(idx) == 1, f"entry {k}: PTS {h['pts']} matches source frames {idx} of {pl.vid.first_pts}"
         assert h["tiles"] == want_tiles[idx[0]], f"entry {k}: input frame in DDR != the conversion model"
         pic = intra.Pic(MBW, MBH)
