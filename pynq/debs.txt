@@ -78,3 +78,5 @@ ffmpeg=7:7.1.6-0+deb13u1
 # --- PC-side tools (mirrorctl/, Rust, std only; builds offline) ---
 rustc=1.85.1+dfsg1-1+deb13u1
 cargo=1.85.1+dfsg1-1+deb13u1
+# TCMalloc (gperftools) for the host nextpnr build and LD_PRELOAD on yosys (2026-12-13)
+libgoogle-perftools-dev=2.16-1

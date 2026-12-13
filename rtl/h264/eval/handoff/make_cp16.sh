@@ -2,14 +2,15 @@
 # Package cp16: the real mode A design (rtl/top/mode_a_top.v, from master after the motion merge
 # f73c389: hdmi_rx_board + fe_video + enc_top + ps7_mode_a), placed and routed on the host.
 # Fork 4af8fe5: -o heap-patience, region legalisation, reload keeps the derived clocks.
-# The binary is built for the host's CPU (Hades Canyon NUC, Kaby Lake: -O3 -march=skylake).
+# The binary is built for the host's CPU (Hades Canyon NUC, Kaby Lake: -O3 -march=skylake) and
+# linked with TCMalloc (libtcmalloc_minimal.so.4 from the host's libtcmalloc-minimal4t64).
 #   rtl/h264/eval/handoff/make_cp16.sh [nextpnr binary, default build/nextpnr-skl/obj/nextpnr-himbaechel]
 # Needs `source pynq/env.sh`, build/chipdb/ and the netlist in build/mode_a_top_m/
 # (TOP=mode_a_top OUT=build/mode_a_top_m rtl/top/area.sh).
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 H=rtl/h264/eval/handoff
-BIN=${1:-build/nextpnr-skl/obj/nextpnr-himbaechel}
+BIN=${1:-build/nextpnr-skl/obj/nextpnr-himbaechel}   # rtl/h264/eval/handoff/build_host_nextpnr.sh
 N=${NETLIST:-build/mode_a_top_m}
 T=$(mktemp -d); trap 'rm -rf "${T:?}"' EXIT
 PL='--placer-heap-beta 0.5 -o heap-patience=15'
@@ -31,7 +32,8 @@ cat > "$T/readme.md" <<'EOT'
 **What it runs.** The real top `mode_a_top` (HDMI passthrough + audio, the capture front end
 `fe_video`, the encoder `enc_top` with the H.264 core, the PS7 with four HP ports), synthesised
 from master after the motion-search merge. Fork binary 4af8fe5 built for this host's CPU
-(`-O3 -march=skylake`), `--freq 100`, `-o carry-trim=on`, HeAP patience 15 (`-o heap-patience=15`:
+(`-O3 -march=skylake`) and linked with TCMalloc (needs the Debian package
+`libtcmalloc-minimal4t64` on the host), `--freq 100`, `-o carry-trim=on`, HeAP patience 15 (`-o heap-patience=15`:
 HeAP stops after 15 iterations without a better placement instead of 5).
 
 | job | what |
