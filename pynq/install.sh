@@ -23,6 +23,11 @@ SRC="$PYNQ_DIR/src"
 export INSTALL_PREFIX="$PYNQ_DIR/opt"
 STAMP="$INSTALL_PREFIX/.pins"
 SUBMODULES=(toolchain-installer yosys nextpnr prjxray prjxray-db ghdl ghdl-yosys-plugin u-boot sby)
+# Compiler and linker flags for yosys and nextpnr (see do_build); part of their step keys,
+# so changing them rebuilds both.
+TOOL_CFLAGS="-O3 -march=skylake -mtune=skylake"
+TOOL_LDFLAGS="-Wl,--no-as-needed -ltcmalloc_minimal -Wl,--as-needed"
+TOOL_FLAGS_KEY="flags:$(echo "$TOOL_CFLAGS $TOOL_LDFLAGS" | sha256sum | cut -c1-12)"
 # Commit for the yosys tag the openXC7 builder pins (YOSYS_HASH=v0.71).
 YOSYS_V071_COMMIT=b4c586fd37d0ec61bb38fc1a85fd6a2fde48fcd1
 # nextpnr is our fork (vendor/nextpnr.md): branch carry-di-bypass of
@@ -219,15 +224,19 @@ do_build() {
 	CMAKE_BUILD_PARALLEL_LEVEL="$(get_nproc)"
 	mkdir -p "$INSTALL_PREFIX/lib/python"
 	CMAKE_OPTS=("-DCMAKE_INSTALL_PREFIX=$INSTALL_PREFIX")
+	# Code generation for this machine and the user's P&R host, both Kaby Lake (Skylake ISA),
+	# and TCMalloc (libgoogle-perftools-dev in debs.txt) for yosys and nextpnr (2026-12-13).
+	CMAKE_OPTS+=("-DCMAKE_C_FLAGS=$TOOL_CFLAGS" "-DCMAKE_CXX_FLAGS=$TOOL_CFLAGS"
+		"-DCMAKE_EXE_LINKER_FLAGS=$TOOL_LDFLAGS")
 
 	local pyc
 	pyc="$(sha256sum < "$PYNQ_DIR/python-constraints.txt" | cut -c1-16)"
 	log "build: python venv"
 	prepare_python
 
-	step yosys   "$(pin yosys)"                                  build_step_yosys
+	step yosys   "$(pin yosys) $TOOL_FLAGS_KEY"                  build_step_yosys
 	step prjxray "$(pin prjxray) $(pin prjxray-db) $pyc"          build_step_prjxray
-	step nextpnr "$(pin nextpnr) $(pin prjxray-db)"               build_step_nextpnr
+	step nextpnr "$(pin nextpnr) $(pin prjxray-db) $TOOL_FLAGS_KEY" build_step_nextpnr
 	step ghdl    "$(pin ghdl)"                                   build_step_ghdl
 	step plugin  "$(pin ghdl-yosys-plugin) $(pin yosys) $(pin ghdl)" build_step_plugin
 	step pypkgs  "$pyc"                                          build_step_pypkgs
