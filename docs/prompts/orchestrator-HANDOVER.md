@@ -40,6 +40,29 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0g. Update, 2026-12-13 14:00: all fork fixes released; cp16 in preparation
+
+- Fork `carry-di-bypass` at **`4af8fe5`** (pushed; pinned in `1160ef4`):
+  `dd7d580` heap patience, `46c629ab` region legalisation, `4af8fe5`
+  reload keeps the derived clocks (needs `-o xdc` on the reload command,
+  as `run.sh` passes it). Checks passed on the final binary (carry test
+  frames identical; capture alone full flow unchanged; reload derives the
+  same 15 constraints; capture alone with the region places, 14,537
+  cells inside). Region carry capacity: 1,700 chain sites in the
+  rectangle, the capture `b.` cells need 657 CARRY4 (39 %): no need to
+  grow it. Not run: anything on the core or the combined design.
+- **Host binary:** `build/nextpnr-skl/build.sh` builds 4af8fe5 with
+  `-march=skylake -mtune=skylake` (the host is a Hades Canyon NUC, Kaby
+  Lake; see the auto-memory) into `build/nextpnr-skl/obj/`.
+- **cp16** = `rtl/h264/eval/handoff/make_cp16.sh`: netlist
+  `build/mode_a_top_m` (real top from master 9f550b6), patience 15,
+  placements PR (region `b.` + `fe.`), PR65 (same + density 0.65), PN (no
+  region); routers ER / ER65 / EN (box budget), AR (default on PR).
+  Post-placement gates: clk_core 86, clk_px 155, clk_sys 130, clk_rd 100.
+- 07-results.md still needs the fork agent's A2 region numbers and the
+  "chains use half the CARRY4 sites" and "the 0.8 rule never ended a run"
+  findings (in vendor/nextpnr.md and the fork hand-over).
+
 ## 0f. Update, 2026-12-13 13:45: cp15a routed; fork releases
 
 - **Patience option released**: fork `dd7d580` (`-o heap-patience=N`,
