@@ -65,6 +65,18 @@ Behaviour changes inside the boundary's rules (DDR contents and `frm_*` unchange
 
 ## Continuation log (second agent, 2026-12-13; newest first)
 
+**Update (later):** `ae2c3c9` commits `fe_afifo` (full run on a39581c + afifo: 46/46
+tests, `build/fe/fullC.out`; all 24 broken-variant runs caught, `build/fe/bugsC.out`).
+Flat `fe_video` at ae2c3c9: 1,096 LUT, 1,421 FF, depth 11 (the flat FCLK0 path is
+`h_vpad` -> `16 vpad` subtractions as carry chains -> step -> 23-bit adder;
+`build/fe/synB/`). Uncommitted in `rtl/fe/fe_inwr.v`: the vpad-dependent last-row
+steps as small tables. A first version with 17-bit tables (synC): flat depth 9, FCLK0
+(`fe_dom_ps`) 9, but flat 1,128 LUT (+32); the version in the tree now has narrow tables
+(only the varying bits), `inwr` 9/9; synthesis queued -> `build/fe/synD.out`. Decide by
+LUT vs depth (target FCLK0 <= 10 with margin); then run `drain video_ovf video` and the
+inwr `--bugs` (10 11 12 13 14 19) on it before committing. `video-half.md` is partly
+updated (uncommitted: drain table, benches, broken variants).
+
 **State at `a39581c`** (+ uncommitted `rtl/fe/fe_afifo.v`, see below):
 - Area-pass RTL `9e5d020`: all 44 tests passed (`build/fe/all2.out`, video 10/10).
 - `a39581c`: `fe_err[3]` restored as a header-tag check (`fe_pack` 2-bit frame tag in
