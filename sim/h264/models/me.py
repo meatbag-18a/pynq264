@@ -87,6 +87,8 @@ class MeParams:
     forced_skip: bool = True
     pattern: str = ""               # a PATTERNS name (odd MVs); "" = by refine_pts (today)
     cand_even: bool = False         # round the candidates to even although even_only is off
+    even_x: bool = False            # odd MVs in y only: x stays even (candidates rounded in x; use a
+                                    # pattern with even dx). Not built in the RTL (study, task Q2).
 
 
 def to_even(v):
@@ -122,6 +124,8 @@ def candidates(skip, mvp, nbs, col, area, p):
         x, y = mv[0] >> 2, mv[1] >> 2           # floor; exact for integer MVs
         if p.even_only or p.cand_even:
             x, y = to_even(x), to_even(y)
+        elif p.even_x:
+            x = to_even(x)
         x = min(max(x, area[0]), area[1])
         y = min(max(y, area[2]), area[3])
         if (x, y) not in out:
@@ -155,6 +159,7 @@ PATTERNS = {
     "r1c2": [raster(ring(1) + cross(2))],               # 12 points, one pass
     "r1r2": [raster(ring(1) + ring(2))],                # 16 points, one pass
     "r1r1": [ring(1), ring(1)],                         # 8 + 8, two passes
+    "y1": [[(dx, dy) for dy in (-1, 0, 1) for dx in (-2, 0, 2) if (dx, dy) != (0, 0)]],    # 8, x even (even_x)
 }
 
 
@@ -261,7 +266,7 @@ def decide_p_mb(src, rec, win, mbx, mby, qp, nbs, col, left_dec, top_dec, p=MePa
     dec.cost_p = best[1]
     sk = (skq[0] >> 2, skq[1] >> 2)
     skip_ok = skq[0] % 4 == 0 and skq[1] % 4 == 0 and in_area(sk, area) and \
-        (not p.even_only or (sk[0] % 2 == 0 and sk[1] % 2 == 0))
+        (not p.even_only or (sk[0] % 2 == 0 and sk[1] % 2 == 0)) and (not p.even_x or sk[0] % 2 == 0)
     if p.forced_skip and skip_ok and sk in seen and seen[sk][0] <= SKIP_SAD_THR[qp]:
         dec.kind, mv, dec.forced_skip = bs.P16, sk, True
     elif dec.cost_intra < dec.cost_p:

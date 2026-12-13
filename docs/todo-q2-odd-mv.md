@@ -267,6 +267,61 @@ Cycles/MB with `ODD_MV = 1` against the default, per case:
 - The first version (MC fetch 1–3 cycles longer) gave +0.65 on average
   and is not on the branch tip's RTL.
 
+## Follow-up A: row-bank order in the default build (2026-12-12)
+
+The row-order trick now applies to every build: `p_refwin` parameter
+`ROWBANK` (default 1). The window returns its luma rows in row-bank
+order with `ly_rot`; `p_me`'s current-MB memories hold all 16 rows and
+`p_mc` writes its buffer rows by address, with even MVs too. Stage 6 of
+the aligner is then a 3-way word select (it was 6-way). `ROWBANK = 0`
+keeps the aligner's own row rotation (with `EVEN` 1 or 0).
+
+Default build (`ODD_MV = 0`), yosys per block:
+
+| Block | master LUT / FF / ltp | branch LUT / FF / ltp | delta LUT |
+|---|---|---|---:|
+| `p_refwin` | 3,047 / 3,418 / 12 | 2,287 / 3,424 / 12 | −760 |
+| `p_me` | 1,093 / 1,831 / 12 | 1,083 / 1,831 / 12 | −10 |
+| `p_s1` | 2,050 / 2,846 / 13 | 2,032 / 2,848 / 13 | −18 |
+| **`p_refwin` + `p_s1`** | 5,097 / 6,264 | 4,319 / 6,272 | **−778** |
+
+- This is more than the ~180 estimated: a 3-way select is one LUT per
+  bit, a 6-way select two.
+- `h264_core`: +8 FDRE (the four copies of `s1_row[1:0]`). BRAM, DSP
+  and LUT-RAM counts are unchanged. The A4 copies are kept; the stage-6
+  select copy is 4 × 2 bit (was 4 × 3).
+- Gate: `regress.py --quick --profile new --ab` against master's RTL
+  54/54, streams, recon and per-frame cycle counts identical.
+- Benches: `p_refwin` 2/2, `p_me` 3/3, `p_s1` 2/2, `core` 8/8, with the
+  same cycle figures as before. `ROWBANK = 0` passes with `EVEN` 1
+  and 0.
+- Broken variants caught in the default build: `p_refwin` `BUG` 3, 5, 7
+  (a wrong copy in `ly_rot_rep`); `p_me` `BUG` 5, 6 (a wrong row-rotation
+  copy in one memory); `p_s1` `MC_BUG` 2, 4 (luma rows not rotated),
+  `ME_BUG = 6`, `WIN_BUG = 7`.
+
+**What this does to the odd-MV cost.** `ODD_MV = 1` is unchanged
+(`p_refwin` 2,866, `p_s1` 2,095), so it is still −136 LUTs against
+master. Against the new default it is **+642 LUTs** (`p_refwin` +579,
+`p_s1` +63), +95 FFs: the x mod 2 select is one more LUT per output bit
+(512), and the rest is the 9th chroma sample and the filter. That is
+above the ~400-LUT gate if the new default is the reference.
+
+**Cheaper variant, model only: odd MVs in y only** (`MeParams.even_x`,
+pattern `y1`: dx ∈ {−2, 0, 2}, dy ∈ {−1, 0, 1}, 8 points, one pass).
+Odd y costs no aligner logic (rows are placed by address), and chroma
+then needs only the vertical half of the filter and no 9th sample.
+
+| variant | crowd_run | minecraft | old_town | mean | odd-MV % |
+|---|---:|---:|---:|---:|---:|
+| r1 (odd x and y) | −16.4 | −4.5 | −7.0 | −9.3 | 27.0 |
+| y1 (odd y only) | −10.0 | −4.2 | −5.7 | −6.6 | 20.7 |
+
+Same crops and QPs as step 1; 36 streams, ffmpeg-checked. Not built in
+the RTL; its cost is an estimate of 100–200 LUTs over the new default
+(the vertical adder row, the 9th-line reads and the `ly_rot` wiring
+that is already there).
+
 ## Not measured
 
 - **BD-rate on whole 1080p frames, and against x264.** One 10-frame
