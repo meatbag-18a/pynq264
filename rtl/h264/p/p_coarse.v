@@ -17,7 +17,8 @@
 //   counters run on over pictures (reset only by rst). adv comes when the
 //   MB's ME is done, so prb holds while p_me uses it.
 // BUG (bench self-test): 1: the vote replaces at count 1; 2: the y counter
-// wraps one step early; 3: gmv is never valid.
+// wraps one step early; 3: gmv is never valid; 4: the x counter wraps to
+// -32 + step (one MV column never probed).
 `timescale 1ps / 1ps
 module p_coarse #(
     parameter MVW = 12,
@@ -86,7 +87,7 @@ module p_coarse #(
             end
             if (adv) begin
                 prb_alt <= !prb_alt;
-                qx <= (qx == 7'sd32) ? -7'sd32 : qx + STX;
+                qx <= (qx == 7'sd32) ? ((BUG == 4) ? -7'sd32 + STX : -7'sd32) : qx + STX;
                 qy <= (qy == YLAST) ? -6'sd16 : qy + STY;
             end
         end
