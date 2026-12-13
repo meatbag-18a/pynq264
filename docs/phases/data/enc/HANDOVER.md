@@ -43,10 +43,8 @@ Done since: pl 2/2 with the area changes (build/enc/pl9.log; p2 now holds the PS
 drops, liveness reports subtracted, 05ce617); broken 19/19 (build/enc/broken2.log);
 whole-top synth done (build/mode_a_top/synth.stat: 34,725 LUT, 30,489 FF; in
 encoder-half.md, 532573b); make pump-test passes; TBD-PL filled.
-Running: enc_core + core_ref with the area changes under the flock
-(build/enc/core2.log; last line rc=0 = pass).
-Next: that verdict (encoder-half.md says enc_core passed after the area change: confirm or
-correct), final report.
+enc_core 4/4 + core_ref 1/1 with the area changes (build/enc/core2.log, rc=0).
+Next: final report only.
 
 ## Running when this was written
 Whole-PL bench `pl` (real fe_video from a HEAD snapshot + enc_top), started in the background:
