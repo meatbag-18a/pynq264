@@ -1171,4 +1171,48 @@ and K50 placements of cp12d, fork 95024cd, `--freq 91`, no carry options.
   copies.
 - The default router is faster here (12 min against 29) and ends 1.2 % slower.
 
+### cp15a: the combined draft design routes (host, 2026-12-13)
+
+File: `build/handoff/results-cp15a.tgz` (not in git; job E65 was still running
+when it was collected). Netlist `build/mode_a_fe0` (draft top: capture + core,
+after A4, no front-end stand-in), fork `95024cd`, `--freq 100`, `-o carry-trim=on`,
+no region, the stock HeAP stop rule.
+
+**Placements:**
+
+| | P65: beta 0.5, `-o lut-density=0.65` | P50: beta 0.5 |
+|---|---:|---:|
+| HeAP / SA time | 3,632 s / 255 s | 8,462 s / 330 s |
+| LUT positions | 33,463 (62.9 %) | 33,615 (63.2 %) |
+| `clk_core` (gate 82) | 84.43 | **90.19** |
+| `clk_px` (gate 155) | **178.99** | 116.54 |
+| `clk_sys` (gate 130) | 108.67 | 120.34 |
+| `clk_rd` (gate 100) | 109.17 | 117.72 |
+| `tclk_g` | 406.17 | 444.05 |
+
+**Routing** (reload flow), overused wires per iteration:
+
+| job | placement | router | curve | result |
+|---|---|---|---|---|
+| E50 | P50 | box budget | 76,013 / 41,457 / 22,779 / 12,239 / 6,440 / 3,312 / 1,843 / 1,097 / … / 0 at 45 | **routed**, 1,727 s |
+| E65 | P65 | box budget | 81,358 / … / 2,010 at 12, still falling | running when collected |
+| A65 | P65 | default | 80,567 / … floor 3,873 at 9, then rising | stopped by the rule at 17 |
+
+**First routed combined design.** E50, routed figures (`clk_core` 81.72,
+`clk_px` 114.55, `clk_sys` 109.53, `clk_rd` 114.44, `tclk_g` 418.94 MHz):
+- `clk_core` **81.72 MHz against the 71.67 MHz target: passes with 14 %
+  margin** (−9.4 % from placement, less than the core alone's −16 %).
+- The capture clocks fail: `clk_px` 114.55 against 148.5, `clk_sys` 109.53
+  against 125. P50 placed the capture logic far apart (116.54 after
+  placement); P65 placed it well (178.99) but lost `clk_sys` and 6 MHz of
+  core. A placement that keeps the capture logic together is still needed
+  (the region fix in the fork).
+- **Caveat: the reload flow loses the derived clock constraints.** The router
+  log has none of the placement's 16 "Derived frequency constraint" lines and
+  reports every clock "at 100.00 MHz". So the router optimised `clk_px` for
+  100 instead of 148.5 MHz (and the core for 100 instead of 71.7): the
+  routed capture figures may improve once the router knows the real target.
+  A fork fix is in work; until then use the full flow for jobs where the
+  capture clocks matter.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).

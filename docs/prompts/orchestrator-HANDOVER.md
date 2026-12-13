@@ -40,6 +40,27 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0f. Update, 2026-12-13 13:45: cp15a routed; fork releases
+
+- **Patience option released**: fork `dd7d580` (`-o heap-patience=N`,
+  1–1000, default 5), installed, pinned in `9f550b6`. The fork agent
+  (Opus) is now on the region-fix checks and then a new item: **a reloaded
+  placement loses the derived clock constraints** (every clock timed at
+  `--freq`), found in cp15a.
+- **cp15a results** (draft design, `build/handoff/results-cp15a.tgz`,
+  recorded in 07-results.md "cp15a"): **E50 routed the combined design**;
+  `clk_core` 81.72 MHz routed (target 71.67: passes, 14 % margin), capture
+  clocks fail (`clk_px` 114.55 / 148.5, `clk_sys` 109.53 / 125) on
+  distance, and the router was timing them at 100 MHz (the reload bug).
+  E65 was still converging on the host (2,010 at iteration 12); A65
+  diverged. cp15b: no results.
+- **In work for cp16**: `build/enc/synth_m.sh` synthesises and packs the
+  real `mode_a_top` from merged master into `build/mode_a_top_m/` (logs
+  `build/mode_a_top_m.*.log`). cp16 = that netlist, `-o heap-patience`
+  ~15, beta 0.5 with and without `lut-density=0.65`, box-budget router;
+  full flow for the routing jobs until the reload clock fix is installed;
+  the capture region once the region fix is released.
+
 ## 0e. Update, 2026-12-13 13:25: motion work merged into master
 
 `todo/me-combined` (tip `12b2768`) is merged into master as `f73c389`
