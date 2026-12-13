@@ -334,3 +334,30 @@ HeAP on an unloaded VM.
   (build log `clk_build.log`); checks: `scripts/checkC.sh` (capture alone
   full flow `k_def`, checksum must be `0xb339144c`; reload-and-route
   `k_rel`, its derived lines and per-clock targets must match `k_def`).
+- A2 capture-alone region run with the region binary (`f8145bcb…`,
+  `build/tmp_fork/cap/c_reg.log`): places; 12 HeAP iterations (best
+  277,119 at 7; the old run: 18, best 250,488 at 13), HeAP 295 s (old
+  584 s), 699 s wall; `region_check.py`: 14,537 constrained inside, 0
+  outside. After placement against 07-results' region column: `clk_px`
+  152.88 (183.99), `clk_sys` 150.58 (141.94), `clk_rd` 128.73 (132.87),
+  `tclk_g` 313.19 (529.66); all PASS. Different placement, as expected.
+- **Plan changed by the coordinator (user):** both fixes on
+  `carry-di-bypass`, ONE binary (`build/tmp_fork/clk/`, built from
+  `d9863334`'s tree), tested once by `scripts/checkD.sh`: (a) carry test =
+  `ctA_def` frames; (b) `k_def` placement + `k_rel` reload must show the
+  same derived lines and per-clock targets; (c) `k_reg` region run, all
+  constrained inside. Then push, install, pin, two entries.
+- Local commits on `carry-di-bypass` (NOT pushed until checkD passes):
+  `46c629ab` region (tree = `a8b6258b`'s), `4af8fe51` reload clocks (tree
+  = `d9863334`'s = the `build/tmp_fork/clk` binary, sha256 `185b672e…`).
+  checkD running, log `build/tmp_fork/checkD.log`.
+- **checkD PASSED** (`build/tmp_fork/checkD.log`): (a) carry test frames
+  identical to `ctA_def` (270 s); (b) `k_def` checksum `0xb339144c`, reload
+  `k_rel` routed in 31 s, 15 derived/input-frequency lines identical, targets
+  148.5/148.5/125/100 identical; (c) `k_reg` checksum `0x537cc0e6` (= the
+  region-only `c_reg`), 14,537 inside, 0 outside.
+- **Released**: `46c629ab` + `4af8fe51` pushed on `carry-di-bypass`;
+  installed `185b672e…` as `pynq/opt/bin/nextpnr-himbaechel`, previous kept
+  as `.dd7d580`; pin, `NEXTPNR_FORK_HASH`, two `vendor/nextpnr.md` entries.
+  Local WIP branches `wip/patience-region`, `wip/reload-clocks` left as is.
+  Still to do: report (07-results is the user's; not edited).

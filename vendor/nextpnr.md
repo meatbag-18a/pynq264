@@ -234,9 +234,88 @@ attributed to meatbag-18a, set in the submodule's local git config.
       HeAP 101–109 s → 127–136 s on the VM.
     - **Pending on the host:** the H.264 core and the combined design.
 
+- `46c629a` placer_heap: legalise region-constrained cells first; bounded
+  search with a report (closure plan step A2; hand-over
+  `docs/prompts/fork-patience-region-HANDOVER.md`).
+  - **Why.** With `-o region=b.:128,0,183,103` the combined design (package
+    cp14d, jobs D65/D70/D75/D70X) died in HeAP iteration 1 after 18–25 min:
+    `Unable to find legal placement for cell '…PACKED_CARRY4$' of type
+    'CARRY4' after 656614442 attempts`. The strict legaliser placed cells
+    largest chain first, whatever their region, and a chain never takes the
+    site of another cluster (`chainRipup` is off for xilinx), so
+    unconstrained chains could fill the rectangle's chain sites first; a
+    constrained chain then searched for cells²/8 attempts.
+  - **Chain sites.** A carry chain sits only in the first slice of a CLB
+    tile (`pack_carry.cc` gives `constr_abs_z`): one chain site per CLB
+    tile, 6,650 on the device (not 13,300). The rectangle X128..183
+    Y0..103 has 1,700 (17 columns × 100 rows, prjxray tilegrid). Capture's
+    `b.` cells have 657 CARRY4 in 290 chains (longest 12): 39 % of them.
+    The combined design's 3,436 CARRY4 are 52 % of the device's sites.
+  - **How** (`StrictLegaliser`): constrained cells (a `Region` with
+    `constr_bels`) are queued before every unconstrained one, in the old
+    order among themselves; an unconstrained cell never takes a constrained
+    one's site; a constrained cell's search stops after
+    `5 × (max(max_x, max_y) + 2)² + 64 × max(region tiles with bels for it,
+    16)` attempts and the error names the region (now
+    `$SOFT_REGION<i>[<prefix>]`), its rectangle, the cell type, the cluster
+    size and the type's sites there (free, held by this region, another
+    region, unconstrained or fixed cells). Without region-constrained cells
+    nothing changes. Not implemented: a constrained chain ripping up
+    unconstrained ones (with the ordering there are none bound yet).
+  - Checks (2026-12-13):
+    - reproduction (`build/tmp_fork/repro/region_repro.v`: 150 unconstrained
+      96-bit counters, 4 constrained 8-bit ones, `-o region=a.:128,5,133,20`,
+      `--placer-heap-beta 0.95`): `95024cd` fails after 161 s, the fix places
+      in 54 s with all 82 constrained cells inside; a too small region fails
+      in 7 s with the report;
+    - capture alone with `-o region=b.:128,0,183,103` (placement only): places,
+      `region_check.py` 14,537 constrained cells inside, 0 outside. Against
+      `0a56d91`'s run (07-results "A2/A3") the placement differs, as expected
+      (the few unconstrained movable cells now come last): 12 HeAP iterations
+      (was 18), HeAP 260–295 s (was 584 s); after placement `clk_px` 152.88
+      (183.99), `clk_sys` 150.58 (141.94), `clk_rd` 128.73 (132.87),
+      `tclk_g` 313.19 (529.66), all PASS;
+    - without a region: capture alone gives `95024cd`'s checksum; carry test
+      frames identical, without options and with `-o carry-trim=on`.
+    - **Pending on the host:** the combined design (a cp14d job). If it still
+      fails, it now fails in seconds and the report says who holds the sites.
+
+- `4af8fe5` xilinx: a reloaded design reads the XDC clocks again and derives
+  the others.
+  - **Why.** A run with `--no-pack` (`--no-pack --no-place` to route a
+    written placement) never ran `pack()`, which reads the XDC and derives
+    the MMCM/PLL/clock-buffer output clocks (`generate_constraints()`); the
+    JSON carries no clock constraints, so every clock was timed at `--freq`.
+    Host package cp15a: the placement log had 16 "Derived frequency
+    constraint" lines, the reload router's none, and every clock was
+    reported "at 100.00 MHz" (`b.clk_core` FAIL at 100 instead of 71.7,
+    `clk_px` at 100 instead of 148.5).
+  - **How.** `XilinxImpl::ensure_clock_constraints()` (pack.cc), called first
+    in `prePlace()` and `preRoute()`: nothing in a run that packed;
+    otherwise, with `-o xdc`, it reads only the `create_clock` commands again
+    (`parse_xdc(file, true)`; properties and multicycle tags are already cell
+    attributes in the JSON) and runs `XC7Packer::generate_constraints()` on
+    the packed netlist. Logs `Reloaded design: reading the clock constraints
+    of the XDC file again`. Needs `-o xdc` on the reload command line (the
+    host jobs pass it already).
+  - Checks (2026-12-13), capture alone (`final_cap_modea_top`, two MMCMs):
+    full flow `--write` then a reload `--no-pack --no-place` that routes
+    (31 s): the 15 "Derived frequency constraint" and "Input frequency" lines
+    are identical to the full flow's, and the per-clock targets too
+    (`tclk_g` 148.5, `clk_px` 148.5, `clk_sys` 125, `clk_rd` 100 MHz).
+    The full flow is unchanged (checksum `0xb339144c`).
+
+- `46c629a` and `4af8fe5` were tested together, as one binary (sha256
+  `185b672e…`, built from `4af8fe5`'s tree): carry test without options,
+  frames identical to `dd7d580`; capture alone without a region, checksum
+  `0xb339144c` as `95024cd`; the reload above; capture alone with the region
+  above (the same checksum, `0x537cc0e6`, as a binary of `46c629a` alone).
+  Not tested with this binary: the carry test with `-o carry-trim=on` (done
+  with `46c629a` alone), the H.264 core, the combined design.
+
 ## Status
 
-- Pinned: `dd7d580` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
+- Pinned: `4af8fe5` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
   fork's `carry-di-bypass`. Its default behaviour in the full flow is
   `dce200b`'s (carry-trim, regions, the LUT density target and the HeAP
   patience are opt-in).
@@ -256,12 +335,15 @@ attributed to meatbag-18a, set in the submodule's local git config.
 
 ## Installed binary
 
-Installed by hand on 2026-12-13 (an incremental build of `dd7d580` in
+Installed by hand on 2026-12-13 (an incremental build of `4af8fe5`'s tree in
 `pynq/src/nextpnr/build`), without running `install.sh`:
-- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `dd7d580`, sha256
-  `d69880a76c1555ec5088f96981559db8eb7e96b1a82937623accdb96d90612d8`. It
+- `pynq/opt/bin/nextpnr-himbaechel`: the fork at `4af8fe5`, sha256
+  `185b672edec26719e0045b9bbca344b26d0090cd7f2dd2b608e949c871ccb99d`. It
   still prints "Version 1.0.0-519-g68242b51": the version string comes from
   the cmake configure step, which predates the later fork commits.
+- `pynq/opt/bin/nextpnr-himbaechel.dd7d580`: the previous fork binary
+  (`dd7d580`), sha256
+  `d69880a76c1555ec5088f96981559db8eb7e96b1a82937623accdb96d90612d8`.
 - `pynq/opt/bin/nextpnr-himbaechel.95024cd`: the previous fork binary
   (`95024cd`), sha256
   `543a6bbe8cb56fab1dc73af3523e9368b654ca7e75201722d0c72d75433d02de`.
@@ -286,5 +368,5 @@ Installed by hand on 2026-12-13 (an incremental build of `dd7d580` in
   (honoured by the `nextpnr-xilinx` shim).
 
 The next normal `pynq/install.sh` rebuilds nextpnr from the pin and
-installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae`, `.dce200b`, `.9935c3f`, `.68242b5` and `.95024cd` files stay
+installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae`, `.dce200b`, `.9935c3f`, `.68242b5`, `.95024cd` and `.dd7d580` files stay
 until removed.
