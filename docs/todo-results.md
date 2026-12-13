@@ -161,3 +161,46 @@ Interpretations, accepted by the orchestrator:
 Pending: the shallow VM runs (after cp14 V5 ends and ≥ 1.5 GB is free),
 the fixes they need, the package rebuild and the timings in its README.
 Then `./run.sh` on the faster host.
+
+## Q2: odd integer MVs with bilinear chroma MC
+
+Status 2026-12-12: **model and RTL done on branch `todo/odd-mv` (tip
+bd5d819), not merged.** Behind `h264_core` parameter `ODD_MV` (default 0 =
+today's behaviour). Full write-up on the branch:
+`docs/todo-q2-odd-mv.md`; data in `docs/phases/data/q2-odd-mv/`; tools in
+`sim/h264/tools/odd_mv/`. The figures below are the sub-agent's report;
+the orchestrator checked the branch and its commits, not the runs.
+
+- **Built variant:** one refinement pass of 8 points at step 1 ("r1")
+  instead of today's 8 even points. Allowing odd MVs is the gain; richer
+  patterns add under 1.5 points of BD-rate for 16 to 64 more ME cycles.
+- **BD-rate (PSNR-Y) against today's even search**, bit-exact model,
+  IDR-10, 10 frames, QP 20/26/32/38:
+
+  | clip | three 16×10-MB crops | one 40×22-MB crop |
+  |---|---:|---:|
+  | crowd_run | −16.4 % | −20.6 % |
+  | old_town | −7.0 % | −20.4 % |
+  | minecraft | −4.5 % | −6.2 % |
+  | mean | −9.3 % | −15.8 % |
+
+- **Cost** (yosys per block, no P&R): −136 LUT, +111 FF against master
+  (`p_refwin` −181, `p_s1` +45); BRAM, DSP and LUT-RAM unchanged; `ltp`
+  unchanged except `p_mc` 4 → 8. `p_refwin`'s existing `EVEN=0` aligner
+  would have cost +2,399 LUT, so a new `ODDX=1` mode returns the luma rows
+  in row-bank order and the users rotate by address.
+- **Cycles:** ME worst case +4. Regression mean 136.11 → 135.16 cycles/MB
+  with `ODD_MV=1`; 6 of 54 cases are higher, by at most 2.51 (a different
+  MB mix).
+- **Checks:** default: cocotb `p_refwin` 2/2, `p_me` 3/3, `p_s1` 2/2, `core`
+  8/8, and `regress.py --quick --profile new --ab` 54/54 identical to
+  master. `ODD_MV=1`: the same benches pass byte-exact against the model,
+  regression 54/54 conformant. Broken variants caught in `p_me`, `p_s1`
+  and `p_refwin`.
+- **Not measured:** whole-frame 1080p BD-rate from the RTL and against
+  x264; no 1080p P picture with `ODD_MV=1` in Verilator; no P&R.
+- **Finding for Q1 and the timing work:** S1's spare cycles are ME-only.
+  In P pictures S1's chain is intra costs → decision → MC fetch, and only
+  the ME runs beside the intra costs.
+- **Possible follow-up:** the row-order trick would likely save about 180
+  LUTs in the even-MV build too.
