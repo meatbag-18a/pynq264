@@ -1,6 +1,6 @@
-/* PL H.264 encoder register map, M_AXI_GP0 (Phase 7). DRAFT: docs/encoder-interface.md is
- * the proposal the PL side will implement (or change, together with this file). Single-beat
- * 32-bit accesses only; never before ps7_init + bitstream + post_config. */
+/* PL H.264 encoder register map, M_AXI_GP0 (Phase 7): docs/encoder-interface.md, as
+ * implemented by rtl/enc/enc_regs.v (interface version 2; simulated, not run on the board).
+ * Single-beat 32-bit accesses only; never before ps7_init + bitstream + post_config. */
 #ifndef PUMP_VENC_REGS_H
 #define PUMP_VENC_REGS_H
 
@@ -31,13 +31,19 @@
 #define ENC_FRAMES          0x58u
 #define ENC_DROP_IN         0x5Cu
 #define ENC_ABORTS          0x60u
-#define ENC_AXI_ERR         0x64u
-#define ENC_FILL            0x68u
+#define ENC_AXI_ERR         0x64u   /* frames with an AXI error response on any encoder channel */
+#define ENC_FILL            0x68u   /* WR_PTR - RD_PTR: committed bytes not released */
 #define ENC_PTS_LO          0x6Cu
 #define ENC_PTS_HI          0x70u
+#define ENC_IN_BASE         0x74u   /* RW input frame buffers: 3 x 4 MiB from here (4 KiB aligned) */
+#define ENC_REF_BASE        0x78u   /* RW reference frames: 2 x 4 MiB from here (8 MiB aligned) */
+#define ENC_FE_CFG          0x7Cu   /* RW video front end: ENC_FE_* */
+#define ENC_FE_STATUS       0x80u   /* RO [3:0] front-end errors, [4] no frame in the encoder,
+                                     *    last frame taken: [15:8] MBs wide, [23:16] MBs high,
+                                     *    [31:24] its flags */
 
 #define ENC_MAGIC_VAL       0x56454E43u
-#define ENC_IF_VERSION      1u
+#define ENC_IF_VERSION      2u
 
 #define ENC_CTRL_EN         (1u << 0)
 #define ENC_CTRL_IRQ_EN     (1u << 1)
@@ -61,5 +67,12 @@
 #define ENC_INFO_FNUM(i)    (((i) >> 16) & 0xFu)
 #define ENC_INFO_DROPPED(i) ((i) >> 24)
 #define ENC_ID_VALID        (1u << 31)
+
+#define ENC_FE_FULL_RANGE   (1u << 0)   /* output range: 1 full (reset), 0 limited */
+#define ENC_FE_EVERY_FRAME  (1u << 1)   /* 1: encode every frame of 50/60 fps sources */
+#define ENC_FE_ERR_AXI      (1u << 0)   /* FE_STATUS: input-frame write error */
+#define ENC_FE_ERR_OVF      (1u << 1)   /*            FIFO overflow */
+#define ENC_FE_ERR_MODE     (1u << 2)   /*            unsupported mode or input format */
+#define ENC_FE_ERR_FRAMING  (1u << 3)   /*            internal framing error */
 
 #endif

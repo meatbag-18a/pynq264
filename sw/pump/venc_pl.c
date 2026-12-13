@@ -1,5 +1,5 @@
-/* The encoder HAL on the PL's registers (docs/encoder-interface.md, DRAFT; venc_regs.h).
- * Target only; written against the draft, not run yet (the PL side comes later). */
+/* The encoder HAL on the PL's registers (docs/encoder-interface.md; venc_regs.h).
+ * Target only; not run yet (the PL side, rtl/enc, exists in simulation only). */
 #ifndef PUMP_HOST
 #include "venc_pl.h"
 #include "cache.h"
@@ -91,11 +91,15 @@ const char *venc_pl_open(uint16_t *w, uint16_t *h)
 	return 0;
 }
 
-const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit)
+const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit, int full_range)
 {
 	encw(ENC_CTRL, 0);
 	encw(ENC_RING_BASE, NAL_RING_BASE);
 	encw(ENC_RING_SIZE, NAL_RING_BYTES);
+	encw(ENC_IN_BASE, ENC_IN_BASE_ADDR);
+	encw(ENC_REF_BASE, ENC_REF_BASE_ADDR);
+	/* 50/60 fps sources are halved (PLAN.md: 1080p30); the range must match the SPS's VUI */
+	encw(ENC_FE_CFG, full_range ? ENC_FE_FULL_RANGE : 0u);
 	encw(ENC_IDR_INTERVAL, idr_interval);
 	encw(ENC_WD_LIMIT, wd_limit);
 	return &hal;

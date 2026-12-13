@@ -11,7 +11,7 @@
  * is configured and the level shifters are on. */
 const char *venc_pl_open(uint16_t *w, uint16_t *h);
 /* Program the ring, IDR interval and watchdog with the engine disabled; returns the HAL */
-const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit);
+const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit, int full_range);
 /* Reset and enable (after venc_start has written the first QP) */
 void venc_pl_enable(void);
 void venc_pl_stop(void);

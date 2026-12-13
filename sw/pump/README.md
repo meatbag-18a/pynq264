@@ -118,10 +118,12 @@ write back) whatever L1/L2 state it finds.
 | 0x05000000-0x05FFFFFF | DDR, free. |
 | 0x06000000-0x09EFFFFF | Stream datagram slots: 49152 × 1344 B (1316 B of TS each, cleaned before the GEM reads them); the rtx window (`netmem.h`). |
 | 0x0A000000-0x0A0FFFFF | Audio ring, 1 MiB: written by the PL over S_AXI_HP0 (invalidated before reading) or by the synthetic source (cleaned after writing). |
-| 0x0A100000-0x0AFFFFFF | DDR, free. |
-| 0x0B000000-0x0BFFFFFF | H.264 NAL ring, 16 MiB, written by the PL encoder (mode A, `netmem.h`; invalidated before reading). |
+| 0x0A100000-0x0A7FFFFF | DDR, free. |
+| 0x0A800000-0x0AFFFFFF | Mode A reference frames, 2 x 4 MiB, MB-tiled: written and read by the PL encoder only (S_AXI_HP3 / HP2; `netmem.h` `ENC_REF_BASE_ADDR`, docs/encoder-interface.md). The CPU never touches them. |
+| 0x0B000000-0x0BFFFFFF | H.264 NAL ring, 16 MiB, written by the PL encoder (mode A, S_AXI_HP2, `netmem.h`; invalidated before reading). |
 | 0x0C000000-0x0DFFFFFF | DDR, free; scratch for the UART `copybw` measurement only. |
-| 0x0E000000-0x0FFFFFFF | DDR, free. |
+| 0x0E000000-0x0EBFFFFF | Mode A input frames, 3 x 4 MiB, MB-tiled: written by the PL's video front end (S_AXI_HP1), read by the encoder's feeder (S_AXI_HP3; `ENC_IN_BASE_ADDR`). The CPU never touches them. |
+| 0x0EC00000-0x0FFFFFFF | DDR, free. |
 | 0x10000000-0x1FFFFFFF | DDR. 0x10000000 is U-Boot's FIT / bitstream staging area (`CONFIG_SPL_LOAD_FIT_ADDRESS`, PREBOOT `mirror.bit`); free once pump runs. PL capture rings go here later. |
 | 0x40000000-0xBFFFFFFF | PL (M_AXI_GP0/GP1): strongly ordered, execute-never. **Not touched** by pump yet (never before ps7_init + post_config with the PL loaded: `docs/board/pynq-z1.md`). |
 | 0xE0000000-0xE02FFFFF | IOP (UART0 0xE0000000, GEM0 0xE000B000, SD0 0xE0100000, ...): device, XN. |

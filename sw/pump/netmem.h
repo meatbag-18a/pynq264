@@ -42,5 +42,10 @@
  * 16 MiB = 0.55 s at 240 Mb/s, >= 2 frames at the rate control's frame cap */
 #define NAL_RING_BASE   0x0B000000u
 #define NAL_RING_BYTES  0x01000000u
+/* Mode A encoder buffers in DDR, written and read only by the PL (the CPU never touches them):
+ * two reference frames and three input frames, MB-tiled, 4 MiB each (a 1920 x 1088 frame is
+ * 3,133,440 bytes). docs/encoder-interface.md "DDR address plan". */
+#define ENC_REF_BASE_ADDR 0x0A800000u   /* 0x0A800000-0x0AFFFFFF */
+#define ENC_IN_BASE_ADDR  0x0E000000u   /* 0x0E000000-0x0EBFFFFF */
 
 #endif
