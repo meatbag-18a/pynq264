@@ -1,0 +1,14 @@
+refwin_even1: ltp 12
+refwin_even0: ltp 12
+refwin_oddx: ltp 12
+refwin_new_def: ltp 12
+me_master: ltp 12
+me_def: ltp 12
+me_odd_r1: ltp 12
+me_odd_r1c2: ltp 12
+mc_master: ltp 4
+mc_def2: ltp 4
+mc_odd2: ltp 8
+s1_master: ltp 13
+s1_def2: ltp 13
+s1_odd2: ltp 13
