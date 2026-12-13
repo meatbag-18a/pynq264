@@ -104,8 +104,8 @@ must be (re)run**; the 05cfc80 results show what to expect.
 | `p_me` COARSE=1 | PASSED 3/3 | PASSED 3/3 |
 | `p_me` ODD=1 RING=1 COARSE=1 | PASSED 3/3 | PASSED 3/3 |
 | `p_me` ODD=1 RING=2 COARSE=1 | PASSED 3/3 (fixed per-ring slots, commit before tip) | PASSED 3/3 |
-| `p_me` ODD=1 RING=2 without COARSE, RING=3 COARSE=1 | PASSED 3/3 each (commit before tip) | was running (see the note) |
-| `p_me` COARSE=1 BUG=7 (c1c2) | caught 3/3 (commit before tip) | was running (see the note) |
+| `p_me` ODD=1 RING=2 without COARSE, RING=3 COARSE=1 | PASSED 3/3 each (commit before tip) | PASSED 3/3 each |
+| `p_me` COARSE=1 BUG=7 (c1c2) | caught 3/3 (commit before tip) | caught 3/3 |
 | `p_s1` default, COARSE=1, ODD=1 RING=1 COARSE=1 | PASSED 3/3 each | NOT RUN |
 | `p_s1` ODD=1 RING=2 with and without COARSE | NOT RUN | NOT RUN |
 | `p_s1` COARSE=1 CO_BUG=3 | caught | NOT RUN |
@@ -131,9 +131,8 @@ Notes:
   dedup(present)` exactly as on the merge. Re-run `s1_00` first: if it
   is 13 again the cause was the temporary, otherwise it is ABC noise and
   needs a look (the gate says ltp no worse).
-- The `p_me` matrix at tip was still running when this was written
-  (`build/h264/coarse/log/b3.log`, last three lines of `b3.sh`: c1c2
-  without coarse, r1c2 with coarse, BUG=7). Read the log or re-run them.
+- The whole `p_me` matrix passed at the tip
+  (`build/h264/coarse/log/b3.log`, script `build/h264/coarse/b3.sh`).
 - LUT against master for the final default is not known yet: the merge
   measured `p_refwin` + `p_s1` = 5,097 on master, 4,319 at 0/0, 4,961
   with ODD r1.
