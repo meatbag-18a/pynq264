@@ -1,0 +1,14 @@
+me_refwin_0: ltp 12
+me_refwin_1: ltp 12
+me_s1_00: ltp 13
+me_s1_01: ltp 13
+me_s1_10: ltp 13
+me_s1_11: ltp 13
+me_me_00: ltp 12
+me_me_01: ltp 12
+me_me_10: ltp 12
+me_me_11: ltp 12
+me_mc_0: ltp 4
+me_mc_1: ltp 8
+me_co_0: ltp 8
+me_co_1: ltp 8

@@ -9,7 +9,11 @@ module p_s1_tb #(
     parameter ME_BUG = 0,
     parameter DEC_BUG = 0,
     parameter MC_BUG = 0,
-    parameter WIN_BUG = 0
+    parameter WIN_BUG = 0,
+    parameter ODD = 1,              // the core's default (ODD_MV = 1, ME_RING = 2, ME_COARSE = 1)
+    parameter RING = 2,
+    parameter COARSE = 1,
+    parameter CO_BUG = 0
 ) (
     input              clk,
     input              rst,
@@ -61,18 +65,20 @@ module p_s1_tb #(
     wire         ly_req, ly_valid, c_req, c_comp, c_valid;
     wire [10:0]  ly_x, ly_y;
     wire [9:0]   c_x, c_y;
-    wire [7:0]   ly_tag, ly_tag_out, ly_tag_rep, c_tag, c_tag_out;
+    wire [7:0]   ly_tag, ly_tag_out, ly_tag_rep, ly_rot_rep, c_tag, c_tag_out;
+    wire [1:0]   ly_rot;
     wire [511:0] ly_data;
-    wire [63:0]  c_data;
+    wire [63+8*ODD:0] c_data;
     wire         sv, sov;
     wire [511:0] sa, sb;
     wire [7:0]   st, sot;
     wire [47:0]  sgrp;
     wire [13:0]  stot;
 
-    p_s1 #(.NCOL(256), .MVP_BUG(MVP_BUG), .ME_BUG(ME_BUG), .DEC_BUG(DEC_BUG), .MC_BUG(MC_BUG)) u_s1 (
+    p_s1 #(.NCOL(256), .ODD(ODD), .RING(RING), .COARSE(COARSE), .CO_BUG(CO_BUG), .MVP_BUG(MVP_BUG), .ME_BUG(ME_BUG), .DEC_BUG(DEC_BUG), .MC_BUG(MC_BUG)) u_s1 (
         .clk(clk), .rst(rst), .frm_start(frm_start), .frm_p(frm_p), .mb_width(mb_width), .mb_height(mb_height),
-        .qp(qp), .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep({4{cur_row[3:2]}}), .cur_data(cur_data),
+        .qp(qp), .cur_we(cur_we), .cur_row(cur_row), .cur_row_rep({4{cur_row[3:2]}}),
+        .cur_row_lo_rep({4{cur_row[1:0]}}), .cur_data(cur_data),
         .mb_go(mb_go), .mb_x(mb_x), .mb_y(mb_y), .busy(busy),
         .ic_valid(ic_valid), .ic_cost4(ic_cost4), .ic_cost16(ic_cost16), .ic_i16mode(ic_i16mode),
         .d_valid(d_valid), .d_ready(d_ready), .d_inter(d_inter), .d_forced(d_forced), .d_skip(d_skip),
@@ -80,19 +86,20 @@ module p_s1_tb #(
         .win_ok(win_ok), .s1_done(s1_done),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag),
         .ly_valid(ly_valid), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
+        .ly_rot(ly_rot), .ly_rot_rep(ly_rot_rep),
         .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out),
         .sad_valid(sv), .sad_a(sa), .sad_b(sb), .sad_tag(st),
         .sad_out_valid(sov), .sad_total(stot), .sad_out_tag(sot),
         .pb_rd(pb_rd), .pb_slot(pb_slot), .pb_row(pb_row), .pb_data(pb_data), .pb_free(pb_free));
 
-    p_refwin #(.BUG(WIN_BUG)) u_win (
+    p_refwin #(.ODDX(ODD), .BUG(WIN_BUG)) u_win (
         .clk(clk), .rst(rst), .start(win_start), .abort(1'b0), .mb_width(mb_width), .mb_height(mb_height),
         .ref_base(ref_base), .busy(win_busy), .win_ok(win_ok), .s1_done(s1_done),
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
         .rd_req_len(rd_req_len), .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag), .ly_valid(ly_valid), .ly_data(ly_data),
-        .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
+        .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep), .ly_rot(ly_rot), .ly_rot_rep(ly_rot_rep),
         .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
         .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out));
 

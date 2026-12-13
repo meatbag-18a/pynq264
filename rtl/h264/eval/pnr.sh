@@ -64,7 +64,7 @@ fi
 SRC="s1/s1_sad64.v s1/s1_intra.v
 	s2/s2_fifo.v s2/s2_qarb.v s2/s2_fwd.v s2/s2_quant.v s2/s2_ldc.v s2/s2_cdc.v s2/s2_inv.v
 	s2/s2_xform.v s2/s2_ipred.v
-	p/p_mvpred.v p/p_me.v p/p_pdec.v p/p_mc.v p/p_s1.v p/p_refwin.v p/p_recwr.v
+	p/p_mvpred.v p/p_me.v p/p_coarse.v p/p_pdec.v p/p_mc.v p/p_s1.v p/p_refwin.v p/p_recwr.v
 	h264_coefbuf.v h264_slicehdr.v h264_mbwriter.v h264_coef_feed.v h264_cavlc.v
 	h264_pack_arb.v h264_packer.v h264_core.v"
 FILES=""

@@ -1,0 +1,15 @@
+me_m   LUT 1093 FF 1831 length=12
+me_00  LUT 1082 FF 1831 length=12
+me_01  LUT 1180 FF 1866 length=12
+me_c0  LUT 931 FF 1863 length=11
+me_c1  LUT 1013 FF 1882 length=12
+co_0   LUT 43 FF 49 length=6
+co_1   LUT 42 FF 49 length=6
+rw_m   LUT 3047 FF 3418 length=12
+rw_0   LUT 2287 FF 3424 length=12
+rw_1   LUT 2866 FF 3444 length=12
+s1_m   LUT 2050 FF 2846 length=13
+s1_00  LUT 2026 FF 2848 length=13
+s1_01  LUT 2156 FF 2937 length=15
+s1_c0  LUT 2135 FF 2951 length=13
+s1_c1  LUT 2268 FF 3019 length=13

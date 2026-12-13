@@ -277,20 +277,27 @@ order of expected value (measure each with a P&R A/B, no seed sweeps):
   pel/frame pan codes 99 % intra, a (−4, 2) pan 32 % (Track P checks,
   582e892). Accepted as good enough for Phase 6b (user, 2026-12-11). Later:
   add a coarse search (e.g. a few long-range or global-MV candidates, a
-  coarse ring, or a subsampled pre-search). *Status 2026-12-12:* a coarse search
-  ("vote + late probe": the previous P picture's dominant MV as a
-  candidate, plus one probe MV stepping through the range) is built on
-  branch `todo/coarse-me` behind `ME_COARSE` (default off): a (10, 6)
-  pan goes from 99.9 % to 16 % intra, +169 LUT, no BD-rate change on the
-  corpus clips. It costs 2 to 7 cycles/MB, so it is being made
-  cycle-neutral before it is turned on. **S1 has no spare cycles for more
-  ME candidates** (measured: each extra evaluation costs whole-MB cycles
+  coarse ring, or a subsampled pre-search). *Done 2026-12-13:* a coarse
+  search by slot sharing (`ME_COARSE`, on by default: the previous P
+  picture's dominant MV and one probe MV stepping through the range take
+  existing candidate / ring slots, so it adds no evaluations), together
+  with odd integer MVs and the c1c2 ring (next item). Model, against the
+  even search: real pan clip −26 % BD-rate, corpus crops −8.7 % mean;
+  (10, 6) pan 99.9 % → 25 % intra. **S1 has no spare cycles for more ME
+  candidates** (measured: each extra evaluation costs whole-MB cycles
   almost 1:1; the P floor is S1-bound for inter MBs). See
-  `docs/todo-results.md` Q1.
+  `docs/todo-me-combined.md`, `docs/todo-results.md` Q1/Q2.
 - **Odd integer MVs with bilinear chroma MC** (Phase 6b step 7; not an
-  exit criterion, user 2026-12-11). `p_refwin` already has an `EVEN=0`
-  general aligner; needs the bilinear chroma interpolation in MC and the
-  16-point refinement ring. Then half/quarter-pel luma (stretch).
+  exit criterion, user 2026-12-11). *Done 2026-12-13:* `ODD_MV = 1` with
+  the 8-point one-pass ring c1c2 (`ME_RING = 2`: a ±1 cross and a ±2
+  cross) is the default (user's decision), with bilinear chroma MC and
+  `p_refwin`'s row-bank order (`ROWBANK`, which also saves 778 LUT in any
+  build). `p_refwin` + `p_s1` are +37 LUT against master before these
+  changes. Cycles: crowd_run 1080p P frames +~2.9 cycles/MB (128.3–128.75
+  against 125.4–125.9), the corpus regression mean −1.1; the 1080p60
+  group-average requirement goes from 61.6 to 62.9 MHz (crowd_run), inside
+  the 71.67 MHz target (user, 2026-12-13: extra cycles are fine within the
+  target's margin). Half/quarter-pel luma stays a stretch item.
 - **Model disagreement on a panned clip** (user, 2026-12-12: TODO). With
   odd MVs, crowd_run frame 0 panned by (−5, 3) is 87–100 % intra in task
   Q2's runs and 10.6 % in task Q1's (a 30 × 17-MB crop, 16 points). Find

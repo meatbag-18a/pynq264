@@ -1,0 +1,26 @@
+
+3. Printing statistics.
+
+=== p_coarse ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      215 wires
+      378 wire bits
+       22 public wires
+      121 public wire bits
+       13 ports
+       63 port bits
+      210 cells
+        1   BUFG
+       13   CARRY4
+       59   FDRE
+       30   IBUF
+       12   INV
+       23   LUT2
+       10   LUT3
+        8   LUT4
+       15   LUT5
+        6   LUT6
+       33   OBUF
+

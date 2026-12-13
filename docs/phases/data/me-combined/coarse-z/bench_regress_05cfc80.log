@@ -1,0 +1,56 @@
+== python3 run.py p_s1
+547510.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 113.1, median 112, max 370; mix {'I4': 20, 'P16': 7, 'forced': 18, 'skipmv': 51}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             547510.00          87.89       6229.39  **
+all benches passed: p_s1
+== python3 run_variant.py p_s1 COARSE=1 --expect-pass
+373260.00ns INFO     cocotb.p_s1_tb                     coarse: pan (16, 0), probe at MB 8; MBs with the pan MV per P picture [14, 20, 20, 20] (before MB 8: [0, 6, 6, 6])
+555620.00ns INFO     cocotb.p_s1_tb                     coarse: 120 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 130.3, median 116, max 449; mix {'I4': 22, 'P16': 16, 'skipmv': 52, 'forced': 6}
+724585.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 111.7, median 112, max 363; mix {'I4': 24, 'P16': 6, 'forced': 20, 'skipmv': 46}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             724585.00         131.47       5511.37  **
+p_s1 {'COARSE': '1'}: 0 of 3 tests failed
+== python3 run_variant.py p_s1 ODD=1 RING=1 COARSE=1 --expect-pass
+919650.00ns INFO     cocotb.p_s1_tb                     coarse: pan (16, 0), probe at MB 16; MBs with the pan MV per P picture [5, 20, 20, 20] (before MB 16: [0, 13, 13, 13])
+1091570.00ns INFO     cocotb.p_s1_tb                     coarse: 120 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 124.0, median 111, max 446; mix {'I4': 31, 'P16': 16, 'skipmv': 43, 'forced': 6}
+1237435.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 100.4, median 90, max 368; mix {'I4': 49, 'P16': 1, 'odd_xy': 1, 'skipmv': 38, 'forced': 8}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0            1237435.00         184.95       6690.58  **
+p_s1 {'ODD': '1', 'RING': '1', 'COARSE': '1'}: 0 of 3 tests failed
+== python3 run_variant.py p_s1 COARSE=1 CO_BUG=2
+376630.00ns INFO     cocotb.p_s1_tb                     coarse: pan (16, 0), probe at MB 8; MBs with the pan MV per P picture [14, 20, 20, 20] (before MB 8: [0, 6, 6, 6])
+556680.00ns INFO     cocotb.p_s1_tb                     coarse: 120 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 127.9, median 116, max 453; mix {'I4': 22, 'P16': 16, 'skipmv': 52, 'forced': 6}
+725485.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 111.5, median 112, max 363; mix {'I4': 24, 'P16': 6, 'forced': 20, 'skipmv': 46}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             725485.00         105.41       6882.57  **
+p_s1 {'COARSE': '1', 'CO_BUG': '2'}: 0 of 3 tests failed (a broken variant must fail at least one)
+== python3 run_variant.py p_s1 COARSE=1 CO_BUG=3
+372870.00ns INFO     cocotb.p_s1_tb                     coarse: pan (16, 0), probe at MB 8; MBs with the pan MV per P picture [14, 20, 20, 20] (before MB 8: [0, 6, 6, 6])
+598275.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 112.4, median 108, max 367; mix {'I4': 19, 'P16': 6, 'forced': 18, 'skipmv': 53}
+                                                        ** TESTS=3 PASS=2 FAIL=1 SKIP=0             598275.00          86.40       6924.24  **
+p_s1 {'COARSE': '1', 'CO_BUG': '3'}: 1 of 3 tests failed (a broken variant must fail at least one)
+== python3 run_variant.py p_s1 COARSE=1 ME_BUG=7
+367060.00ns INFO     cocotb.p_s1_tb                     coarse: pan (16, 0), probe at MB 8; MBs with the pan MV per P picture [14, 20, 20, 20] (before MB 8: [0, 6, 6, 6])
+549420.00ns INFO     cocotb.p_s1_tb                     coarse: 120 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 130.3, median 116, max 449; mix {'I4': 22, 'P16': 16, 'skipmv': 52, 'forced': 6}
+719025.00ns INFO     cocotb.p_s1_tb                     cycles: 144 MBs (96 in P pictures), cycles/P-MB mb_go -> record: mean 112.3, median 112, max 363; mix {'I4': 24, 'P16': 6, 'forced': 20, 'skipmv': 46}
+                                                        ** TESTS=3 PASS=3 FAIL=0 SKIP=0             719025.00         104.48       6881.87  **
+p_s1 {'COARSE': '1', 'ME_BUG': '7'}: 0 of 3 tests failed (a broken variant must fail at least one)
+built build/h264/vl_z_00/tb_core
+built build/h264/vl_z_01/tb_core
+built build/h264/vl_z_10/tb_core
+built build/h264/vl_z_11/tb_core
+== regress 00 vs master
+54/54 passed, 0 failed, 115 s (estimate 255 s); /home/user/projects/fpga-video-mirror/build/wt_todo_me/build/h264/regress/z_00/results.json
+== regress 10 vs merged 10
+54/54 passed, 0 failed, 114 s (estimate 255 s); /home/user/projects/fpga-video-mirror/build/wt_todo_me/build/h264/regress/z_10/results.json
+== regress 01
+54/54 passed, 0 failed, 58 s (estimate 132 s); /home/user/projects/fpga-video-mirror/build/wt_todo_me/build/h264/regress/z_01/results.json
+== regress 11
+54/54 passed, 0 failed, 58 s (estimate 132 s); /home/user/projects/fpga-video-mirror/build/wt_todo_me/build/h264/regress/z_11/results.json
+== core
+== python3 run.py core
+                                                        ** TESTS=9 PASS=9 FAIL=0 SKIP=0             954025.01         194.95       4893.78  **
+all benches passed: core
+== python3 run_variant.py core ME_COARSE=1 --expect-pass
+                                                        ** TESTS=9 PASS=9 FAIL=0 SKIP=0            1120175.01         232.19       4824.35  **
+core {'ME_COARSE': '1'}: 0 of 9 tests failed
+== python3 run_variant.py core ODD_MV=1 ME_RING=1 ME_COARSE=1 --expect-pass
+                                                        ** TESTS=9 PASS=9 FAIL=0 SKIP=0            1472415.01         337.67       4360.57  **
+core {'ODD_MV': '1', 'ME_RING': '1', 'ME_COARSE': '1'}: 0 of 9 tests failed
+== done

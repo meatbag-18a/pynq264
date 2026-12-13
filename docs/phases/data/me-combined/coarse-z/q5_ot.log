@@ -1,0 +1,4 @@
+c1c2_z       old_town   qp20 P bits/MB   461.2 skip   0.0 intra  42.1 slots  8.79 (max 12) ok t 24.4
+c1c2_z       old_town   qp26 P bits/MB   113.2 skip   2.2 intra  25.1 slots  8.85 (max 11) ok t 15.8
+c1c2_z       old_town   qp32 P bits/MB    24.1 skip  50.5 intra   0.8 slots  8.75 (max 11) ok t 18.0
+c1c2_z       old_town   qp38 P bits/MB     6.8 skip  77.2 intra   0.8 slots  8.66 (max 11) ok t 15.0

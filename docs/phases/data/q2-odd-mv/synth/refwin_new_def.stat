@@ -1,0 +1,32 @@
+
+4. Printing statistics.
+
+=== $paramod\p_refwin\ODDX=s32'00000000000000000000000000000000 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     5561 wires
+    16015 wire bits
+      146 public wires
+     4513 public wire bits
+       36 ports
+      833 port bits
+     7539 cells
+        4   $scopeinfo
+        1   BUFG
+      108   CARRY4
+       13   DSP48E1
+     3416   FDRE
+        2   FDSE
+      179   IBUF
+       40   INV
+      139   LUT2
+      975   LUT3
+       37   LUT4
+     1032   LUT5
+      870   LUT6
+      654   OBUF
+        2   RAM32M
+       36   RAMB36E1
+       31   SRL16E
+

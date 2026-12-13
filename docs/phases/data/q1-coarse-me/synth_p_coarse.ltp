@@ -1,0 +1,3 @@
+Longest topological path in p_coarse (length=8):
+    0: \vy [7]
+    1: $techmap22540$abc$22507$lut$aiger22506$320.A [5] (via $abc$22507$lut$aiger22506$308)

@@ -8,6 +8,8 @@
 module refwin_tb #(
     parameter BUG = 0,
     parameter EVEN = 1,
+    parameter ODDX = 1,             // the core's default (ODD_MV = 1)
+    parameter ROWBANK = 1,
     parameter RECWR_BUG = 0
 ) (
     input              clk,
@@ -36,13 +38,15 @@ module refwin_tb #(
     output             ly_valid,
     output     [511:0] ly_data,
     output     [7:0]   ly_tag_out,
+    output     [1:0]   ly_rot,
+    output     [7:0]   ly_rot_rep,
     input              c_req,
     input              c_comp,
     input      [9:0]   c_x,
     input      [9:0]   c_y,
     input      [7:0]   c_tag,
     output             c_valid,
-    output     [63:0]  c_data,
+    output     [71:0]  c_data,
     output     [7:0]   c_tag_out,
     input              rec_valid,
     output             rec_ready,
@@ -61,14 +65,16 @@ module refwin_tb #(
     output             wr_last,
     output     [31:0]  n_err
 );
-    p_refwin #(.BUG(BUG), .EVEN(EVEN)) u_win (
+    wire [63+8*ODDX:0] c_d;
+    assign c_data = c_d;
+    p_refwin #(.BUG(BUG), .EVEN(EVEN), .ODDX(ODDX), .ROWBANK(ROWBANK)) u_win (
         .clk(clk), .rst(rst), .start(start), .abort(1'b0), .mb_width(mb_width), .mb_height(mb_height), .ref_base(ref_base),
         .busy(busy), .win_ok(win_ok), .s1_done(s1_done),
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
         .rd_req_len(rd_req_len), .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),
         .ly_req(ly_req), .ly_x(ly_x), .ly_y(ly_y), .ly_tag(ly_tag), .ly_valid(ly_valid), .ly_data(ly_data),
-        .ly_tag_out(ly_tag_out), .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
-        .c_valid(c_valid), .c_data(c_data), .c_tag_out(c_tag_out));
+        .ly_tag_out(ly_tag_out), .ly_rot(ly_rot), .ly_rot_rep(ly_rot_rep), .c_req(c_req), .c_comp(c_comp), .c_x(c_x), .c_y(c_y), .c_tag(c_tag),
+        .c_valid(c_valid), .c_data(c_d), .c_tag_out(c_tag_out));
 
     p_recwr #(.BUG(RECWR_BUG)) u_wr (
         .clk(clk), .rst(rst), .start(wstart), .abort(1'b0), .busy(), .mb_width(mb_width), .rec_base(rec_base), .written(written),
