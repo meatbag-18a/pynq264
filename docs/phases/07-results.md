@@ -1215,4 +1215,628 @@ no region, the stock HeAP stop rule.
   A fork fix is in work; until then use the full flow for jobs where the
   capture clocks matter.
 
+## Front end and the real mode A top (2026-12-12/13)
+
+The capture front end replaces the draft top's stand-in: the video half
+`fe_video` (`rtl/fe/`) and the encoder half `enc_top` (`rtl/enc/`), split by the
+contract in [docs/frontend-interface.md](../frontend-interface.md), and the real top
+`rtl/top/mode_a_top.v` (`hdmi_rx_board` with `CAPTURE = 2`, `ps7_mode_a` with HP0–3,
+`fe_video`, `enc_top`). Everything is verified in simulation only.
+
+Summary:
+- **Whole-PL bench `sim/enc/run.py pl` 2/2** (video on the tap → DDR → feeder → core →
+  reference frames and NAL ring → index; ffmpeg decode == reconstruction in DDR; a
+  periodic IDR, two dropped frames and the IDR after them). Re-run after the motion
+  merge (f73c389) with the bench model following the core's motion parameters
+  (a8fa4b3, e104572): fast 32/32, `enc_core` 4/4, `core_ref` 1/1, broken 19/19, `pl` 2/2.
+- **Video half:** 46/46 tests and 24/24 broken-variant runs on the final RTL (506c105);
+  1,116 LUT, 1,438 FF, 3.0 RAMB36 eq., 9 DSP; drain after the last row fits every mode's
+  vertical blanking (1080p60 84 % margin).
+- **Encoder half:** `enc_top` 1,513 LUT (core excluded), depth 10 / 9 LUT levels on
+  FCLK0 / core clock.
+- **Real top** (`build/mode_a_top_m`, master 9f550b6, after the motion merge): yosys
+  synthesis completes; pack-only upper bound **41,054 LUT positions (77.2 %)**,
+  lower bound 25,408; 30.7k FF, 3,856 CARRY4, 61 RAMB36 + 6 RAMB18, 34 DSP.
+- **Board test items** found here: the S_AXI_HP ports' acceptance rate for the video
+  half's many small bursts (16-byte luma, 8-byte chroma) and their write-response
+  latency (with B responses 30–60 clocks late, 8 outstanding bursts limit 1080p60);
+  HP2/HP3 on a fabric clock; IRQF2P[1].
+- The SPS VUI signals the chroma siting the front end produces (type 1), Phase 7
+  checklist.
+
+The two halves' own results follow; their drafts in `docs/phases/data/fe/` and
+`docs/phases/data/enc/` now point here.
+
+### Video half (`rtl/fe/`, `fe_video`): section draft for 07-results
+
+Written 2026-12-12. Simulation and yosys only: nothing here was placed, routed or run on
+the board. Contract: [docs/frontend-interface.md](../frontend-interface.md).
+
+#### What was built
+
+`fe_video` listens on the capture tap of `hdmi_rx_board` (it has no output towards the
+HDMI side) and writes the frames to encode into three input buffers in DDR, MB-tiled as
+docs/h264-core.md D8 / §4.1, then hands them to the encoder half.
+
+| module | clock | function |
+|---|---|---|
+| `fe_frame` | pixel | frame selection (mode supported and stable, input format, frame-rate rule), PTS, markers, line / frame checks |
+| `fe_csc` (+ `fe_mac`) | pixel | YCbCr 4:2:2 unpack and chroma interpolation, 3 × 3 matrix in 9 multiply-adds, clamp |
+| `fe_ds` | pixel | column padding to multiples of 16, 4:2:0 by 2 × 2 mean (1024 × 18 line buffer) |
+| `fe_pack` | pixel | 64-bit beats, frame header and terminators for the two FIFOs |
+| `fe_afifo` × 2 | pixel → FCLK0 | dual-clock FIFOs, 512 × 67 (luma, chroma) |
+| `fe_inwr` | FCLK0 | tiled addresses, row padding, AXI3 write master, 3 buffers, hand-off / release / drop |
+| `fe_video` | both | top; synchronisers (`sync_bits`, `pts_sync` from rtl/hdmi), video-reset stretch, `fe_err` |
+
+Generated: `rtl/fe/fe_csc_coef.vh` from `rtl/fe/gen_csc.py` (`--check` verifies it).
+
+##### Ports of `fe_video`
+
+| port | dir | width | clock | meaning |
+|---|---|---:|---|---|
+| `vid_clk`, `vid_rst` | in | 1 | – | recovered pixel clock and its reset (asynchronous assertion allowed) |
+| `vid_tap` | in | 28 | pixel | {de, hsync, vsync, hdmi, rgb[23:0]} |
+| `vid_mode` | in | 53 | pixel | {interlaced, h_pol, v_pol, v_active, v_total, h_active, h_total} |
+| `vid_avi` | in | 21 | pixel | {avi_valid, vic[7:0], yq[1:0], q[1:0], ec[2:0], c[1:0], y[2:0]} (new board output, added by the encoder half) |
+| `pts_gray` | in | 33 | any | shared 90 kHz PTS, Gray code; synchronised into the pixel clock here |
+| `ps_clk` | in | 1 | – | FCLK0 |
+| `fe_enable`, `fe_cfg[31:0]`, `in_base[31:0]`, `axi_cache[3:0]`, `axi_prot[2:0]` | in | | FCLK0 | as the contract; `fe_cfg[0]` output full range, `[1]` every frame |
+| `rel_valid`, `rel_buf[1:0]` | in | | FCLK0 | release |
+| `frm_valid`, `frm_ready`, `frm_buf[1:0]`, `frm_pts[32:0]`, `frm_mbw[7:0]`, `frm_mbh[7:0]`, `frm_flags[7:0]` | out / in | | FCLK0 | hand-off |
+| `drop_pulse`, `fe_err[3:0]` | out | | FCLK0 | as the contract; `fe_err[3]` = internal framing error |
+| `hp_awaddr[31:0]`, `hp_awlen[3:0]`, `hp_awcache[3:0]`, `hp_awprot[2:0]`, `hp_awvalid`, `hp_awready`, `hp_wdata[63:0]`, `hp_wstrb[7:0]`, `hp_wlast`, `hp_wvalid`, `hp_wready`, `hp_bresp[1:0]`, `hp_bvalid`, `hp_bready` | | | FCLK0 | AXI3 write master, same subset and names as `cap_audio` (AWSIZE = 3, AWBURST = INCR, one ID: tie off in the PS7 wrapper) |
+
+Parameters: `IN_STRIDE` (4 MiB), `FIFO_AW` (9), `HALVE_BELOW` (2400 ticks), `MAXO` (8
+bursts outstanding), `BUG` (bench self-test, 0).
+
+#### Decisions taken here (implementation level)
+
+- **Frame-rate rule.** The frame period is measured between vsync edges with the 90 kHz
+  PTS. Under 2400 ticks (faster than 37.5 fps: 50, 59.94, 60 fps, and anything faster,
+  which is then also only halved) every second frame is taken; otherwise every frame.
+  `fe_cfg[1]` takes every frame.
+- **When a frame is captured.** Judged at its first active pixel: mode not interlaced,
+  1..1920 × 1..1088, and equal (all of `vid_mode`) to the mode at the previous frame's
+  first pixel; input format supported and unchanged; output range unchanged. So the first
+  frame after any change is skipped and the next one carries `frm_flags[0]`. During the
+  frame every line must have `h_active` pixels and `v_active` lines must arrive before the
+  next vsync, else the frame is abandoned (never handed over).
+- **Input format from the AVI InfoFrame.** DVI or no InfoFrame: RGB full. RGB: Q = 1
+  limited, Q = 2 full, otherwise limited for CE formats (VIC ≥ 2) and full for IT. YCbCr
+  4:4:4 and 4:2:2: YQ = 1 full, otherwise limited; BT.601 if C = 1, or C = 3 with EC = 0,
+  2, 3, or C = 0 with ≤ 576 lines; otherwise BT.709. BT.601 input is converted to BT.709
+  (the full 3 × 3 matrix is there anyway). BT.2020 is treated as BT.709 (not converted).
+  Y ≥ 3 (4:2:0): unsupported, `fe_err[2]`.
+- **Arithmetic.** 12-bit inputs (8-bit codes << 4; a 4:2:2 source's 12 bits are used in
+  full), coefficients with 16 fraction bits (18-bit signed, the DSP48E1 B port), offsets
+  with the rounding half, >> 20, clamp to 0..255 in both output ranges (limited-range
+  output keeps excursions below 16 / above 235 that the source sends). Coefficients are
+  derived with exact fractions from Kr, Kb and the range definitions; for RGB inputs the
+  row sums are made exact, so grey gives Cb = Cr = 128 and black / white land on their
+  codes. Twelve sets (6 input types × 2 output ranges).
+- **4:2:2 input.** The chroma pair is co-sited with the even pixel; the odd pixel gets the
+  mean of its pair and the next one (the pair itself at the line end), i.e. linear
+  interpolation to 4:4:4 before the matrix.
+- **Chroma siting of the 4:2:0 output: centre of the 2 × 2 block** (H.264
+  `chroma_sample_loc_type` 1, the MPEG-1 / JPEG siting), because the brief's 2 × 2 mean
+  produces exactly that; with the interpolation above this holds for 4:2:2 input too
+  (the horizontal mean of the co-sited and the interpolated sample is 3/4 C[k] + 1/4
+  C[k+1], the value half a luma pixel to the right). The encoder half should signal it
+  in the VUI (`chroma_loc_info_present_flag = 1`, both fields 1); without it a decoder
+  assumes type 0 and shows chroma shifted by half a luma pixel horizontally.
+- **Padding.** Columns: the last pixel is repeated in the pixel domain (before the chroma
+  mean), using up to 15 clocks of horizontal blanking. Rows: the writer repeats the bursts
+  of the last luma row and of the last chroma row for the padding rows (no line buffer;
+  the extra bursts wait in the FIFOs and drain in the vertical blanking). So padding
+  chroma rows repeat the last chroma row. Odd heights: the last row's chroma is the row
+  paired with itself.
+- **Buffers and errors.** `fe_enable` = 0 frees all three buffers and clears `fe_err`
+  (agreed, now in the contract). A frame is handed over only after both FIFO streams ended
+  cleanly, the writer's own MB / row counts agree with the header, and every B response
+  has arrived as OKAY.
+
+#### DDR write rate
+
+Per frame 8,160 MBs × 384 B = 3,133,440 B, as 16-byte luma bursts (2 beats) and 8-byte
+chroma bursts (1 beat): for 1920 × 1080, 120 × (1080 + 8) luma and 2 × 120 × (540 + 4)
+chroma bursts = **261,120 bursts, 391,680 beats per frame**.
+
+| | bytes/s | bursts/s | beats/s |
+|---|---:|---:|---:|
+| 30 encoded frames/s, average | 94.0 MB/s | 7.83 M | 11.75 M |
+| while a 1080p60 frame arrives (every second frame encoded), averaged over that frame | 188 MB/s | 15.7 M | 23.5 M |
+| in an active 1080p60 line with chroma (2200 clocks = 14.8 µs: 120 luma + 240 chroma bursts) | 259 MB/s | 24.3 M | 32.4 M |
+
+At FCLK0 = 100 MHz the last row is one burst per 4.1 clocks and one beat per 3.1 clocks
+on average.
+
+Keeping up, in simulation (`sim/fe`, pixel clock 148.5 MHz, FCLK0 100 MHz, 1920-pixel
+lines with the CEA 1080p horizontal timing, i.e. the 1080p60 line rate):
+
+- `fe_inwr` alone with entries always available and the DDR model always ready: **3.0
+  clocks per 16 pixels of picture** (one luma burst and, averaged, one chroma burst), where
+  a 1080p60 source delivers 16 pixels per 10.77 clocks: a factor 3.6 of margin at the line
+  rate (a factor 7 for 1080p30).
+- `fe_video`, 1920 × 24 (8 padding rows, as 1080 → 1088), DDR always ready: the FIFOs stay
+  nearly empty during the picture and peak at 169 (luma) and 112 (chroma) of 511 entries
+  while the last line's copies (3,360 1-beat bursts for 1080p) are written.
+- The same with 12 padding rows, AWREADY / WREADY low 40 % of the time, B responses up
+  to 30 clocks late and a 25-line vertical blanking: peaks 227 / 215 entries, no
+  overflow, same bytes (with an 8-line blanking this case overflows the luma FIFO).
+- Drain after the last active line against the vertical blanking (bench `drain`:
+  `fe_inwr` alone, FIFO entries fed at the real rate of each timing, the mode's width and
+  row padding, AWREADY / WREADY low 40 % of the time; drain = last active pixel to the
+  hand-off, i.e. all copies written and all B responses in; blanking = last active pixel
+  to the next frame's first active pixel):
+
+  | mode | padding rows | drain, B 0-30 clocks | vertical blanking | margin | peak FIFO fill luma / chroma (of 511) |
+  |---|---:|---:|---:|---:|---|
+  | 1080p60 | 8 | 107 µs (7.2 lines) | 669 µs (45 lines) | 561 µs (84 %) | 221 / 205 |
+  | 1080p50 | 8 | 106 µs (6.0 lines) | 805 µs | 699 µs (87 %) | 221 / 206 |
+  | 720p60 | 0 | 0.2 µs | 672 µs (30 lines) | 671 µs | 3 / 3 |
+  | 576p50 | 0 | 0.2 µs | 1,573 µs (49 lines) | 1,573 µs | 2 / 3 |
+  | 480p60 | 0 | 0.4 µs | 1,435 µs (45 lines) | 1,435 µs | 2 / 3 |
+
+  720, 576 and 480 are multiples of 16: no row is repeated and the last row's luma is
+  only split into 1-beat bursts. The bench fails if a drain exceeds half the blanking or a
+  FIFO reaches 511. A stress setting (B 30-60 clocks late, logged only) shows a different
+  limit: with at most 8 bursts outstanding the writer is latency bound at ~6 clocks per
+  burst, below the 1080p60 rate already on ordinary rows (luma FIFO fill 951 before the
+  last row, i.e. an overflow with the real 511 entries); 1080p50 drains in 220 µs, the
+  others in under 6 µs. If the HP port's B latency is that long, `MAXO` (bursts
+  outstanding, a parameter) must be raised if the port accepts more.
+- Not measured: the real S_AXI_HP port. The design needs it to accept, in an active
+  1080p60 line, an address every ~4 clocks and a beat every ~3 clocks with up to 8 bursts
+  outstanding; whether the PS7's HP port and DDRC keep that up with 16- and 8-byte writes
+  384 B apart is a board question (see "Not verified").
+
+#### Verification
+
+`sim/fe/run.py` (cocotb, Icarus), builds in `build/fe/cocotb/`. All DDR contents are
+compared byte for byte with the reference model `sim/fe/models/fe_model.py`.
+
+**Reference model** (`sim/fe/check_model.py`):
+- Matrix against float64 arithmetic written out from the standards' equations (not through
+  the generator's matrix composition): all 12 sets, 601,068 samples each (random, grey
+  ramp, range corners). Largest difference 1 LSB, in at most 761 samples of 601,068
+  (0.13 %), every one within 0.01 of a rounding tie of the real value; the identity sets
+  differ nowhere; grey gives Cb = Cr = 128 and black / white their codes for the RGB sets.
+- RGB full → YCbCr BT.709 4:4:4 against ffmpeg / swscale (`accurate_rnd`): largest
+  difference 1 LSB (236 of 49,152 samples for full-range output, 339 for limited; swscale
+  has 15-bit coefficients).
+- 4:2:0, padding and tiling against a plain per-pixel loop; 4:2:2 unpack on ramps.
+- No independent reference for: the BT.601 → BT.709 sets beyond the float check, and the
+  4:2:2 chroma interpolation beyond the ramp check (it is this document's definition).
+
+**Benches** (46 tests in 9 benches). On the final RTL (`506c105`) all 46 pass: the block
+benches `afifo` 6, `csc` 5, `ds` 4, `frame` 5, `pack` 5 in one full run whose RTL of these
+blocks is unchanged since; `inwr` 9, `drain` 1, `video_ovf` 1 and `video` 10 re-run on the
+final `fe_inwr`:
+
+| bench | DUT | tests | covers |
+|---|---|---:|---|
+| `afifo` | `fe_afifo` (16 × 16) | 6 | order and loss-free transfer at 148.5 / 25 / 240 MHz against 100 MHz, writer pushing every clock, slow reader, `full` margin, flush on the write-side reset |
+| `csc` | `fe_csc` | 5 | all 12 coefficient sets on 4:4:4, the YCbCr sets on 4:2:2; line lengths from 1 pixel, odd lengths, back-to-back lines; range corner values; marker alignment, latency 10, abort mid-line |
+| `ds` | `fe_ds` | 4 | column padding and 4:2:0 for 12 sizes (odd widths / heights, 1 pixel, 1920 and 1912 wide), rounding points, markers, blanking shorter than the padding |
+| `frame` | `fe_frame` | 5 | rate rule with the real 90 kHz periods (3000, 3003, 3750, 2400, 9000 → every frame; 1500, 1501, 1800, 2399, 750 → every second; `cfg_every`; PTS wrap); AVI decode for 341 field combinations against the model's table; stability, unsupported modes (interlaced, 1921 wide, 1089 high, zero) and 1920 × 1088 accepted; markers, PTS at the first pixel; short / long line, early vsync, missing lines, `disc_set` |
+| `pack` | `fe_pack` | 5 | entries of whole frames in both FIFOs; FIFO full at the header, in the data, at the terminator; aborts at 8 points; frame start inside a frame; both FIFOs always carry the same frames, with equal header tags counting per frame |
+| `inwr` | `fe_inwr` + DDR model | 9 | tiled layout and row padding for 8 sizes (vpad 0 / 12 / 15, one MB, 120 MBs wide) under AXI stalls; three buffers, drop, release, release of a buffer not held; hand-off queue; abort terminators; 8 kinds of framing error; SLVERR / DECERR incl. on the last burst with late B; disable and video reset mid-frame; throughput; the two FIFOs out of step by a frame in either direction (`fe_err[3]`, nothing written, resynchronised) |
+| `drain` | `fe_inwr` + DDR model | 1 | drain after the last active line against the vertical blanking, 5 timings (DDR write rate section) |
+| `video` | `fe_video` + mode detector + PTS counter + DDR model + encoder model | 10 | see below |
+| `video_ovf` | the same with 32-entry FIFOs | 1 | WREADY low 97 %: overflow, `fe_err[1]`, no damaged frame handed over, recovery, flag cleared by `fe_enable`; short stalls (15 of every 40 µs) that end inside frames: those frames are aborted too, `fe_err` stays 2 (no framing error) |
+
+End-to-end tests (`video`): every handed-over buffer must equal the model's bytes for
+exactly one source frame; size, PTS (that of the source frame's first pixel, ± 1 tick) and
+flags are checked; the encoder model fails the test if a beat lands in a buffer it holds.
+- `rgb_small`: 64 × 48 DVI RGB, every frame.
+- `formats_full`, `formats_limited`: ten input formats (RGB limited by Q and by CE default,
+  RGB full, YCbCr 4:4:4 / 4:2:2 × BT.709 / BT.601 × limited / full, HDMI without InfoFrame)
+  for each output range, sizes 64 × 32, 40 × 27, 48 × 33, 50 × 30, 38 × 21, changing on
+  the fly.
+- `frame_rate`: fast source halved, slow source and `fe_cfg[1]` every frame, switched on
+  the fly.
+- `wide_1080_timing`, `wide_backpressure`: 1920 × 24 and 1920 × 20 with the 1080p line
+  timing, YCbCr 4:2:2 input (above).
+- `buffers_drop_release`: encoder holding all buffers, drops, release, slow encoder.
+- `mode_change_and_loss`: early vsync, short line, long first line, resolution switch
+  mid-frame and back, video reset mid-frame and right after the last pixel.
+- `axi_error_and_disable`: DECERR on one burst; `fe_enable` low / high between and inside
+  frames.
+- `unsupported`: AVI Y = 3 and a 1936-pixel-wide mode.
+
+One whole frame at 1920 × 1080 was not simulated (2.5 M pixel clocks per frame, several
+frames needed for the mode detector); 1920-wide frames of 20 to 30 lines and whole small
+frames were.
+
+**Found by the benches while building:** the row counter of `fe_frame` was not restarted
+at a frame's first pixel (second and later frames never ended); `fe_inwr` accepted a frame
+whose row count disagreed with its header; the model padded chroma rows from the padded
+4:4:4 picture while the writer repeats the last chroma row (the model was changed: that
+is now the definition); `fe_pack` counted an abort in the frame-start clock as an
+overflow. Found by the end-to-end runs: after a disturbed raster `rx_mode_detect` can
+report `interlaced` with otherwise equal values at two frames in a row (its vsync-position
+test fires once for the disturbance and once for the return), which set `fe_err[2]`;
+`fe_frame` now reports an unsupported mode only when it sees it at two judged frames in a
+row (three equal modes).
+
+**Broken variants** (`sim/fe/run.py --bugs`; parameter `BUG` of the RTL, 0 in every build):
+
+| BUG | fault | caught by |
+|---:|---|---|
+| 1 | `fe_csc`: no clamp at 255 | `csc` |
+| 2 | `fe_csc`: 4:2:2 odd pixels not interpolated | `csc` |
+| 3 | `fe_csc`: second matrix input one clock early | `csc` |
+| 4 | `fe_ds`: 2 × 2 mean rounds with + 1 | `ds`; `video` (`rgb_small`) |
+| 5 | `fe_ds`: no chroma row for an even last row | `ds` |
+| 6 | `fe_pack`: bytes of a luma beat reversed | `pack` |
+| 7 | `fe_pack`: a data entry lost to a full FIFO does not abort the frame | `video_ovf` |
+| 8 | `fe_afifo`: `full` without margin | `afifo` |
+| 9 | `fe_afifo`: no flush on the write-side reset | `afifo` |
+| 10 | `fe_inwr`: last row not repeated | `inwr`; `video` (`wide_backpressure`) |
+| 11 | `fe_inwr`: Cr at the wrong offset | `inwr`; `video` (`rgb_small`) |
+| 12 | `fe_inwr`: hand-off without waiting for the B responses | `inwr` |
+| 13 | `fe_inwr`: buffer of an abandoned frame not freed | `inwr` |
+| 14 | `fe_inwr`: no `frm_flags[0]` after a drop | `inwr` |
+| 15 | `fe_frame`: every frame of a 60 fps source | `frame`; `video` (`frame_rate`) |
+| 16 | `fe_frame`: line length not checked | `frame`; `video` (`mode_change_and_loss`) |
+| 17 | `fe_frame`: PTS taken at vsync | `frame` |
+| 18 | `fe_frame`: RGB default range ignores the VIC | `frame` |
+| 19 | `fe_inwr`: header tags of the two FIFOs not compared (`fe_err[3]`) | `inwr` (`fifo_desync`) |
+
+All 24 runs (19 faults, five of them also end to end) failed their bench as required on
+the final RTL (the eight `fe_inwr` runs after its last change, the other 16 in a full
+`--bugs` run with the other blocks' final RTL). BUG 7 had stopped being caught after the area pass:
+with the fault, the frames that lost an entry were still cut by the next frame start,
+because the 97 % stall lasted past their end; the short-stall phase of `video_ovf` now
+catches it (`fe_err` 10 instead of 2). BUG 17 now means "PTS one tick early".
+
+#### Area and depth (yosys only), final
+
+`rtl/fe/syn.sh` (`synth_xilinx -flatten -abc9`, each block alone, as `rtl/top/blk_syn.sh`),
+yosys 0.71. Depth = longest combinational path in cells (`ltp` after deleting flip-flops,
+RAMs and DSPs; LUT, CARRY4 and MUXF count one each). "First" is the first version (commit
+`a9aab49`), "area pass" commit `9e5d020`, "final" commit `506c105`. LUT
+counts LUT1-6 only; LUT-RAM is separate (flat: 9 RAM32M for the hand-off queue = 36 LUT
+sites, 31 SRL16E = 67 in all). Flat results vary by ~±10 LUT with unrelated small changes
+(ABC); per-block numbers are steadier.
+
+| block | LUT first → area pass → final | FF first → area pass → final | RAMB36 eq. | DSP | depth first → area pass → final |
+|---|---|---|---|---:|---|
+| `fe_frame` | 207 → 141 → 141 | 261 → 233 → 233 | 0 | 0 | 11 → 6 → 6 |
+| `fe_csc` | 223 → 110 → 110 | 249 → 376 → 376 | 0 → 0.5 | 9 | 7 → 7 → 7 |
+| `fe_ds` | 93 | 113 | 0.5 | 0 | 6 |
+| `fe_pack` | 301 → 102 → 106 | 382 → 194 → 196 | 0 | 0 | 5 → 5 → 5 |
+| `fe_afifo` (each of two) | 80 → 82 → 77 | 103 → 103 → 93 | 1.0 | 0 | 6 → 6 → 6 |
+| `fe_inwr` | 675 → 405 → 403 | 803 → 220 → 231 | 0 | 0 | 12 → 12 → 10 |
+| **`fe_video`, flat** | **1,729 → 1,106 → 1,116** | **2,117 → 1,445 → 1,438** | **2.5 → 3.0 → 3.0** | **9** | 12 → 12 → 10 |
+| A5 budget (colour converter + input-frame writer, with allowance) | ~860 | ~890 | 2.5 | 9 | |
+
+Depth per clock domain (final; the only combinational paths between blocks are `fe_pack`
+↔ FIFO write sides and FIFO read sides ↔ `fe_inwr`, measured by the wrappers in
+`syn.sh`):
+- pixel clock: `fe_frame` 6, `fe_csc` 7, `fe_ds` 6, `fe_dom_px` (`fe_pack` + both FIFO
+  write sides) 8.
+- FCLK0: `fe_dom_ps` (both FIFO read sides + `fe_inwr`) 9, flat `fe_video` 10 (was 12):
+  the longest path is `vpad` → last-copy compare (`c_rep == vpad / 2`) → step
+  multiplexer → 23-bit address adder (5 CARRY4) → register. The two 12-level paths of the
+  area pass are gone: `h_mbw - 1` → end-of-line compare (now MB counters count down and
+  the end-of-line flag is a register) and `16 · vpad` subtractions as carry chains (now
+  four small per-frame registers set at the frame open).
+- `frm_*` to the encoder half: one LUT-RAM read (RAM32M, address = the registered queue
+  read pointer) and no further logic in `fe_video`; `frm_valid` is one LUT (pointer
+  compare). Not registered again: one level, the consumer's logic comes after it.
+- Cell counts, not timing; no place and route was run.
+
+Steps after the area pass (per block; flat numbers by synthesis run):
+1. `fe_err[3]` restored as a header-tag check (`fe_pack` +4 LUT, +2 FF; `fe_inwr` +3
+   LUT, counted with step 2: 405 → 408 LUT, 220 → 214 FF, depth 12 → 10).
+2. MB column / row counters count down, end-of-line registered (in the 408 above).
+3. `fe_afifo` read side compares Gray pointers: 82 → 77 LUT, 103 → 93 FF each; flat
+   1,106 → 1,096 LUT (flat depth still 11 then, the `vpad` path).
+4. Last-row steps from four per-frame registers (+17 FF): `fe_inwr` 408 → 403 LUT, FCLK0
+   domain 10 → 9, flat depth 11 → 10; flat LUT 1,096 → 1,116 in that run (a table
+   version without registers gave 1,118 / depth 10, a 17-bit table version 1,128 / 9).
+   The flat increase is not in `fe_inwr`'s own count; it is ABC's mapping of the whole.
+- The DDR write rate is unchanged: `fe_inwr` alone needs 11,643 clocks for 1920 × 32
+  (3.03 clocks per 16 pixels; 11,644 before), and the drain table above is identical
+  before and after.
+- Not done (rated medium risk in `HANDOVER.md`, or a behaviour change): sharing one
+  address adder between the streams, the `fe_pack` header mux, DSP-register absorption in
+  `fe_csc`, the 4:2:2 interpolation in the DSP pre-adder, comparing fewer mode bits in
+  `fe_frame` (a blanking-only change, e.g. 1080p60 → 1080p50, would no longer count as a
+  mode change).
+
+#### Changes outside `rtl/fe/`, `sim/fe/`
+
+None by this task. Requested and done by the encoder half in `hdmi_audio` /
+`hdmi_rx_board`: the output `vid_avi[20:0]`; `pts_gray[32:0]` was already exported by its
+`CAPTURE = 2` work. `docs/frontend-interface.md` was updated by the orchestrator with
+`fe_err[3]` and the `fe_enable = 0` rule.
+
+#### For the encoder half / the top
+
+- Tie off on the HP port: AWSIZE = 3, AWBURST = INCR (01), AWLOCK = 0, AWID = WID = 0,
+  no read channels. AWPROT[1] must be 0 (secure), as for the audio ring.
+- VUI: `chroma_sample_loc_type_top_field = chroma_sample_loc_type_bottom_field = 1`.
+- Constraints: the two clocks are asynchronous; the crossings are the Gray pointers of
+  the two `fe_afifo`, `sync_bits` (`fe_cfg[1:0]`, `unsup`, the overflow toggle, the
+  stretched video reset) and `pts_sync`. `fe_cfg[1:0]` should only change with
+  `fe_enable` low or between frames (a change of `fe_cfg[0]` is treated like a format
+  change: one frame skipped, the next flagged).
+- A frame is handed over once the padding rows have drained: for 1080p about 7 line
+  times after its last active line with a stalling DDR port (bench `drain`, write rate
+  section), well inside the 45-line blanking.
+
+#### Not verified
+
+- Anything on hardware; place and route; timing (yosys cell depth only).
+- The S_AXI_HP port's acceptance rate for this burst pattern (above), and the DDR write
+  bandwidth together with the encoder's own traffic.
+- A whole 1920 × 1080 frame in simulation; pixel clocks other than 148.5 MHz end to end
+  (`fe_afifo` alone ran at 25 and 240 MHz).
+- `fe_video` behind the real `hdmi_rx_board` receive chain (TMDS decode, island decoder
+  delivering `vid_avi`): the bench drives the tap and `vid_avi` directly; only
+  `rx_mode_detect` and `pts90k` are the real modules.
+- Clock-domain crossings under real asynchronous timing (the simulation has ideal
+  clocks: no metastability, no skew between Gray bits).
+- The video reset while the pixel clock is stopped (the bench keeps the clock running).
+- BT.2020 and 4:2:0 input (flagged or treated as BT.709, not converted); deep colour
+  other than 4:2:2's 12 bits (the tap is 8 bits per channel).
+- Sources of 75 fps and more are halved like 60 fps ones (no 1/3, 1/4 rule).
+- yosys inferred the nine DSP48E1; that nextpnr-xilinx packs and routes them with these
+  register settings is the A5 assumption, untested here.
+
+### Encoder half: results (draft for 07-results.md)
+
+2026-12-12. Simulation and per-block synthesis only: nothing was placed, routed or run on
+the board. Interface: [docs/encoder-interface.md](../encoder-interface.md) (version 2),
+boundary to the video half: [docs/frontend-interface.md](../frontend-interface.md).
+
+#### What was built
+| Module | Clock | What |
+|---|---|---|
+| `rtl/enc/enc_top.v` | both | the encoder half: everything below around `h264_core` (default parameters, unchanged) |
+| `enc_regs.v`, `enc_regif.v` | FCLK0 | GP0 registers at 0x43C10000, frame slot to the video half (`frm_*` / `rel_*` / `fe_enable`), counters, FCLK0 side of the crossings; AXI slave with a two-clock read so the index RAM can sit behind it |
+| `enc_seq.v` | core | sequencer: IDR decision, `frame_num`, `idr_pic_id`, QP latch, ping-pong, index entry, errors, soft reset with AXI drain |
+| `enc_feeder.v` | core | MB-tiled input frame → `pix_*` (3 bursts of 16 beats per MB, two-beat buffer, abort drain) |
+| `enc_axird.v` | core | request/data → AXI3 read bursts (reference refill; also inside the feeder) |
+| `enc_axiwr.v` | core | request/data → AXI3 write bursts (reconstruction), strobe-less completion at a soft reset |
+| `enc_nalwr.v` | core | NAL words → DDR ring (cap_audio's burst scheme), flow control against RD_PTR, oversize-frame guard |
+| `enc_idxram.v` | both | index, 32 entries × 16 words, dual-clock RAMB18 |
+| `enc_cdc.v` | both | `enc_sync` (2 flops), `enc_cdc_bus` (hold + toggle handshake) |
+| `rtl/ps7/ps7_mode_a.v` | – | PS7 with GP0, HP0–3, IRQF2P[1:0]; GP0 split; audio capture engine as in `ps7_capture` |
+| `rtl/top/mode_a_top.v` | – | `hdmi_rx_board` (CAPTURE = 2) + `ps7_mode_a` + `fe_video` + `enc_top` |
+
+Decisions (implementation level):
+- **HP ports:** HP0 audio ring (FCLK0, as before); HP1 input-frame writes (FCLK0, video
+  half); HP2 on the core clock: NAL ring writes + reference refill reads; HP3 on the core
+  clock: reconstruction writes + input-frame reads. Each stream has a channel set of its
+  own, so there is no arbitration, no AXI ID routing, and a stalled stream cannot block
+  another one (in particular the NAL writer and the reconstruction writer do not share a
+  W channel: a core stalled on the ring could otherwise leave a reconstruction burst open
+  in front of the NAL data).
+- **DDR:** reference frames 0x0A800000 and 0x0AC00000 (4 MiB each), NAL ring 0x0B000000
+  (16 MiB), input frames 0x0E000000 + i × 4 MiB (i = 0–2). Registers IN_BASE, REF_BASE;
+  `sw/pump/netmem.h`, `sw/pump/README.md`.
+- **Crossings:** configuration registers are copied by the sequencer during the soft reset;
+  NEXT and RD_PTR through `enc_cdc_bus`; one frame at a time through a toggle handshake with
+  the fields held in FCLK0; index pointers in Gray code; WR_PTR and the counters updated in
+  FCLK0 at the frame acknowledge. No dual-clock FIFO in the data path (the AXI masters run
+  on the core clock).
+- **Soft reset:** the core is held in reset while the masters drain: read data discarded
+  until every issued burst has returned, an open reconstruction burst completed with
+  strobe-less beats, issued NAL bursts completed. A W beat that is already on the channel
+  is kept until it is taken (the core's reset waits for it).
+- **`fe_enable`** = (enable or a frame held by the encoder) and not resetting.
+- **`dropped` in the index entry** counts `drop_pulse` since the previous flagged frame was
+  taken, so a drop between a flagged frame's capture and its hand-over is counted on that
+  frame instead of the next flagged one; the sum over the entries is exact.
+- `hdmi_rx_board` gained `CAPTURE = 2` and `vid_avi` (fe1159d).
+
+#### Benches (`sim/enc/run.py`, cocotb + Icarus)
+| Bench | Tests | Covers |
+|---|---:|---|
+| `feeder` | 4 | tile bytes → pix beats, sof / eol, random pix_ready and AXI stalls, ≤ 6 bursts outstanding, aborts with frozen R channel (drain, next frame exact), read error |
+| `refstore` | 4 | reads of 1–64 beats with up to 4 requests open (data order, rd_last, burst split), writes, flush with reads outstanding and a half-sent write, error responses |
+| `nalwr`, `nalwr_bram` | 6 each | frames of 0–700 bytes through an 8 KiB ring (wraps), flow control with a late PS (nothing overwritten), frame larger than the ring, close without nal_last, AXI error per frame, stop / clr with frozen B |
+| `cdc` | 3 | `enc_cdc_bus` at three clock ratios: never a value the source did not have, in order, reaches the last value (RTL simulation: no metastability model) |
+| `enc_stub` | 9 | `enc_top` on a behavioural core stand-in with a sequencer model: every register (reset values, RW, RO, aliasing, burst → SLVERR), Start / per-frame / Stop / Reset sequences of the interface document, IDR causes, QP latch, frame_num wrap, watchdog abort → error entry → IDR, index full (32) → input drops and their accounting, ring full (STATUS[5]), 24 soft resets at random points (also with frozen AXI responses and a hung core), AXI error on each of the four channels, bad frame sizes, frame larger than the ring, buffer release in every path |
+| `enc_core` | 4 | `enc_top` with the real `h264_core`, see below |
+| `core_ref` | 1 | `h264_core` stand-alone on `enc_core`'s frames: the same NALs |
+| `pl` | 2 | real `fe_video` + `enc_top`: video on the tap → index, see below |
+
+The PS model in these benches (`sim/enc/enctb.py`) does what `sw/pump/venc_pl.c` does
+(start, enable with reset, get / pop / release, NEXT); the pump's C code itself was not run
+against the simulated registers.
+
+##### End to end with the real core (`enc_core`)
+`enc_top` with the real `h264_core` under Icarus; the bench writes source frames MB-tiled
+into the DDR model and hands them over as the video half does; the PS model reads the index
+and the ring. FCLK0 10 ns, core clock 13.954 ns, random stalls and latency on all four AXI
+channels. Reference: the model encoder of the core benches (`sim/h264/models`), which the
+stand-alone core is checked against in `sim/h264`. The model's motion search follows the
+core instance's parameters (`ODD_MV`, `ME_RING`, `ME_COARSE`, read from `dut.core` /
+`dut.enc.core` with `pseq.odd_of` / `pseq.coarse_of`, as `sim/h264/test_core.py` does;
+`test_enc_core.me_of`), with one coarse-search state per `Seq`, i.e. per core reset. A
+frame the core drops (e3) resets that state too (the one-cycle pipeline reset `prst` of
+h264_core.v resets p_s1 and its p_coarse.v: gmv, vote, probe counters): the model starts a
+new state there, and `core_ref` resets the stand-alone core before the frame after a drop
+(the dump marks it, `after_drop`).
+
+| Test | Frames | Result |
+|---|---|---|
+| `e1_ip_64x48` | 4 × 3 MBs, 9 frames, IDR every 6 (IDR, 5 P, IDR, 2 P), pan, QP 20–38 changing every frame through NEXT | every NAL from the ring == the model's, byte for byte (537–1,283 bytes; 143–181 cycles/MB); index fields right; reconstruction in the DDR reference frame == the model's; **ffmpeg decodes SPS/PPS + the 9 NALs (7,337 bytes) silently to the reconstruction read from DDR** |
+| `e2_qcif` | 176 × 144 (11 × 9 MBs), IDR + 2 P, moving object, QP 27, PTS above 2^32 | as above: 10,203 / 394 / 483 bytes, 86 and 89 of 99 MBs P_Skip, 123–130 cycles/MB; ffmpeg decode (11,105 bytes) == reconstruction |
+| `e3_stall_abort` | 4 × 3 MBs, WD_LIMIT 3000: IDR, P, P, then a P picture whose reference reads are held back | the core's watchdog drops the frame after 3,254 cycles; no entry while reads are outstanding; then an error entry (4 NAL bytes, IDX_INFO[2]), ABORTS = 1, the next frame an IDR, then P; six buffers released in order; ffmpeg decodes the 5 good frames to the reconstruction |
+| `e4_reset_queue` | 3 × 2 MBs: IDR, P; soft reset in the middle of the next P picture; Start; three frames queued at once, one more | AXI idle after the reset; after it IDR (idr_pic_id 0), P, P, P exact, back to back; both parts decode to the reconstruction |
+
+`core_ref`: `h264_core` alone (the `sim/h264/test_core.py` harness: pixel beats from the
+picture, `refmem.py` on the 4.2 channels; a reset before every sequence) on the same 23 frames
+(35 with `pl`'s): **every slice NAL is
+byte-identical to the one read from `enc_top`'s NAL ring.**
+
+Runs: `enc_core` 4/4 (two runs: e1 + e2, then e3 + e4 after a bench fix in e3: the bench
+held the reference reads for ever, so the entry, which waits for the open reads, never
+came; the RTL was not changed), `core_ref` 1/1.
+
+After the motion-search defaults (`ODD_MV = 1`, `ME_RING = 2`, `ME_COARSE = 1`, merge
+f73c389) the benches still compared against the model with the even search (`enc_core` 1/4,
+`core_ref` 0/1, `pl` p2 failing); with the model following the core's parameters (a8fa4b3,
+e104572):
+`enc_core` 4/4 (build/enc/fix4_enc_core.log), `pl` 2/2 (fix2_pl.log), `core_ref` 1/1 on
+both benches' 35 frames (fix4_core_ref.log), fast 32/32 (fix1_fast.log), broken 19/19
+(fix1_broken.log; fast and broken use none of the changed files). `pl` ran at a8fa4b3; e104572
+changes only the dropped-frame path, which `pl` does not use. The sizes above are from that run.
+
+**Frame size with the new defaults (e1 f1: 669 → 1,127 bytes at QP 26).** A property of the
+search pattern on this content, not a bug. The model encoder on e1's frames (bytes per
+frame; ffmpeg decodes each model stream to the model's reconstruction):
+
+| search | f0 (I) | f1 | f2 | f3 | f4–f6 | f7 | f8 | total |
+|---|---:|---:|---:|---:|---|---:|---:|---:|
+| even (old) | 866 | 669 | 387 | 1,122 | 552, 559, 578 | 1,058 | 537 | 6,328 |
+| odd c1c2 | 866 | 1,127 | 754 | 1,283 | 552, 558, 578 | 1,252 | 537 | 7,507 |
+| odd c1c2 + coarse (default, = RTL) | 866 | 1,127 | 754 | 1,283 | 552, 558, 578 | 1,058 | 537 | 7,313 |
+
+e1 pans by (2, −2) per frame, a pure diagonal of length 2. The even ring (step 2) contains
+(−2, 2); c1c2 (one pass over the four ±1 and four ±2 points on the axes) has no diagonal.
+In the first P picture after an IDR every candidate is (0, 0), so the true MV is out of
+reach: in f1 all 12 MBs go intra (MB (1, 1): best inter (−2, 0) at cost 181,742,
+intra cheaper), and no neighbour MV can carry it on. Coarse search adds nothing in f1 (no
+gmv after an IDR, and 12 MBs see only 12 probe positions of 2,145) and repairs f7 (gmv
+from f5). The same model with other motion: pan (2, 0) 4 × 3: all three equal (4,454
+bytes); pan (1, −1) 4 × 3: even 10,193, odd 6,887, odd + coarse 7,063; pan (2, −2) at
+11 × 9 MBs: 29,360 / 29,460 / 29,460 (+0.3 %; the larger picture propagates the MV);
+moving object 11 × 9: 14,877 / 14,935 / 14,935. So the +68 % is limited to a tiny picture
+with a diagonal step-2 pan, the case that c1c2 cannot reach. The RTL gives the model's bytes
+for all of these frames (enc_core e1), and ffmpeg decodes its stream to the reconstruction
+in DDR. Scripts: build/enc/bits/bits.py, bits2.py.
+
+##### Whole PL (`pl`)
+`sim/enc/test_pl.py`, top `sim/enc/tb/pl_tb.v`: the real `fe_video` (rtl/fe from a `git
+archive` snapshot of 15ff214, `ENC_FE_ROOT=build/enc/fe_head`) and the real `enc_top` with
+`h264_core`, wired as in `mode_a_top`. **Not in it: `hdmi_rx_board` and the PS7**: the bench
+drives `vid_tap`, `vid_avi` and the clocks directly (sim/fe's video source) and plays the
+PS on GP0 and the HP ports' DDR. 64 × 48 RGB frames (4 × 3 MBs), pixel clock 148.5 MHz,
+FCLK0 100 MHz, core clock 71.67 MHz, random AXI stalls. Each entry is checked against the
+handed-over frame (PTS, order), the tiles in DDR against sim/fe's conversion model, the NAL
+against the model encoder, the reference in DDR against the model's reconstruction, and the
+whole stream with ffmpeg; at the end FRAMES, DROP_IN, SIZE, ABORTS = AXI_ERR = 0, one
+release per handed-over frame, the AXI ports idle.
+
+| test | source frames | coded (source index, IDR, dropped before) | dropped | ffmpeg |
+|---|---:|---|---:|---|
+| `p1_rgb_dvi` (slow source) | 6 | 3, IDR; 4, P; 5, P | 0 | 3 frames, 1,826 bytes == reconstruction |
+| `p2_fast_source` | 14 | 3 IDR, 4–8 P, 9 IDR (period 6), 10 P, 13 IDR (dropped before = 2) | 2 (11, 12) | 9 frames, 6,879 bytes == reconstruction |
+
+Run `build/enc/pl9.log`: 2/2 pass (341 s wall), with the area changes below. Again 2/2
+with the new motion-search defaults (build/enc/fix2_pl.log, model following the core).
+- Source frames 0–2 are not handed over in either test (the first frames arrive while the
+  bench is still starting the encoder and the video half locks onto the timing); the bench
+  requires every frame from the first handed-over one (p1). Not investigated further.
+- p2: the encoder alone is faster than this source (≈ 30 µs per frame against 65 µs), so
+  the bench makes it wait: RING_SIZE = 4 KiB and the PS reads nothing until the video half
+  has dropped two frames. The core's bounded-liveness checkers (rtl/h264/sim) report the
+  long NAL stall that a full ring causes (their bounds assume no long output stall); p2
+  subtracts their counts from `sim_n_err`, every other checker must stay at 0.
+- Bench fixes on the way (no RTL change): the end of a run waited in `tb.get` for an entry
+  that never came when the source's front porch outlasted the last encode (pl3.log: timeout);
+  p2 as first written produced no drops.
+- The `0 ps: ... ERROR: ... is X or Z` lines at the start of every run with the real core
+  come from rtl/h264's checkers sampling before `rst` is driven; they are cleared by the
+  reset (`n_err` = 0) and do not count.
+
+##### Broken variants (`sim/enc/broken.py`)
+19 deliberately broken variants (`ifdef ENC_BUG_*` in rtl/enc), each must fail its bench;
+**all 19 are caught**:
+
+| Variant | Bench | Broken |
+|---|---|---|
+| FEED_EOL, FEED_SWAP, FEED_FLUSH | feeder | pix_eol on every MB; halves of a beat swapped; abort without draining the read bursts |
+| RD_LAST | refstore | rd_last on every burst |
+| WR_FLUSH, WR_STRB | refstore | flush leaves the open burst unfinished; flush beats written with full strobes |
+| NAL_SPACE, NAL_FDONE, NAL_128 | nalwr | no flow control against RD_PTR; f_done before the B responses; bursts crossing 128 bytes |
+| CDC_LOSE | cdc | a change during a transfer is lost |
+| SEQ_NOIDR, SEQ_FN, SEQ_PP, SEQ_QP | enc_stub | no IDR after a dropped frame; frame_num not 0 at an IDR; no ping-pong; QP taken at the previous frame's end |
+| RST_NODRAIN, IDX_FULL | enc_stub | soft reset not waiting for the AXI masters; index pushed when full |
+| REGS_POP, REL, FE_EN | enc_stub | IDX_POP on an empty index; no release of a frame that is not coded; fe_enable falling while the encoder holds a buffer |
+
+(FE_EN was missed in the first run: the bench looked at fe_enable one clock too early; the
+bench was fixed and the variant is caught.) Found by the benches in the real RTL while
+writing it: a W beat on the reconstruction channel changed its strobes when the flush
+began (now held until taken); `enc_cdc_bus` was cleared at the soft reset and then kept
+the reset QP (the clear was removed); the reset counter in `enc_seq` started from X.
+
+#### Synthesis (yosys `synth_xilinx -flatten -abc9`, `rtl/top/blk_syn.sh`, no P&R)
+| Block | LUT | FF | CARRY4 | LUT-RAM eq. | RAMB36 eq. | A5 sketch LUT / FF (+ allowance) |
+|---|---:|---:|---:|---:|---:|---|
+| `enc_feeder` (with its `enc_axird`) | 218 | 278 | 32 | 0 | 0 | 192 / 291 (+ 50) |
+| `enc_axird` (reference reads) | 91 | 89 | 16 | 0 | 0 | 164 / 246 (+ 56) for both |
+| `enc_axiwr` (reconstruction writes) | 102 | 88 | 19 | 0 | 0 | |
+| `enc_nalwr` | 371 (was 426) | 335 | 96 | 8 | 1.0 | 568 / 417 (+ 82), with the index RAM |
+| `enc_regs` | 468 (was 659) | 736 | 46 | 0 | 0 | 460 / 670 (+ 130) for both |
+| `enc_seq` | 278 (was 316) | 331 | 26 | 0 | 0 | |
+| **`enc_top`** (`h264_core` as a black box) | **1,513** (was 1,805) | **1,929** | 230 | 8 | **1.5** | 1,384 / 1,624 (+ 318) = 1,702; brief: ≈ 1,550 LUT, 1.5 RAMB36 |
+
+- BRAM as budgeted (NAL data FIFO 512 × 64 = 1 RAMB36, index 512 × 32 = 1 RAMB18).
+- Area pass (2026-12-13): yosys built a LUT per bit for registers with two synchronous
+  clears (the hard reset and the soft reset's clearing step, or a frame's open) plus a
+  load or an increment. Written with one clear signal each, the clear goes to the
+  flip-flops' R pin:
+
+  | step | enc_top LUT |
+  |---|---:|
+  | before | 1,805 |
+  | enc_regs: FRAMES, DROP_IN, ABORTS, AXI_ERR, WR_PTR, RD_PTR; enc_regif read data | 1,608 (−197) |
+  | enc_seq: WR_PTR | 1,578 (−30) |
+  | enc_nalwr: allocation count, frame start, frame length | 1,513 (−65; blk_syn.sh) |
+
+  Flip-flops, behaviour and the register interface are unchanged (fast benches 32/32,
+  broken variants 19/19, `enc_core`, `pl` 2/2 after it). Now 2 % below the ≈ 1,550 budget.
+  Tried and dropped: the read multiplexer as MUXF7 / MUXF8 trees (−31 LUT net of the
+  feed-through LUTs nextpnr would add, with primitives in the RTL), read-back of the RW
+  configuration registers from the index block RAM (removing those 7 sources from the
+  multiplexer saves only 49 LUT, less the write path). The read multiplexer is still the
+  largest part of `enc_regs` (≈ 340 LUT).
+- Whole top: `FE_ROOT=build/enc/fe_head STAGE=synth TOP=mode_a_top rtl/top/area.sh`
+  (yosys only, no nextpnr; rtl/h264 dbf8ce8, rtl/fe 15ff214 snapshot, rtl/enc 4e871c9;
+  812 s; `build/mode_a_top/synth.stat`, `top.json`). Synthesises without errors.
+
+  | yosys cells | `mode_a_top` (real halves) | A6 draft top `FE_STANDIN=1` (`build/mode_a_fe1`) |
+  |---|---:|---:|
+  | LUT1–6 | 34,725 | 34,446 |
+  | INV (separate cells) | 959 | 910 |
+  | flip-flops | 30,489 | 31,709 |
+  | CARRY4 | 3,681 | 3,574 |
+  | LUT-RAM / SRL, LUT eq. | 2,032 | 1,968 |
+  | RAMB36 eq. (RAMB36 + RAMB18 / 2) | 64.0 (61 + 6) | 63.5 (61 + 5) |
+  | DSP48E1 | 34 | 34 |
+  | MUXF7 / MUXF8 | 48 / 5 | 42 / 1 |
+
+  The two differ in rtl/h264 as well (A6: 74b7bb5), so the difference is not the front
+  end's alone. A6's LUT-position bound (40,316 upper with the stand-in) comes from nextpnr's
+  pack step, which was not run here (no nextpnr), so there is no position figure for the
+  real top. Yosys reports 64 "multiple conflicting drivers" warnings for
+  `b.aud.a.dec.ecc.i` (rtl/hdmi audio); the A6 synthesis has the same 64.
+- Logic depth (`rtl/enc/syn/depth.py` on the mapped netlist with flip-flops, block RAM and
+  the core as end points; LUT levels count LUTs and LUT-RAM reads, not MUXF / CARRY4):
+  FCLK0 (`aclk`) 10 LUT levels (index write pointer synchroniser -> Gray to binary ->
+  entries waiting -> read multiplexer -> read data), core clock 9 LUT levels (recon
+  writer burst counter -> clock enable); counting every cell as `ltp` does, the core clock's
+  longest is 20 cells (3 LUT + carry chain, `enc_nalwr`). Nothing above ~12 LUT levels, so
+  nothing was pipelined. Paths to `h264_core`'s inputs: at most 5 LUT levels.
+
+#### Not verified / open
+- Nothing on the board: S_AXI_HP2 / HP3 on a fabric clock, four HP ports at once,
+  IRQF2P[1], the AFI's behaviour with W beats leading AW and with strobe-less beats.
+- No timing: neither synthesis of the whole top nor P&R; no clock constraints written
+  (`rtl/top/pynq_z1_mode_a.xdc` lists the domains and crossings).
+- Metastability: the crossings are checked by construction and in RTL simulation only.
+- The hard reset (`rst`, from the MMCM lock) does not drain AXI; it is for configuration
+  time only. If only one of the two domains is hard-reset, a soft reset is needed.
+- 1080p-size frames were not simulated in `enc_top` (largest: 176 × 144); the feeder was
+  run at 120 MBs wide and 68 MBs high separately.
+- `hdmi_rx_board` in front of the tap is not in the whole-PL bench.
+- `rtl/enc/syn/h264_core_bb.v` is a copy of the core's port list and must follow it.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).

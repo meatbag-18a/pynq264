@@ -551,24 +551,21 @@ and `TMDS_33` at 742.5 MHz.
 | HDMI RX + align + EDID | 2–3k | 1–2 | 0 |
 | HDMI TX / repeater | 1k | 0 | 0 |
 | Data islands + audio | 2k | 2 | 0 |
-| Mode A: colour conversion + MB-tiled write to DDR (estimate from RTL sketches, 2026-12-12; was 1–2k / ~3 / 6–9) | ~0.9k | 2.5 | 9 |
+| Mode A: video half `fe_video` (colour conversion, 4:2:0, MB-tiled writer; yosys, 2026-12-13) | 1,116 | 3.0 | 9 |
 | Mode A: H.264 core as synthesised (yosys, after A1/A2; P&R pending) | ~27.5k + 1.7k LUT-RAM | ~56 | 25 |
 | Mode B: 4× JPEG-LS + tiler | 12–25k | 10–20 | 0–8 |
-| Mode A: MB feeder, reference-store and NAL AXI masters, NAL writer + index, encoder registers (same estimate) | ~1.6k | 1.5 | 0 |
+| Mode A: encoder half `enc_top` without the core (feeder, reference-store and NAL masters, index, registers, sequencer; yosys, 2026-12-13) | 1,513 | 1.5 | 0 |
 | DDR rings, index FIFOs, AXI, regs | 3–5k | 8–16 | 0 |
 | **Both modes together** | **~52–69k of 53k: does not fit → two bitstreams** | **~80–110 of 140** | **≤ 40** |
 
 - Mode A alone fits; its first P&R placed the core in ~60 % of the LUT
   sites (Phase 6b step 8, before the A1/A2 area pass). Mode B alone fits.
-- Mode A front end (the two estimate rows above): ~2,400 LUT, ~3,300 FF,
-  4 RAMB36-equivalents, 9 DSP48E1 in total, including an allowance of 562 LUT
-  for what the sketches leave out (1080 → 1088 padding, YCbCr 4:2:2 input,
-  abort and error paths). No such block exists yet; the figures stand until
-  the real blocks are synthesised (`docs/phases/07-results.md`, A5).
-- Mode A whole design, pack only (2026-12-12, capture + core + a front-end
-  stand-in of that size): at most 40,316 of 53,200 LUT positions (75.8 %),
-  31.7k flip-flops, 61 RAMB36 + 5 RAMB18, 34 DSP. Without the stand-in:
-  37,392 (70.3 %), which placed at 61.6 %.
+- Mode A front end, as built (2026-12-13): ~2,630 LUT, 9 DSP, 4.5 RAMB36
+  eq. for both halves (the A5 estimate was ~2,400 LUT, 4 RAMB36 eq., 9 DSP).
+- Mode A whole design, the real top `mode_a_top` (2026-12-13, pack only):
+  at most 41,054 of 53,200 LUT positions (77.2 %), at least 25,408; 30.7k
+  flip-flops, 61 RAMB36 + 6 RAMB18, 34 DSP. The draft top without a front
+  end (37,392, 70.3 %) placed at ~63 % and routed (07-results.md "cp15a").
 - Both modes together do not fit: two bitstreams (decision 2026-12-11).
   Mode B (JPEG-LS) is parked for now (user, 2026-12-11).
 - DDR bandwidth for mode A at 1080p30 is ~0.4 GB/s (MB-tiled reference

@@ -18,7 +18,7 @@ The design itself (and the decisions log) is in [PLAN.md](../../PLAN.md).
 | 5 | [Capture plumbing and MPEG-TS](05-capture-plumbing.md) | DDR rings, PS TS mux, UDP, control port, `mirrorctl` v1 (audio only) | 0, 4 | **exit met on the board** (2026-12-11: real HDMI audio recorded with `mirrorctl`) |
 | 6 | [hardh264 evaluation](06-hardh264-evaluation.md) | Quality/bitrate/resource numbers; **go/no-go for mode A** | 0 (parallel with 1–5) | **in progress** (interim results: intra-only) |
 | 6b | [hardh264 extensions](06b-hardh264-extensions.md) | Upstream bugs fixed (no deadlock), Intra 16×16, P frames (P_16x16/P_Skip, integer ME), one core for 1080p30 | 6 | **in progress** (steps 1–7 done; 8–9 done except P&R Fmax/LUT sites and the PLAN.md update; stress/formal/`repro.sh` open) |
-| 7 | [H.264 1080p30 on hardware](07-h264-1080p30.md) | Mode A: H.264 + lossless audio, CBR ≤ 240 Mb/s, `mirrorctl` copy/x265 | 3, 5, 6, 6b | in progress |
+| 7 | [H.264 1080p30 on hardware](07-h264-1080p30.md) | Mode A: H.264 + lossless audio, CBR ≤ 240 Mb/s, `mirrorctl` copy/x265 | 3, 5, 6, 6b | in progress (2026-12-13: the whole mode A PL design works in simulation, front end + core + PS side; place and route in progress, nothing on the board yet) |
 | 8 | [JPEG-LS mode](08-jpegls-mode.md) | Mode B: lossless / NEAR ≤ 2, FFV1/x265 recording | 3, 5, (7) | not started |
 | 9 | [H.264 quality improvements](09-h264-quality.md) | Phase 6's improvement list, re-measured | 6, 7 | not started |
 | 10 | [Polish](10-polish.md) | Robustness, full CLI, latency, docs | 7, 8 | not started |
