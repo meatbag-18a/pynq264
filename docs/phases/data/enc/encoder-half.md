@@ -3,7 +3,6 @@
 2026-12-12. Simulation and per-block synthesis only: nothing was placed, routed or run on
 the board. Interface: [docs/encoder-interface.md](../../../encoder-interface.md) (version 2),
 boundary to the video half: [docs/frontend-interface.md](../../../frontend-interface.md).
-Numbers marked TBD at the end of this file are filled in from the last runs.
 
 ## What was built
 | Module | Clock | What |
@@ -63,13 +62,50 @@ The PS model in these benches (`sim/enc/enctb.py`) does what `sw/pump/venc_pl.c`
 against the simulated registers.
 
 ### End to end with the real core (`enc_core`)
-TBD-CORE
+`enc_top` with the real `h264_core` under Icarus; the bench writes source frames MB-tiled
+into the DDR model and hands them over as the video half does; the PS model reads the index
+and the ring. FCLK0 10 ns, core clock 13.954 ns, random stalls and latency on all four AXI
+channels. Reference: the model encoder of the core benches (`sim/h264/models`), which the
+stand-alone core is checked against in `sim/h264`.
+
+| Test | Frames | Result |
+|---|---|---|
+| `e1_ip_64x48` | 4 × 3 MBs, 9 frames, IDR every 6 (IDR, 5 P, IDR, 2 P), pan, QP 20–38 changing every frame through NEXT | every NAL from the ring == the model's, byte for byte (387–1,122 bytes; 143–183 cycles/MB); index fields right; reconstruction in the DDR reference frame == the model's; **ffmpeg decodes SPS/PPS + the 9 NALs (6,352 bytes) silently to the reconstruction read from DDR** |
+| `e2_qcif` | 176 × 144 (11 × 9 MBs), IDR + 2 P, moving object, QP 27, PTS above 2^32 | as above: 10,203 / 394 / 483 bytes, 86 and 89 of 99 MBs P_Skip, 123–130 cycles/MB; ffmpeg decode (11,105 bytes) == reconstruction |
+| `e3_stall_abort` | 4 × 3 MBs, WD_LIMIT 3000: IDR, P, P, then a P picture whose reference reads are held back | the core's watchdog drops the frame after 3,242 cycles; no entry while reads are outstanding; then an error entry (4 NAL bytes, IDX_INFO[2]), ABORTS = 1, the next frame an IDR, then P; six buffers released in order; ffmpeg decodes the 5 good frames to the reconstruction |
+| `e4_reset_queue` | 3 × 2 MBs: IDR, P; soft reset in the middle of the next P picture; Start; three frames queued at once, one more | AXI idle after the reset; after it IDR (idr_pic_id 0), P, P, P exact, back to back; both parts decode to the reconstruction |
+
+`core_ref`: `h264_core` alone (the `sim/h264/test_core.py` harness: pixel beats from the
+picture, `refmem.py` on the 4.2 channels) on the same 23 frames: **every slice NAL is
+byte-identical to the one read from `enc_top`'s NAL ring.**
+
+Runs: `enc_core` 4/4 (two runs: e1 + e2, then e3 + e4 after a bench fix in e3: the bench
+held the reference reads for ever, so the entry, which waits for the open reads, never
+came; the RTL was not changed), `core_ref` 1/1.
 
 ### Whole PL (`pl`)
 TBD-PL
 
 ### Broken variants (`sim/enc/broken.py`)
-TBD-BUGS
+19 deliberately broken variants (`ifdef ENC_BUG_*` in rtl/enc), each must fail its bench;
+**all 19 are caught**:
+
+| Variant | Bench | Broken |
+|---|---|---|
+| FEED_EOL, FEED_SWAP, FEED_FLUSH | feeder | pix_eol on every MB; halves of a beat swapped; abort without draining the read bursts |
+| RD_LAST | refstore | rd_last on every burst |
+| WR_FLUSH, WR_STRB | refstore | flush leaves the open burst unfinished; flush beats written with full strobes |
+| NAL_SPACE, NAL_FDONE, NAL_128 | nalwr | no flow control against RD_PTR; f_done before the B responses; bursts crossing 128 bytes |
+| CDC_LOSE | cdc | a change during a transfer is lost |
+| SEQ_NOIDR, SEQ_FN, SEQ_PP, SEQ_QP | enc_stub | no IDR after a dropped frame; frame_num not 0 at an IDR; no ping-pong; QP taken at the previous frame's end |
+| RST_NODRAIN, IDX_FULL | enc_stub | soft reset not waiting for the AXI masters; index pushed when full |
+| REGS_POP, REL, FE_EN | enc_stub | IDX_POP on an empty index; no release of a frame that is not coded; fe_enable falling while the encoder holds a buffer |
+
+(FE_EN was missed in the first run: the bench looked at fe_enable one clock too early; the
+bench was fixed and the variant is caught.) Found by the benches in the real RTL while
+writing it: a W beat on the reconstruction channel changed its strobes when the flush
+began (now held until taken); `enc_cdc_bus` was cleared at the soft reset and then kept
+the reset QP (the clear was removed); the reset counter in `enc_seq` started from X.
 
 ## Synthesis (yosys `synth_xilinx -flatten -abc9`, `rtl/top/blk_syn.sh`, no P&R)
 | Block | LUT | FF | CARRY4 | LUT-RAM eq. | RAMB36 eq. | A5 sketch LUT / FF (+ allowance) |

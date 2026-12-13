@@ -28,6 +28,10 @@ HERE = Path(__file__).resolve().parent
 # benches' GP0 master, the core benches' models and h264hdr.py
 for p in ("sim/capture", "sim/h264", "sim/h264/models", "sim/hardh264"):
     sys.path.append(str(ROOT / p))
+# the video half for the bench `pl`: $ENC_FE_ROOT/rtl/fe and $ENC_FE_ROOT/sim/fe (default: the
+# working tree; e.g. a `git archive HEAD rtl/fe sim/fe` copy while rtl/fe is being edited)
+FE_ROOT = Path(os.environ.get("ENC_FE_ROOT", ROOT)).resolve()
+os.environ["ENC_FE_ROOT"] = str(FE_ROOT)
 BUILD_ROOT = ROOT / os.environ.get("ENC_BUILD_ROOT", "build/enc/cocotb")
 
 ENC = sorted(RTL.glob("enc_*.v")) + [ROOT / "rtl/ps7/cap_fifo.v"]
@@ -52,7 +56,7 @@ BENCHES = {
     # the core stand-alone on enc_core's frames (its dump): the same NALs
     "core_ref": ("h264_core", CORE, "test_core_ref", {}),
     # whole PL data path: the real video half (rtl/fe) in front of enc_top, video on the tap
-    "pl": ("pl_tb", ENC + CORE + sorted((ROOT / "rtl/fe").glob("fe_*.v"))
+    "pl": ("pl_tb", ENC + CORE + sorted((FE_ROOT / "rtl/fe").glob("fe_*.v"))
            + [ROOT / "rtl/hdmi" / n for n in ("sync_bits.v", "pts_sync.v", "rx_mode_detect.v", "pts90k.v")]
            + [HERE / "tb/pl_tb.v"], "test_pl", {}),
 }
@@ -69,7 +73,7 @@ def main(names):
         build.mkdir(parents=True, exist_ok=True)
         runner = get_runner("icarus")
         runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
-                     includes=[H, H / "sim", ROOT / "rtl/fe"], parameters=params, timescale=("1ps", "1ps"),
+                     includes=[H, H / "sim", FE_ROOT / "rtl/fe"], parameters=params, timescale=("1ps", "1ps"),
                      build_args=["-DSIM", "-g2012"] + defs)
         module = os.environ.get("BENCH_MODULE", module)
         results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build)

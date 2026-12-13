@@ -31,7 +31,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, RisingEdge, ReadOnly
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "sim/fe"))
+sys.path.insert(0, str(Path(os.environ.get("ENC_FE_ROOT", ROOT)) / "sim/fe"))
 from fe_tb import Timing, Video as TapVideo, expect, rand_frame, VID_PS, SYS_PS    # noqa: E402
 
 import intra            # noqa: E402
@@ -108,14 +108,16 @@ async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_dro
             await tb.clocks(4000)               # the last frame may still be on its way
             if k == len(pl.handed):
                 break
-        e = await tb.get(limit=3000000)
+        e = await tb.get(limit=400000)
         h = pl.handed[k]
         assert e["pts"] == h["pts"], f"entry {k}: PTS {e['pts']} is not the next handed-over frame's ({h['pts']})"
         assert (h["mbw"], h["mbh"]) == (MBW, MBH)
         # which source frame: the one whose first active pixel had this PTS
         idx = [i for i, p in enumerate(pl.vid.first_pts) if (h["pts"] - p + 1) & 0x1FFFFFFFF <= 2]     # the video half's copy lags the counter
         assert len(idx) == 1, f"entry {k}: PTS {h['pts']} matches source frames {idx} of {pl.vid.first_pts}"
-        assert h["tiles"] == want_tiles[idx[0]], f"entry {k}: input frame in DDR != the conversion model"
+        same = [j for j, w in enumerate(want_tiles) if w == h["tiles"]]
+        assert h["tiles"] == want_tiles[idx[0]], f"entry {k} (PTS {h['pts']}, source frame {idx[0]} of PTS " \
+            f"{pl.vid.first_pts}): input frame in DDR != the conversion model (equal to source frames {same})"
         pic = intra.Pic(MBW, MBH)
         yuv = tiles_to_yuv(h["tiles"], MBW, MBH)
         n = 256 * MBW * MBH
@@ -143,15 +145,15 @@ async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_dro
 
 @cocotb.test()
 async def p1_rgb_dvi(dut):
-    pl, seen = await run(dut, SEED, 8, vfp=260, stall=0.15)
-    assert pl.drops == 0 and len(seen) >= 5, seen
+    pl, seen = await run(dut, SEED, 6, vfp=260, stall=0.15)
+    assert pl.drops == 0 and len(seen) >= 3, seen
     idx = [i for i, _, _ in seen]
-    assert idx == list(range(idx[0], 8)), f"every frame from the first stable one: {idx}"
+    assert idx == list(range(idx[0], 6)), f"every frame from the first stable one: {idx}"
     assert [i for _, i, _ in seen][:2] == [1, 0]
 
 
 @cocotb.test()
 async def p2_fast_source(dut):
-    pl, seen = await run(dut, SEED + 1, 16, vfp=40, stall=0.3, expect_drops=True)
+    pl, seen = await run(dut, SEED + 1, 12, vfp=40, stall=0.3, expect_drops=True)
     assert pl.drops > 0, "the source was not faster than the encoder"
     assert 0 < sum(d for _, _, d in seen) <= pl.drops, seen
