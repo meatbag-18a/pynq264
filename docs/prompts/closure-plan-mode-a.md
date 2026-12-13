@@ -18,7 +18,30 @@ host nor any result that is still on it. Phase B is the host work; it starts
 only when the user says the host is free, and **step A1 must be done before
 any further host run** (user's rule).
 
-## Status, 2026-12-12 afternoon: read this first
+## Status, 2026-12-12 night: read this first
+
+- **`cp12dr` is back: the core alone routes.** The K65 placement routed to 0
+  overused wires with both routers: 70.01 MHz (box budget) and 69.16 MHz (default),
+  16 % below its post-placement 83.27 MHz and 2.3 % below the 71.67 MHz target, on
+  Run 4's netlist (no run-5 fixes, carry cuts or A4). Details: 07-results, "cp12dr".
+- **Out on the host: `cp15a` and `cp15b`** (`make_cp15.sh`): the combined design
+  after A4, without (`build/mode_a_fe0`) and with the front-end stand-in
+  (`build/mode_a_fe1`). Each places twice (beta 0.5 with `-o lut-density=0.65`, and
+  beta 0.5 alone) and routes the placements with the box-budget and default routers.
+  No capture region and the stock HeAP stop rule: both wait for the fork work.
+  One file comes back per package: `results-cp15a.tgz`, `results-cp15b.tgz`.
+- **Rule of thumb from cp12dr:** a routed clock is ~16 % below the post-placement
+  estimate, so `clk_core` needs ≥ ~86 MHz after placement.
+- **The real design is being built** (`rtl/fe/`, `rtl/enc/`, `rtl/top/mode_a_top.v`;
+  docs/frontend-interface.md); the package after `cp15` uses it instead of the
+  stand-in. Motion-search additions (odd MVs, coarse search, a row-order change
+  in `p_refwin` that saves LUTs) are on branches `todo/*`, to be merged once
+  cycle-neutral and verified.
+- Still in work in the fork: `-o heap-patience=N` and the region legalisation.
+
+The afternoon status below stays valid where this section says nothing else.
+
+## Status, 2026-12-12 afternoon
 
 `cp12d` and `cp14d` are back (07-results, sections "cp12d" and "cp14d"). This
 section wins over the midday status below and over the plan.

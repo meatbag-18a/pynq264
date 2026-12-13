@@ -1147,4 +1147,28 @@ gets no more work for now; 0.65 stays as one variant. Package `cp12dr`
 (`rtl/h264/eval/handoff/make_cp12dr.sh`) routes the K65 and K50 placements with the
 box-budget router (and K65 with the default router) in the reload flow.
 
+### cp12dr: the core alone routes (host, reload flow)
+
+Files: `build/handoff/results-cp12dr.tgz` (not in git). Run 4's core netlist, the K65
+and K50 placements of cp12d, fork 95024cd, `--freq 91`, no carry options.
+
+| job | placement | router | overused wires per iteration | result | `core.clk` |
+|---|---|---|---|---|---:|
+| A65 | K65 (83.27 MHz after placement) | default | 63,147 / 19,876 / 5,449 / 1,680 / 652 / 315 … 0 at iteration 35 | **routed**, 702 s | **69.16 MHz** |
+| E65 | K65 | `--router2-cong-mult 0.5 --router2-bb-budget` | 63,812 / 35,276 / 19,132 / 10,205 / 5,052 / 2,405 … 0 at iteration 30 | **routed**, 1,763 s | **70.01 MHz** |
+| E50 | K50 (79.59 MHz) | box budget | 69,973 / 45,987 / 32,228 / 23,957 (iteration 4) | no end line in `run.log`: not finished | – |
+
+- **First routed result of the core** (0 overused wires, `top.fasm` written), with both
+  routers. Run 4's own placement of the same netlist (legal wirelength 1.76M, HeAP
+  stopped at iteration 11) had a default-router floor of 14,302 and diverged; K65
+  (1.36M, 29 iterations) starts 12 % lower and converges. So the routing problem of
+  the core alone was the placement the HeAP stop rule left, not the router.
+- **Routing costs 16 % of the post-placement estimate**: 83.27 → 70.01 MHz (box
+  budget) and 69.16 MHz (default). The worst path is 4.72 ns logic and 9.57 ns
+  routing. Peak RSS 1.75–1.78 GB.
+- Against the 71.67 MHz target the routed core is 2.3 % short. This is Run 4's
+  netlist: it has none of the run-5 timing fixes, the carry cuts or the A4 fanout
+  copies.
+- The default router is faster here (12 min against 29) and ends 1.2 % slower.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
