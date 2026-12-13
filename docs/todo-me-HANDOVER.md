@@ -110,8 +110,8 @@ must be (re)run**; the 05cfc80 results show what to expect.
 | `p_s1` ODD=1 RING=2 with and without COARSE | NOT RUN | PASSED 3/3 each |
 | `p_s1` COARSE=1 CO_BUG=3 | caught | PASSED: caught (2 of 3 fail), also with ODD=1 RING=2 |
 | `p_s1` COARSE=1 CO_BUG=2, ME_BUG=7 | **not caught** (they change no record in `p_s1`'s sequences; `p_coarse` / `p_me` catch them). Wanted: a `p_coarse` BUG the `p_s1` bench catches, e.g. BUG 4 = probe x resets to −30 | `p_coarse` BUG=4 added (x wraps to −32 + step): caught by `p_coarse`, **not caught** by `p_s1` (COARSE=1, and ODD=1 RING=2 COARSE=1: 0 of 3 fail; the probe that differs never wins in the bench pictures). `p_s1` ODD=1 RING=2 COARSE=1 ME_BUG=7: **caught** (1 of 3 fail). `build/h264/coarse/log/b6.log` |
-| `core` default, ME_COARSE=1, ODD_MV=1 ME_RING=1 ME_COARSE=1 | PASSED 9/9 each | NOT RUN |
-| `core` ODD_MV=1 ME_RING=2 with and without ME_COARSE | NOT RUN | NOT RUN |
+| `core` default, ME_COARSE=1, ODD_MV=1 ME_RING=1 ME_COARSE=1 | PASSED 9/9 each | default PASSED 9/9 (`log/b5.log`); ME_COARSE=1 see b5.log |
+| `core` ODD_MV=1 ME_RING=2 with and without ME_COARSE | NOT RUN | PASSED 9/9 each |
 | regression 0/0 `--ab` master | PASSED 54/54 identical, 136.11 cycles/MB | NOT RUN |
 | regression ODD r1, coarse off, `--ab` the merge's build | PASSED 54/54 identical, 135.16 | NOT RUN |
 | regression 0/1 (even + coarse) | PASSED 54/54 conformant; 135.99 = −0.12 against 0/0 (per case −1.38 … +0.11) | NOT RUN |
