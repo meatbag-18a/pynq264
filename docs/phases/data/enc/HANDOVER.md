@@ -14,6 +14,32 @@ Results draft: [encoder-half.md](encoder-half.md). Interface: docs/encoder-inter
   mode_a_draft_top, mode_a_top. sim/hdmi 17/17, sim/capture 6/6 after the hdmi_rx_board edit.
 - Per-block yosys numbers: in encoder-half.md (`enc_top` 1,805 LUT / 1,932 FF / 1.5 RAMB36).
 
+## Session 2 (2026-12-13, in progress) -- read this first
+Verified:
+- `pl` p1_rgb_dvi PASSES (build/enc/pl4.log: 6 source frames, 3 coded = source 3 IDR, 4 P,
+  5 P, 0 dropped; ffmpeg decodes 3 frames 64x48 == reconstruction; 296 s wall). pl3.log had
+  timed out on a bench bug: after the last entry the loop waited in tb.get for an entry
+  that never came (the source's 260-line front porch outlasts the encode). Fixed in
+  sim/enc/test_pl.py (wait for an entry OR source done and all handed frames coded).
+- p2_fast_source FAILED in pl4 ("source was not faster": encoder ~30 us/frame < source 65 us,
+  0 drops). Bench changed: ring 4 KiB + PS delay 10000 aclk per entry, so the ring fills
+  and the video half must drop. Rerun RUNNING (working-tree rtl/enc, fe from snapshot):
+  log build/enc/pl5.log, verdict `grep -E 'TESTS=|source frames|Assert|rc=' build/enc/pl5.log`.
+- The `0 ps: ... ERROR: ... is X or Z` lines are rtl/h264/sim checkers sampling before
+  rst is driven (rst = X at the first edge); they clear n_err/error in reset. Harmless.
+- Area (build/enc/exp/syn1.sh TOP [override files], yosys only): counters, WR_PTR, RD_PTR
+  in enc_regs and WR_PTR in enc_seq rewritten with ONE synchronous clear each (maps onto
+  FDRE R instead of a LUT per bit); enc_regif s_rdata likewise. enc_regs 659 -> 466 LUT,
+  enc_top 1,805 -> 1,578 LUT (FF unchanged 1,929). Fast benches 32/32 after this
+  (build/enc/fast1.log). enc_core / broken / pl not yet rerun with it.
+- Logic depth tool: rtl/enc/syn/depth.py JSON [TOP] (per clock domain, LUT levels).
+  Baseline enc_top: aclk 10 LUT levels (sg.q -> wbin -> level -> read mux), clk 9.
+- Tried and rejected: MUXF7/F8 read mux (-31 LUT net, primitives), read-back of RW config
+  from BRAM (removing 7 sources from the read mux saves only 49 LUT).
+Next: pl p2 verdict; rerun enc_core + broken + pl with the area changes; budget 1,550
+(28 LUT to go: candidates ABORTS/AXI_ERR 16-bit (doc), nalwr space_ok, index mux);
+whole-top synth (step 3); fill TBD-PL; final report.
+
 ## Running when this was written
 Whole-PL bench `pl` (real fe_video from a HEAD snapshot + enc_top), started in the background:
 - log: `build/enc/pl3.log`; its last line is `rc=<exit status>` when it has finished

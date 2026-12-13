@@ -16,8 +16,8 @@ FCLK0 100 MHz, core clock 71.67 MHz, random AXI stalls:
 
 p1_rgb_dvi       DVI RGB full range, slow source: every frame from the first stable one is
                  coded (IDR + P ...), no drops.
-p2_fast_source   the source runs faster than the encoder: the video half drops frames (three
-                 buffers), DROP_IN counts them, the frame after a drop is an IDR and carries
+p2_fast_source   the source runs faster than the encoder can hand its frames on (a slow PS
+                 and a 4 KiB ring): the video half drops frames (three buffers), DROP_IN counts them, the frame after a drop is an IDR and carries
                  the count; the stream still decodes to the reconstruction.
 """
 import os
@@ -81,7 +81,8 @@ class Pl:
                 self.rel.append(v(d.rel_buf))
 
 
-async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_drops=False):
+async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_drops=False, ring_size=1 << 24,
+              ps_delay=0):
     pl = Pl(dut, seed)
     tb = pl.tb
     await pl.reset()
@@ -89,7 +90,7 @@ async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_dro
     pl.hp1.aw_stall = pl.hp1.w_stall = stall
     rng = np.random.default_rng(seed)
     t = Timing(W, H, vfp=vfp)
-    await tb.start(qp=qp, idr_interval=idr_interval)
+    await tb.start(qp=qp, idr_interval=idr_interval, ring_size=ring_size)
     assert v(dut.fe_enable) == 1
     frames = [rand_frame(rng, W, H, "ramp") for _ in range(n_frames)]
     want_tiles = expect(frames, 1, False)       # DVI RGB full range -> BT.709 full range
@@ -104,10 +105,22 @@ async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_dro
     seen = []
     k = 0
     while True:
-        if src_task.done() and k == len(pl.handed):
-            await tb.clocks(4000)               # the last frame may still be on its way
-            if k == len(pl.handed):
-                break
+        # wait for an entry; stop when the source has ended and every handed-over frame is coded
+        # (the source's last front porch can outlast the last frame's encode)
+        n, idle, done = 0, 0, False
+        while not (await tb.rd(IDX_ID)) & (1 << 31):
+            if src_task.done() and k == len(pl.handed):
+                idle += 1                       # the last frame may still be on its way
+                if idle > 200:
+                    done = True
+                    break
+            n += 1
+            assert n * 20 < 400000, f"no index entry ({k} of {len(pl.handed)} handed-over frames coded): " + tb.state()
+            await tb.clocks(20)
+        if done:
+            break
+        if ps_delay:                            # a slow PS: the ring fills, the encoder waits
+            await ClockCycles(dut.aclk, ps_delay)
         e = await tb.get(limit=400000)
         h = pl.handed[k]
         assert e["pts"] == h["pts"], f"entry {k}: PTS {e['pts']} is not the next handed-over frame's ({h['pts']})"
@@ -154,6 +167,9 @@ async def p1_rgb_dvi(dut):
 
 @cocotb.test()
 async def p2_fast_source(dut):
-    pl, seen = await run(dut, SEED + 1, 12, vfp=40, stall=0.3, expect_drops=True)
+    # the encoder alone is faster than this source (about 30 us per 64 x 48 frame against
+    # 65 us); a PS that takes 100 us per entry and a 4 KiB ring (about six frames) make it wait
+    pl, seen = await run(dut, SEED + 1, 12, vfp=40, stall=0.3, expect_drops=True, ring_size=4096,
+                         ps_delay=10000)
     assert pl.drops > 0, "the source was not faster than the encoder"
     assert 0 < sum(d for _, _, d in seen) <= pl.drops, seen

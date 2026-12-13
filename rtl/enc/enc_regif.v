@@ -87,7 +87,7 @@ module enc_regif #(
     always @(posedge aclk) begin
         if (!aresetn) begin
             arready <= 1'b0; rvalid <= 1'b0; rlast <= 1'b0; r_pend <= 1'b0;
-            rid <= 12'd0; s_rdata <= 32'd0; rresp <= OKAY;
+            rid <= 12'd0; rresp <= OKAY;
         end else begin
             arready <= !rvalid && !arready && !r_pend;
             if (ar_x) begin
@@ -98,7 +98,6 @@ module enc_regif #(
             end
             if (r_pend) begin
                 r_pend  <= 1'b0;
-                s_rdata <= r_bad ? 32'd0 : rdata;
                 rresp   <= r_bad ? SLVERR : OKAY;
                 rlast   <= 1'b1;
                 rvalid  <= 1'b1;
@@ -109,5 +108,9 @@ module enc_regif #(
             end
         end
     end
+    // read data: one synchronous clear (reset, or a bad burst), so it maps onto the reset pins
+    always @(posedge aclk)
+        if (!aresetn || (r_pend && r_bad)) s_rdata <= 32'd0;
+        else if (r_pend) s_rdata <= rdata;
 endmodule
 `default_nettype wire

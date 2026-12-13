@@ -183,9 +183,8 @@ module enc_regs #(
         if (!aresetn) begin
             en <= 1'b0; irq_en <= 1'b0; cache <= 4'b0011; prot <= 3'b000;
             ring_base <= RING_RST[31:12]; ring_size <= SIZE_RST; in_base_r <= IN_RST[31:12];
-            ref_base <= REF_RST[31:23]; rd_ptr <= 29'd0; qp <= 6'd26; force_req <= 1'b0;
+            ref_base <= REF_RST[31:23]; qp <= 6'd26; force_req <= 1'b0;
             idr_interval <= 16'd10; wd_limit <= 24'd0; fe_cfg <= 32'd1;
-            wr_ptr <= 32'd0; c_frames <= 32'd0; c_drop <= 32'd0; c_aborts <= 32'd0; c_axi <= 32'd0;
             rptr <= 6'd0; rs <= 2'd0; x_srst_req <= 1'b0; x_f_req <= 1'b0;
             slot_idle <= 1'b1; first_en <= 1'b1; pend_drop <= 8'd0; fe_enable <= 1'b0;
             f_flags <= 8'd0; x_f_buf <= 2'd0; x_f_pts <= 33'd0; x_f_mbw <= 8'd0; x_f_mbh <= 8'd0;
@@ -201,7 +200,6 @@ module enc_regs #(
 
             // ---- frame slot
             if (drop_pulse) begin
-                c_drop <= c_drop + 32'd1;
                 if (pend_drop != 8'hff) pend_drop <= pend_drop + 8'd1;
             end
             if (f_take) begin
@@ -224,12 +222,6 @@ module enc_regs #(
 `else
                 rel_valid <= 1'b1;
 `endif
-                if (x_ev_commit) begin
-                    wr_ptr   <= x_wr_ptr;
-                    c_frames <= c_frames + 32'd1;
-                    if (x_ev_err) c_aborts <= c_aborts + 32'd1;
-                    if (x_ev_axi) c_axi <= c_axi + 32'd1;
-                end
             end
 
             // ---- soft reset
@@ -237,8 +229,7 @@ module enc_regs #(
                 2'd1: if (srst_ack) begin
                     x_srst_req <= 1'b0;
                     rs <= 2'd2;
-                    rptr <= 6'd0; rd_ptr <= 29'd0; wr_ptr <= 32'd0;
-                    c_frames <= 32'd0; c_drop <= 32'd0; c_aborts <= 32'd0; c_axi <= 32'd0;
+                    rptr <= 6'd0;
                     slot_idle <= 1'b1; rel_valid <= 1'b0; pend_drop <= 8'd0;
                 end
                 2'd2: if (!srst_ack) rs <= 2'd0;
@@ -259,7 +250,7 @@ module enc_regs #(
                 end
                 6'h04: ring_base <= r_wdata[31:12];  // 0x10
                 6'h05: ring_size <= r_wdata;         // 0x14
-                6'h06: if (rs == 2'd0) rd_ptr <= r_wdata[31:3];    // 0x18
+                // 0x18 RD_PTR: below
                 6'h08: begin                         // 0x20 NEXT
                     qp <= r_wdata[5:0];
                     if (r_wdata[8] && force_req == force_done) force_req <= ~force_req;
@@ -272,6 +263,25 @@ module enc_regs #(
                 default: ;
             endcase
         end
+    end
+
+    // ---- pointers and counters: one synchronous clear (hard reset or the soft reset's
+    // clearing step) each, so that it maps onto the flip-flops' reset pins
+    wire c_clr  = !aresetn || (rs == 2'd1 && srst_ack);
+    wire commit = f_fin && x_ev_commit;
+    always @(posedge aclk) begin
+        if (c_clr) rd_ptr <= 29'd0;
+        else if (r_wr && r_waddr == 6'h06 && rs == 2'd0) rd_ptr <= r_wdata[31:3];
+        if (c_clr) wr_ptr <= 32'd0;
+        else if (commit) wr_ptr <= x_wr_ptr;
+        if (c_clr) c_frames <= 32'd0;
+        else if (commit) c_frames <= c_frames + 32'd1;
+        if (c_clr) c_aborts <= 32'd0;
+        else if (commit && x_ev_err) c_aborts <= c_aborts + 32'd1;
+        if (c_clr) c_axi <= 32'd0;
+        else if (commit && x_ev_axi) c_axi <= c_axi + 32'd1;
+        if (c_clr) c_drop <= 32'd0;
+        else if (drop_pulse) c_drop <= c_drop + 32'd1;
     end
 
     // ---------------------------------------------------------------- reads

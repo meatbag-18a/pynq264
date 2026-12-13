@@ -164,7 +164,7 @@ module enc_seq (
         rc       <= (rst || st != S_RST) ? 4'd0 : rc != 4'd15 ? rc + 4'd1 : rc;
         if (rst) begin
             st <= S_RST; cnt <= 4'd0; srst_ack <= 1'b0; f_ack <= 1'b0; busy_lvl <= 1'b0;
-            axi_sticky <= 1'b0; force_done <= 1'b0; wptr <= 6'd0; wr_ptr <= 32'd0;
+            axi_sticky <= 1'b0; force_done <= 1'b0; wptr <= 6'd0;
             ev_commit <= 1'b0; ev_err <= 1'b0; ev_axi <= 1'b0; ackp <= 1'b0;
         end else begin
             if (fd_err || rr_err || rw_err) begin
@@ -191,7 +191,6 @@ module enc_seq (
                     idr_int   <= x_idr_interval;
                     wd_limit  <= x_wd_limit;
                     wptr      <= 6'd0;
-                    wr_ptr    <= 32'd0;
                     first <= 1'b1; need_idr <= 1'b0; pp <= 1'b0;
                     since <= 16'd0; idr_cnt <= 16'd0; fn_prev <= 4'd0;
                     axi_sticky <= 1'b0;
@@ -302,7 +301,6 @@ module enc_seq (
                         idr_cnt <= idr_cnt + 16'd1;
                     end else if (since != 16'hffff)
                         since <= since + 16'd1;
-                    wr_ptr    <= nw_alloc;
 `ifdef ENC_BUG_SEQ_QP
                     qp        <= qp_next;       // broken variant: QP taken at the previous frame's end
 `endif
@@ -328,5 +326,9 @@ module enc_seq (
             endcase
         end
     end
+    // WR_PTR: one synchronous clear (hard reset or S_CLR), so it maps onto the reset pins
+    always @(posedge clk)
+        if (rst || st == S_CLR) wr_ptr <= 32'd0;
+        else if (st == S_ACK) wr_ptr <= nw_alloc;
 endmodule
 `default_nettype wire
