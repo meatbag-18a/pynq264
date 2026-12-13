@@ -4,7 +4,9 @@ and back-pressure) on the frames that the bench `enc_core` put through enc_top, 
 its dump ($ENC_DUMP, default build/enc/enc_core_dump.pkl; run enc_core first). Every slice
 NAL must be byte-identical to the one enc_top's NAL ring held. The core is reset before
 every sequence, as enc_top's core is (hard or soft reset, then Start): with ME_COARSE = 1 the
-coarse-search state (global MV, probe counters) lives from the reset on.
+coarse-search state (global MV, probe counters) lives from the reset on. A frame that
+enc_top's core dropped is not in the dump, but the drop reset the core's pipeline and with
+it that state (prst): the core is reset before the frame after a drop (after_drop) too.
 """
 import os
 import pickle
@@ -22,6 +24,14 @@ ROOT = Path(__file__).resolve().parents[2]
 DUMP = Path(os.environ.get("ENC_DUMP", ROOT / "build/enc/enc_core_dump.pkl"))
 
 
+async def core_reset(dut):
+    dut.rst.value = 1
+    for _ in range(4):
+        await FallingEdge(dut.clk)
+    dut.rst.value = 0
+    await FallingEdge(dut.clk)
+
+
 @cocotb.test()
 async def c1_same_nals(dut):
     dump = pickle.loads(DUMP.read_bytes())
@@ -31,14 +41,12 @@ async def c1_same_nals(dut):
     await b.reset()
     total = 0
     for name, frames in sorted(dump.items()):
-        dut.rst.value = 1
-        for _ in range(4):
-            await FallingEdge(dut.clk)
-        dut.rst.value = 0
-        await FallingEdge(dut.clk)
+        await core_reset(dut)
         mbw, mbh = frames[0]["mbw"], frames[0]["mbh"]
         am = refstore.AddrMap(mbw, mbh, base=0x1000)
         for i, d in enumerate(frames):
+            if d.get("after_drop"):
+                await core_reset(dut)
             n = 256 * mbw * mbh
             src = intra.Pic(mbw, mbh, list(d["src"][:n]), list(d["src"][n:n + n // 4]), list(d["src"][n + n // 4:]))
             f = PSeqFrame(mbw, mbh, d["qp"], src, bool(d["idr"]), d["fn"], d["id"] if d["idr"] else 0,

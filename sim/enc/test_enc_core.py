@@ -93,21 +93,21 @@ class Seq:
         self.first, self.need_idr, self.since, self.idrs, self.fn, self.pp = True, False, 0, 0, 0, 0
         self.ref = None
         self.frames = []
+        self.dropped = False            # the last frame was dropped (the core's coarse state was reset)
 
     def encode(self, src, qp, aborted=False):
         mbw, mbh = self.mbw, self.mbh
         idr = self.first or self.need_idr or (self.idr_interval and self.since >= self.idr_interval)
         fn = 0 if idr else (self.fn + 1) & 15
         f = dict(mbw=mbw, mbh=mbh, qp=qp, idr=int(idr), fn=fn, id=self.idrs, src=src.yuv(),
-                 rec_base=REF0 + STRIDE * self.pp, ref_base=REF0 + STRIDE * (1 - self.pp), aborted=aborted)
-        coarse = getattr(self.colmv, "coarse", None)
-        if aborted and not idr and coarse is not None:
-            # the core started this P picture and dropped it: its coarse state (p_coarse.v)
-            # takes the picture's MV vote as gmv at the next frm_start. The benches drop a
-            # picture by holding all its reference reads, so no MB finishes: an empty vote
-            # (gmv invalid) and no probe step.
-            coarse.start_p(src, self.ref, self.p)
-            coarse.end_p(self.p)
+                 rec_base=REF0 + STRIDE * self.pp, ref_base=REF0 + STRIDE * (1 - self.pp), aborted=aborted,
+                 after_drop=self.dropped)
+        self.dropped = aborted
+        if aborted and getattr(self.colmv, "coarse", None) is not None:
+            # the core drops a frame with a one-cycle pipeline reset (prst in h264_core.v),
+            # which also resets p_s1's coarse-search state (p_coarse.v: gmv, vote, probe
+            # counters): the model starts a new one
+            self.colmv.coarse = me.CoarseState()
         if not aborted:
             fp = bs.FrameParams(mbw, mbh, "I" if idr else "P", idr, fn, self.idrs if idr else 0, qp)
             if idr:
@@ -172,7 +172,8 @@ def ffmpeg_check(dut, frames, name):
             f"{name}: frame {i}: ffmpeg decode != reconstruction"
     dut._log.info("%s: ffmpeg decodes %d frames %dx%d (%d bytes) == the reconstruction in DDR", name, len(frames),
                   W, H, len(data))
-    dump[name] = [{k: f[k] for k in ("mbw", "mbh", "qp", "idr", "fn", "id", "src", "nal")} for f in frames]
+    dump[name] = [{k: f[k] for k in ("mbw", "mbh", "qp", "idr", "fn", "id", "src", "nal", "after_drop")}
+                  for f in frames]
     DUMP.parent.mkdir(parents=True, exist_ok=True)
     old = pickle.loads(DUMP.read_bytes()) if DUMP.exists() else {}      # other tests' sequences stay
     old.update(dump)
