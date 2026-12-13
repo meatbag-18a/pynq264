@@ -214,8 +214,7 @@ All 23 runs (18 faults, five of them also end to end) failed their bench as requ
 ## Area (yosys only)
 
 `rtl/fe/syn.sh` (`synth_xilinx -flatten -abc9`, each block alone, as `rtl/top/blk_syn.sh`),
-yosys 0.71. Depth = longest combinational path in cells (LUT, CARRY4, MUXF each count one)
-after removing flip-flops, RAMs and DSPs.
+yosys 0.71.
 
 | block | LUT | FF | LUT-RAM / SRL eq. | CARRY4 | RAMB36 eq. | DSP48E1 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -250,7 +249,24 @@ after removing flip-flops, RAMs and DSPs.
   buffer's RAMB36 pair or loaded serially. My estimate is that these recover 250–350 LUT;
   not measured.
 
-DEPTH_SECTION
+**Cell depth: not measured.** The first run used `ltp -noff`, which does not know the
+Xilinx flip-flop cells and walked through them (it reported 21 to 525 "cells": not a
+depth). `rtl/fe/syn.sh` now removes flip-flops, RAMs and DSPs before `ltp`; that rerun
+(`flock build/todo_heavy.lock rtl/fe/syn.sh`, output `build/fe/syn.out`) was still waiting
+for the heavy-job lock when this was written. What the design does for the two targets
+(148.5 MHz pixel clock, 100 MHz FCLK0), by construction and unmeasured:
+- pixel domain: tap registered twice; mode / format / period comparisons registered ahead
+  of use; the matrix entirely in DSP registers (A/B, M, P) with one more register before
+  the clamp; line-buffer read and write registered; FIFO `full` registered. Longest
+  expected paths: `fe_frame`'s capture decision at the first pixel (13-bit line and
+  12-bit row comparisons into the stream flags) and `fe_pack`'s push (entry kind and
+  both `full` flags into the FIFO write pointer and the next `full`).
+- FCLK0: the FIFO heads fall through, so `fe_inwr`'s pop is combinational from head
+  valid / kind through the frame state back into the FIFO read enable; AWREADY / WREADY
+  enter the issue decision combinationally (that is what allows a burst every clock);
+  32-bit address adders are registered on both sides. If FCLK0 misses, the first step is
+  a registered issue decision (costs one clock per burst; the measured 3.0 clocks per
+  16 pixels leave room).
 
 ## Changes outside `rtl/fe/`, `sim/fe/`
 
