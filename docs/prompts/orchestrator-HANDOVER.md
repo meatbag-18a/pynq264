@@ -136,9 +136,19 @@ delete or force-push branches.
   by `video_ovf`**: it is investigating. It is also restoring an
   `fe_err[3]` header-tag check and fixing FCLK0 depth in a scratch copy
   (`build/fe/wip2`), and running the drain-vs-blanking bench.
-- **Encoder-half agent**: no status since it started; its last known
-  state is the previous agent's pause at `6f36b25` plus whatever it has
-  committed since (check `git log -- rtl/enc sim/enc docs/phases/data/enc`).
+- **Encoder-half agent**: commit `f5e9465` (09:13). **The whole-PL bench's
+  first test (`p1`) passes** after a fix to the bench's end-of-run
+  handling. `enc_top` is down from 1,805 to 1,578 LUT (counters with one
+  synchronised clear); fast benches 32/32. Running in the background: the
+  second whole-PL test (`p2`, log `build/enc/pl5.log`). Next: rerun
+  `enc_core`, the broken variants and `pl` with the area change, the last
+  ~28 LUT, whole-top synthesis.
+
+**In-flight background jobs at hand-over** (they may or may not survive
+the end of the session; check `ps` and the logs before starting them
+again): the motion agent's `heavy.sh` batch and `b5.sh` core benches
+(in `build/wt_todo_me/build/h264/coarse/`), the encoder half's `pl` test
+`p2`, the video half's end-to-end run and drain-vs-blanking bench.
 
 ## 3. What was learned (the short version; details in the docs)
 
