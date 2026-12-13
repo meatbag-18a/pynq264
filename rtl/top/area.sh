@@ -18,6 +18,10 @@
 #                                    Default 1 (0 = the netlist before A5)
 #   OUT=<dir>                        default build/mode_a_draft (use one directory per variant, e.g.
 #                                    OUT=build/mode_a_fe1 FE_STANDIN=1)
+#   TOP=mode_a_top                   the real mode A top (mode_a_top.v: hdmi_rx_board + fe_video +
+#                                    enc_top + ps7_mode_a; rtl/fe and rtl/enc from the working tree)
+#                                    instead of the draft; FE_STANDIN / STATUS_GP0 do not apply; default
+#                                    OUT=build/mode_a_top. Default TOP=mode_a_draft_top
 # Needs `source pynq/env.sh` and build/chipdb/chipdb-xc7z020clg400-1.bin (rtl/h264/eval/pnr.sh).
 # Everything runs under nice -n 19; one nextpnr at a time; each heavy step waits for 1.5 GB of
 # MemAvailable (yosys peaks at ~1.3 GB, nextpnr pack ~1 GB, lut_sites.py ~1.5 GB).
@@ -26,7 +30,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 R=$PWD
-B=${OUT:-build/mode_a_draft}
+TOP=${TOP:-mode_a_draft_top}
+if [[ $TOP == mode_a_top ]]; then B=${OUT:-build/mode_a_top}; else B=${OUT:-build/mode_a_draft}; fi
 DB=$R/build/chipdb/chipdb-xc7z020clg400-1.bin
 mkdir -p "$B"
 
@@ -57,26 +62,39 @@ if [[ ${STAGE:-all} != pack ]]; then
 	cp rtl/hdmi/*.hex "$B/"	# $readmemh paths are relative to yosys' cwd
 	FE=${FE_STANDIN:-0}; SG=${STATUS_GP0:-1}
 	# hierarchy -chparam fixes the top's parameters (and renames nothing: -top is the base name)
+	if [[ $TOP == mode_a_top ]]; then
+		TF=""
+		for f in rtl/fe/*.v rtl/enc/*.v rtl/top/mode_a_top.v; do TF="$TF $R/$f"; done
+		HIER="hierarchy -top mode_a_top"
+		FE=-; SG=1
+	else
+		TF="$R/rtl/top/fe_standin.v $R/rtl/top/mode_a_draft_top.v"
+		HIER="hierarchy -top mode_a_draft_top -chparam FE_STANDIN $FE -chparam STATUS_GP0 $SG"
+	fi
 	cat >"$B/synth.ys" <<EOT
 read_verilog -sv -I$R/rtl/hdmi $CF
 read_verilog -I$H $HF
-read_verilog -sv $R/rtl/top/fe_standin.v $R/rtl/top/mode_a_draft_top.v
-hierarchy -top mode_a_draft_top -chparam FE_STANDIN $FE -chparam STATUS_GP0 $SG
+read_verilog -sv -I$R/rtl/fe $TF
+$HIER
 delete t:\$assert
-synth_xilinx -flatten -abc9 -arch xc7 -top mode_a_draft_top
+synth_xilinx -flatten -abc9 -arch xc7 -top $TOP
 check
 tee -o synth.stat stat
 write_json top.json
 EOT
-	echo "rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG" >"$B/synth.rev"
+	echo "$TOP, rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG" >"$B/synth.rev"
 	wait_mem
 	t0=$(date +%s)
 	(cd "$B" && nice -n 19 yosys -q -l synth.log -s synth.ys)
-	echo "$(date -Is) synth (rtl/h264 $REV, FE_STANDIN=$FE STATUS_GP0=$SG): wall $(($(date +%s) - t0)) s" | tee -a "$B/runs.txt"
+	echo "$(date -Is) synth ($TOP, rtl/h264 $REV, FE_STANDIN=$FE STATUS_GP0=$SG): wall $(($(date +%s) - t0)) s" | tee -a "$B/runs.txt"
 fi
 [[ ${STAGE:-all} == synth ]] && exit 0
 
-cat constraints/pynq_z1_hdmi.xdc rtl/top/pynq_z1_mode_a_draft.xdc >"$B/top.xdc"
+if [[ $TOP == mode_a_top ]]; then
+	cat constraints/pynq_z1_hdmi.xdc rtl/top/pynq_z1_mode_a.xdc >"$B/top.xdc"
+else
+	cat constraints/pynq_z1_hdmi.xdc rtl/top/pynq_z1_mode_a_draft.xdc >"$B/top.xdc"
+fi
 VARIANTS=${VARIANTS:-"orig=pynq/opt/bin/nextpnr-himbaechel.orig new=pynq/opt/bin/nextpnr-himbaechel fit=pynq/opt/bin/nextpnr-himbaechel:-o carry-di-bypass=fit"}
 # split on the spaces between variants only: "name=bin:args" may hold spaces in args
 IFS=$'\n' read -r -d '' -a VS < <(sed -E 's/ ([A-Za-z0-9_]+=)/\n\1/g' <<<"$VARIANTS" && printf '\0')

@@ -1,5 +1,18 @@
 # rtl/top
 
+- `mode_a_top.v`: **the mode A top** (functional integration, simulated, not timing-closed,
+  not on the board): `hdmi_rx_board` (`DEBUG=0`, `STATUS_GP0=1`, `MSYS_CORE=1`,
+  `CAPTURE=2`: the PS7 and the capture engine outside) + `ps7_mode_a` (rtl/ps7: PS7 with
+  M_AXI_GP0, S_AXI_HP0-3, IRQF2P[1:0]; GP0 split; audio capture engine) + `fe_video`
+  (rtl/fe: tap -> YCbCr 4:2:0 -> MB-tiled input frames in DDR) + `enc_top` (rtl/enc:
+  `h264_core`, feeder, reference store, NAL ring, registers at 0x43C10000). Boundary
+  between the two halves: docs/frontend-interface.md; registers, HP ports and DDR map:
+  docs/encoder-interface.md. `pynq_z1_mode_a.xdc`: no pin beyond
+  `constraints/pynq_z1_hdmi.xdc`. Benches: `sim/enc/run.py` (`pl`: the two halves together,
+  video on the tap -> NAL ring), `sim/fe/run.py`. Synthesis and pack (not run yet):
+
+      source pynq/env.sh && TOP=mode_a_top rtl/top/area.sh
+
 - `mode_a_draft_top.v`: hdmi_capture_top's `hdmi_rx_board` with `DEBUG=0` (no
   JTAG status, statistics or Gate A; docs/capture-interface.md) plus the mode A
   core `h264_core` on 71.67 MHz from the board's `msys` MMCM (`MSYS_CORE=1`:
@@ -18,8 +31,10 @@
   and the core's ports; plus an allowance filler (`PAD`). Sketches with the size and
   shape of the real blocks, not functional and not verified against anything:
   docs/phases/07-results.md "A5". Smoke bench: `sim/top/run.py`.
-- `blk_syn.sh TOP TAG ["chparam args"]`: per-block yosys cell counts (no nextpnr) of
-  the stand-in's modules and of the status path, e.g. `rtl/top/blk_syn.sh fe_standin fe`.
+- `blk_syn.sh TOP TAG ["chparam args"]`: per-block yosys cell counts (no nextpnr)
+  of the stand-in's modules, the status path and the encoder half's blocks, e.g.
+  `rtl/top/blk_syn.sh fe_standin fe`, `rtl/top/blk_syn.sh enc_top enc_top` (`h264_core` as a
+  black box: `rtl/enc/syn/h264_core_bb.v`, a copy of its port list).
 - Rerun the area measurement (synth + nextpnr `--pack-only` with the `.orig`,
   fork and fork `carry-di-bypass=fit` binaries; results in
   `build/mode_a_draft/summary.txt`, figures in docs/phases/07-results.md):

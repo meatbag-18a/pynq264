@@ -4,8 +4,11 @@
 #   rtl/top/blk_syn.sh TOP TAG ["chparam args"] [extra yosys commands before synth]
 #   e.g. rtl/top/blk_syn.sh fe_standin fe
 #        rtl/top/blk_syn.sh cap_audio cap_st "-set EXT_ST 1 -set STATS 0"
-# Reads rtl/top/fe_standin.v, rtl/ps7 (without the PS7 wrappers' tops) and the rtl/hdmi
-# helpers. Output: build/top_blk/TAG.{stat,log,json}; prints LUT / FF / LUT-RAM / RAMB / DSP.
+#        rtl/top/blk_syn.sh enc_top enc_top      (the encoder half, h264_core as a black box;
+#                                                  also enc_regs, enc_seq, enc_feeder, enc_axird,
+#                                                  enc_axiwr, enc_nalwr)
+# Reads rtl/top/fe_standin.v, rtl/ps7 (without the PS7 wrappers' tops), the rtl/hdmi helpers
+# and rtl/enc (with a black box for h264_core). Output: build/top_blk/TAG.{stat,log,json}; prints LUT / FF / LUT-RAM / RAMB / DSP.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 R=$PWD
@@ -14,7 +17,8 @@ mkdir -p "$O"
 TOP=$1; TAG=$2; CHP=${3:-}; PRE=${4:-}
 F="$R/rtl/top/fe_standin.v $R/rtl/ps7/cap_fifo.v $R/rtl/ps7/gp0_split.v $R/rtl/ps7/axi_regif.v
    $R/rtl/ps7/cap_audio.v $R/rtl/hdmi/sync_bits.v $R/rtl/hdmi/cdc_hold.v $R/rtl/hdmi/hdmi_gp0_status.v
-   $R/rtl/hdmi/tools/area/gp0_status_cost.v"
+   $R/rtl/hdmi/tools/area/gp0_status_cost.v
+   $(ls $R/rtl/enc/enc_*.v) $R/rtl/enc/syn/h264_core_bb.v"
 cat >"$O/$TAG.ys" <<EOT
 read_verilog -lib -specify +/xilinx/cells_sim.v
 read_verilog -sv $(echo $F)
