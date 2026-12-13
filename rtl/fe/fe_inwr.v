@@ -150,8 +150,19 @@ module fe_inwr #(
 	wire        l_last_copy = !l_lr || BUG == 10 || l_rep == h_vpad;
 	wire        c_last_copy = !c_lr || BUG == 10 || c_rep == vp2;
 	// address steps (sign-extended): to the next burst of the stream
-	wire [8:0]  l_back = 9'd384 - {1'b0, h_vpad, 4'd0};          // 384 - 16 vpad
-	wire [8:0]  c_back = 9'd320 - {3'd0, vp2, 3'd0};             // 320 - 8 (vpad / 2)
+	// the last-row steps depend only on vpad; only their middle bits vary, and those are
+	// registered per frame (set at the frame open, off the issue path):
+	//   8 - 16 v   = {9 x (v != 0), (16 - v) mod 16, 4'b1000}
+	//   376 - 16 v = {23 - v (5 bits), 4'b1000};  64 - 8 w = {8 - w (4 bits), 3'b000};
+	//   320 - 8 w  = {40 - w (6 bits), 3'b000}   (w = vpad / 2)
+	reg         t_nz;
+	reg  [3:0]  t_nv, t_8w;
+	reg  [4:0]  t_23v;
+	reg  [5:0]  t_40w;
+	wire [16:0] l_lst0 = {{9{t_nz}}, t_nv, 4'b1000};
+	wire [16:0] l_lst1 = {8'd0, t_23v, 4'b1000};
+	wire [16:0] c_lst0 = {10'd0, t_8w, 3'b000};
+	wire [16:0] c_lst1 = {8'd0, t_40w, 3'b000};
 	reg  [16:0] l_step, c_step;
 	always @(*) begin
 		if (!l_lr)                                               // 2-beat burst, one MB of a line
@@ -159,18 +170,18 @@ module fe_inwr #(
 		else if (!l_last_copy)
 			l_step = 17'd16;
 		else if (!l_half)                                        // to the second beat's first copy
-			l_step = {8'd0, l_back} - 17'd376;                   // 8 - 16 vpad
+			l_step = l_lst0;                                     // 8 - 16 vpad
 		else
-			l_step = {8'd0, l_back} - 17'd8;                     // 376 - 16 vpad
+			l_step = l_lst1;                                     // 376 - 16 vpad
 		if (!c_lr)
 			c_step = !c_sel ? (BUG == 11 ? 17'd56 : 17'd64) : !c_eol ? (BUG == 11 ? 17'd328 : 17'd320) :
 			         c_sub == 3'd7 ? 17'd264 : cwrap;
 		else if (!c_last_copy)
 			c_step = 17'd8;
 		else if (!c_sel)
-			c_step = {8'd0, c_back} - 17'd256;                   // 64 - 8 (vpad / 2)
+			c_step = c_lst0;                                     // 64 - 8 (vpad / 2)
 		else
-			c_step = {8'd0, c_back};                             // 320 - 8 (vpad / 2)
+			c_step = c_lst1;                                     // 320 - 8 (vpad / 2)
 	end
 
 	// ---------------- pops
@@ -368,6 +379,11 @@ module fe_inwr #(
 				q_mem[q_w[1:0]] <= {first_free, c_dout[55:54], c_dout[53] | pend_disc, c_dout[48:0]};
 				h_mbw1 <= hd_mbw1;
 				h_vpad <= c_dout[52:49];
+				t_nz   <= c_dout[52:49] != 4'd0;
+				t_nv   <= 4'd0 - c_dout[52:49];
+				t_23v  <= 5'd23 - {1'b0, c_dout[52:49]};
+				t_8w   <= 4'd8 - {1'b0, c_dout[52:50]};
+				t_40w  <= 6'd40 - {3'd0, c_dout[52:50]};
 				lwrap  <= 17'd400 - hd_rowbytes;
 				cwrap  <= 17'd328 - hd_rowbytes;
 				hi0 <= in_base[31:22] + {8'd0, first_free};
