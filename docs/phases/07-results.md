@@ -1839,4 +1839,37 @@ the reset QP (the clear was removed); the reset counter in `enc_seq` started fro
 - `hdmi_rx_board` in front of the tap is not in the whole-PL bench.
 - `rtl/enc/syn/h264_core_bb.v` is a copy of the core's port list and must follow it.
 
+### Capture clocks: HDMI receive timing fix (2026-12-13)
+
+The first routes with correct clock targets (fork 4af8fe5) showed the capture logic short
+on its own: capture alone (`cap_modea_top`, region `b.`, patience 8, seed 1) routed
+`clk_px` 145.48–147.12 and `clk_sys` 112.69–129.84 MHz against 148.5 / 125 (large
+route-to-route variance). Fixes (0b166b8, a66e016), function-preserving:
+- `rx_lane_align`: the eye-map search reads its LUT-RAM one clock ahead (separate read
+  address) into a register; outputs identical on every clock, no latency change; the
+  passthrough data path is untouched. Lane-align equivalence bench seeds 1–8, 0
+  mismatches; an off-by-one mutant is caught.
+- `edid_proxy`: the carry-chain "fits" compares became constant compares; the
+  standard-timing threshold and two `b1s` tests are registered in an existing wait clock.
+  `edid_proxy` 10/10; a one-clock-late mutant is caught.
+- Full suites on a66e016: `sim/hdmi` 17/17 benches (37/37 tests), `sim/capture` 6/6
+  (24/24). Area +18 LUT, +41 FF.
+
+| capture alone, routed | `clk_px` | `clk_sys` |
+|---|---:|---:|
+| before | 147.12 | 129.84 |
+| after | 160.28 (165.07 in the run before the last change) | 128.58 (130.34) |
+
+- `clk_sys` passes 125 but not the ~131 MHz margin target. Its limiter is now the
+  `edid_proxy` main state machine's next-state logic (`mst`, ~10 LUT levels, 2.3 ns logic
+  / 5.5 ns routing): a restructure, not done.
+- A small top with the capture logic plus `fe_video` (region on `b.` only;
+  `build/capfix/fe/cap_fe_top.v`) routed `clk_px` **136.65 MHz**: the worst path is in
+  `fe_frame` (`sel_req` → select compare / `ok` decision, ~9 LUT levels → a set/reset pin,
+  1.83 ns logic, 5.49 ns routing), with `fe` placed outside the region, x 77–103. cp16's
+  region jobs put `fe.` in the capture region too; if `fe_frame` still fails there,
+  pipeline its `ok` decision (one clock at the frame decision, bench changes).
+- Package cp16 (`rtl/h264/eval/handoff/make_cp16.sh`, netlist `build/mode_a_top_m2`,
+  master a66e016) carries these fixes.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).

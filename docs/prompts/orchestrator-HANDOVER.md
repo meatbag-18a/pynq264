@@ -40,6 +40,21 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0i. Update, 2026-12-13 15:50: capture timing fix; cp16 rebuilt and handed over
+
+- HDMI receive timing fix on master (0b166b8, a66e016; 07-results.md "Capture
+  clocks"): capture alone `clk_px` 160 MHz, `clk_sys` ~128.5–130.5 (passes 125;
+  the `edid_proxy` main FSM is the next limiter). `fe_frame` can miss `clk_px`
+  when `fe` is placed away from the capture region.
+- **New `build/handoff/cp16.tgz`** (netlist `build/mode_a_top_m2` from a66e016;
+  host binary `build/nextpnr-skl/obj/nextpnr-himbaechel`, sha256 `19c02a68…`,
+  `-march=skylake` + TCMalloc via `rtl/h264/eval/handoff/build_host_nextpnr.sh`;
+  4 jobs at once, PN/EN last; `--timing-allow-fail`). Handed to the user.
+- Pending at the user's request: rebuild the VM's tooling (yosys, nextpnr)
+  with `-O3 -march=skylake -mtune=skylake` and TCMalloc, now that cp16 is
+  ready. TCMalloc is installed and pinned (`libgoogle-perftools-dev`).
+- No sub-agents running.
+
 ## 0h. Update, 2026-12-13 14:35: cp16 built; encoder benches follow the new core
 
 - **`build/handoff/cp16.tgz`** is built and handed to the user (host
