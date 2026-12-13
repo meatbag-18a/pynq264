@@ -1,0 +1,7 @@
+FRAME n=0 bytes=406600 cycles=1043152 clk2=1043152 qp=26 idr=1 p=0
+STAT n=0 bits=3252800 mbs=8160 intra=8160 skip=0 core_cycles=1043151 max_mb_cycles=286
+FRAME n=1 bytes=250956 cycles=1050798 clk2=1050798 qp=26 idr=0 p=1
+STAT n=1 bits=2007648 mbs=8160 intra=1439 skip=443 core_cycles=1050797 max_mb_cycles=291
+FRAME n=2 bytes=241246 cycles=1053034 clk2=1053034 qp=26 idr=0 p=1
+STAT n=2 bits=1929968 mbs=8160 intra=1342 skip=520 core_cycles=1053033 max_mb_cycles=287
+DONE frames=3
