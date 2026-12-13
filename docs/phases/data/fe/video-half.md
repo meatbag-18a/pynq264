@@ -111,7 +111,9 @@ lines with the CEA 1080p horizontal timing, i.e. the 1080p60 line rate):
 - `fe_video`, 1920 × 24 (8 padding rows, as 1080 → 1088), DDR always ready: the FIFOs stay
   nearly empty during the picture and peak at 143 (luma) and 154 (chroma) of 511 entries
   while the last line's bursts are repeated; that backlog is gone long before the next
-  frame (the vertical blanking of 1080p is 45 lines; draining takes under 2).
+  frame: the last line's repetitions are 3,360 bursts for 1080p, about 3.4 line times at
+  the 1.5 clocks per burst measured above (an estimate; the vertical blanking of 1080p is
+  45 lines).
 - The same with 12 padding rows, AWREADY / WREADY low 40 % of the time and B responses up
   to 30 clocks late: peaks 212 / 215 entries, no overflow, same bytes.
 - Not measured: the real S_AXI_HP port. The design needs it to accept, in an active
@@ -215,4 +217,76 @@ All 23 runs (18 faults, five of them also end to end) failed their bench as requ
 yosys 0.71. Depth = longest combinational path in cells (LUT, CARRY4, MUXF each count one)
 after removing flip-flops, RAMs and DSPs.
 
-AREA_TABLE
+| block | LUT | FF | LUT-RAM / SRL eq. | CARRY4 | RAMB36 eq. | DSP48E1 |
+|---|---:|---:|---:|---:|---:|---:|
+| `fe_frame` | 212 | 260 | 24 | 29 | 0 | 0 |
+| `fe_csc` | 223 | 249 | 19 | 8 | 0 | 9 |
+| `fe_ds` | 93 | 113 | 0 | 22 | 0.5 | 0 |
+| `fe_pack` | 301 | 382 | 0 | 2 | 0 | 0 |
+| `fe_afifo` (each of two) | 80 | 103 | 0 | 9 | 1.0 | 0 |
+| `fe_inwr` | 675 | 803 | 36 | 99 | 0 | 0 |
+| **`fe_video`, flat** | **1,735** | **2,116** | 67 | 180 | **2.5** | **9** |
+| A5 budget (colour converter + input-frame writer, with allowance) | ~860 | ~890 | | | 2.5 | 9 |
+
+(Run of 2026-12-12; since then `fe_frame` gained one flip-flop for the two-frames rule.)
+
+- **Block RAM and DSP are on budget** (two 512 × 67 FIFOs, the 1024 × 18 line buffer; nine
+  multiply-adds inferred as DSP48E1 from `p <= a * k + c`).
+- **LUTs are about twice the budget: +~880 LUT, +~1,230 FF** (1.7 % of the device's
+  53,200 LUTs). Where it goes, against the sketch:
+  - `fe_inwr` 675 LUT (sketch + allowance 556 for the writer including its packers and
+    FIFO logic): six 32-bit address registers with their adders (99 CARRY4), two burst
+    holding registers for the row repetition (192 FF), the hand-off queue, the
+    per-frame consistency checks and the three-buffer bookkeeping.
+  - `fe_pack` 301 LUT / 382 FF: six 64-bit registers (shift registers, the entry
+    registers, the Cr beat waiting behind the Cb beat) with header / data multiplexers.
+  - `fe_frame` 212 LUT: the 53-bit mode comparison, the 33-bit PTS period, the AVI decode,
+    line and row checks; the sketch had none of it (it was in the 144-LUT allowance).
+  - `fe_csc` 223 LUT: twelve coefficient sets (the sketch had eight, 13-bit) and the
+    4:2:2 unpack with interpolation.
+- Not done (area was not the goal): offsets inside the buffer instead of absolute
+  addresses in `fe_inwr` (22-bit adders, the base added once), one shared 64-bit entry
+  register per FIFO in `fe_pack`, the coefficient table in the unused half of the line
+  buffer's RAMB36 pair or loaded serially. My estimate is that these recover 250–350 LUT;
+  not measured.
+
+DEPTH_SECTION
+
+## Changes outside `rtl/fe/`, `sim/fe/`
+
+None by this task. Requested and done by the encoder half in `hdmi_audio` /
+`hdmi_rx_board`: the output `vid_avi[20:0]`; `pts_gray[32:0]` was already exported by its
+`CAPTURE = 2` work. `docs/frontend-interface.md` was updated by the orchestrator with
+`fe_err[3]` and the `fe_enable = 0` rule.
+
+## For the encoder half / the top
+
+- Tie off on the HP port: AWSIZE = 3, AWBURST = INCR (01), AWLOCK = 0, AWID = WID = 0,
+  no read channels. AWPROT[1] must be 0 (secure), as for the audio ring.
+- VUI: `chroma_sample_loc_type_top_field = chroma_sample_loc_type_bottom_field = 1`.
+- Constraints: the two clocks are asynchronous; the crossings are the Gray pointers of
+  the two `fe_afifo`, `sync_bits` (`fe_cfg[1:0]`, `unsup`, the overflow toggle, the
+  stretched video reset) and `pts_sync`. `fe_cfg[1:0]` should only change with
+  `fe_enable` low or between frames (a change of `fe_cfg[0]` is treated like a format
+  change: one frame skipped, the next flagged).
+- A frame is handed over once the padding rows have drained: for 1080p an estimated
+  three line times after its last active line (see the write rate section).
+
+## Not verified
+
+- Anything on hardware; place and route; timing (yosys cell depth only).
+- The S_AXI_HP port's acceptance rate for this burst pattern (above), and the DDR write
+  bandwidth together with the encoder's own traffic.
+- A whole 1920 × 1080 frame in simulation; pixel clocks other than 148.5 MHz end to end
+  (`fe_afifo` alone ran at 25 and 240 MHz).
+- `fe_video` behind the real `hdmi_rx_board` receive chain (TMDS decode, island decoder
+  delivering `vid_avi`): the bench drives the tap and `vid_avi` directly; only
+  `rx_mode_detect` and `pts90k` are the real modules.
+- Clock-domain crossings under real asynchronous timing (the simulation has ideal
+  clocks: no metastability, no skew between Gray bits).
+- The video reset while the pixel clock is stopped (the bench keeps the clock running).
+- BT.2020 and 4:2:0 input (flagged or treated as BT.709, not converted); deep colour
+  other than 4:2:2's 12 bits (the tap is 8 bits per channel).
+- Sources of 75 fps and more are halved like 60 fps ones (no 1/3, 1/4 rule).
+- yosys inferred the nine DSP48E1; that nextpnr-xilinx packs and routes them with these
+  register settings is the A5 assumption, untested here.
