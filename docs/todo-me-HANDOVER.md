@@ -310,6 +310,27 @@ pattern from the DUT's parameters via `cocotb.top` (helper in `pseq`,
 env variables only cross-checked), harness defaults ODD=1 RING=2
 COARSE=1 / ODDX=1, `h264_core` 1/2/1, comments in `build_core.sh`.
 
+### Default change made (f2cd132) — checks after it
+
+User's decision (2026-12-13): the ~3 cycles/MB extra on crowd_run 1080p
+P frames are acceptable (1080p60 group-average target stays 71.67 MHz,
+margin ~10 % → ~8 %). Default commit f2cd132 changed: `h264_core.v`
+(1 / 2 / 1), `me_tb.v`, `p_s1_tb.v` (ODD 1, RING 2, COARSE 1),
+`refwin_tb.v` (ODDX 1), `pseq.py` (`odd_of`: pattern from the DUT's
+parameters), `test_core.py`, `test_p_me.py`, `test_p_s1.py`,
+`test_p_coarse.py`, `test_p_refwin.py` (env variables only cross-check),
+`build_core.sh` comments. Not changed (nothing to change): `regress.py`,
+`eval_6b.py` (take any binary), `pnr.sh`, `area.sh`, `make_package.sh`
+(file lists already have `p_coarse.v`; they synthesise the defaults),
+`mode_a_draft_top.v` / `h264_core_timing_top.v` (no parameter overrides,
+ports do not depend on the parameters), `me.MeParams()` (kept as the
+even search for the study tools).
+
+Running after it (logs in `build/h264/coarse/log/`): `b7.sh` → `b7.log`
+(block benches at the new defaults and all off), `heavy2.sh` →
+`heavy2.log` (Verilator `vl_d` default and `vl_d00` all off; regression
+`d00 --ab master` and `d --ab vl_t_c1`; core bench at the default).
+
 ## Pitfalls
 
 - **Icarus**: a function that reads module signals other than its
