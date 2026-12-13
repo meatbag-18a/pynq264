@@ -40,6 +40,25 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0e. Update, 2026-12-13 13:25: motion work merged into master
+
+`todo/me-combined` (tip `12b2768`) is merged into master as `f73c389`
+(PLAN.md conflict resolved: both quality TODOs marked done). Master's core
+now defaults to `ODD_MV=1`, `ME_RING=2`, `ME_COARSE=1` and has the −778 LUT
+row-bank order. The motion agent's final figures (not re-run by the
+orchestrator): all off 54/54 identical to the previous master; default
+54/54 conformant, mean 134.99 cycles/MB (master 136.11, worst case +1.84);
+1080p P frames crowd_run 128.30 / 128.75 (master 125.40 / 125.90), so the
+1080p60 group-average requirement is 62.9 MHz against the 71.67 MHz target;
+`p_refwin` + `p_s1` +37 LUT against the old master, `ltp` 13. Open: the
+non-default even + coarse build reads `p_s1` depth 15 (idea in
+`docs/todo-me-combined.md`); the cycle attribution is partial.
+**No motion agent needs relaunching.** Running at hand-over: the post-merge
+encoder-half benches (`build/enc/postmerge.sh`, output
+`build/enc/postmerge.out`, per-bench logs `build/enc/postmerge_*.log`):
+`enc_core`, `core_ref`, `pl` with the merged core. If `enc_core` fails
+there, check whether its reference model still assumes the even search.
+
 ## 0d. Update, 2026-12-13 13:00: user accepts the odd-MV cycles
 
 The user accepts the extra cycles of the new motion default as long as
