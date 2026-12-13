@@ -122,7 +122,7 @@ must be (re)run**; the 05cfc80 results show what to expect.
 | yosys `p_me` LUT / FF / ltp, 0/0, 0/1, ODD r1 off, on | 1,099 / 1,831 / 12; 1,151 / 1,849 / 12; 891 / 1,835 / 12; 939 / 1,853 / 12 (merge: 1,086; 1,197; 868; 993) | NOT RUN |
 | yosys `p_coarse` ALL = 0 / 1 | 42 / 48 / 6 and 46 / 48 / 6 (merge: 62 / 59 / 8, 65 / 61 / 8) | NOT RUN (one more FF, `prb_alt`) |
 | yosys `p_s1`, 0/0, 0/1, ODD r1 off, on | 2,026 / 2,848 / **14**; 2,132 / 2,916 / 14; 2,099 / 2,923 / 13; 2,196 / 2,986 / 14 (merge: 2,032 / 13; 2,157 / 13; 2,095 / 13; 2,218 / 13) | NOT RUN |
-| yosys with `RING = 2` | NOT RUN | NOT RUN |
+| yosys with `RING = 2` | NOT RUN | DONE, table below |
 
 Notes:
 - **`p_s1` ltp 14 against 13** at 05cfc80, also with everything off. The
@@ -253,6 +253,23 @@ Helper scripts of this work are in `build/h264/coarse/` (not in git):
      `COARSE_RTL` is the coarse scheme.
    After it: all four gates again (all-off `--ab` master with explicit
    `-GODD_MV=0 -GME_COARSE=0`; default conformant; cycles; benches).
+
+Yosys at the tip (`build/h264/coarse/syn2.sh`, data `coarse-z/synth_tip.txt`;
+_m = master's RTL; 00 all off, 01 even + coarse, c0 ODD c1c2, c1 ODD c1c2 + coarse;
+LUT / FF / ltp):
+
+| Block | master | 00 | 01 | c0 | c1 |
+|---|---|---|---|---|---|
+| `p_me` | 1,093 / 1,831 / 12 | 1,082 / 1,831 / 12 | 1,180 / 1,866 / 12 | 931 / 1,863 / 11 | 1,013 / 1,882 / 12 |
+| `p_s1` | 2,050 / 2,846 / 13 | 2,026 / 2,848 / 13 | 2,156 / 2,937 / **15** | 2,135 / 2,951 / 13 | 2,268 / 3,019 / 13 |
+| `p_refwin` | 3,047 / 3,418 / 12 | 2,287 / 3,424 / 12 | = 00 | 2,866 / 3,444 / 12 (ODDX) | = c0 |
+| `p_coarse` | | | 43 / 49 / 6 | | 42 / 49 / 6 (ALL) |
+
+`p_refwin` + `p_s1`: master 5,097; 00 4,313 (−784); c1 5,134 (+37).
+The `p_s1` 14-vs-13 point of 05cfc80 is gone at 00 and c1 (13), but **01
+(even + coarse) reads 15**: `u_me.todo_r` → picker → `py` mux → the
+3-input `ly_y` add (maccmap, 3 CARRY4). Not fixed yet; candidate fix: a
+register `{my, 4'd0} + 4 q` so `ly_y` is a 2-input add (bit-exact).
 
 ## Progress of the second agent (2026-12-13, from 08:45)
 
