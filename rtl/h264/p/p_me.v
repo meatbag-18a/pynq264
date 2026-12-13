@@ -235,7 +235,7 @@ module p_me #(
     localparam NE = 1 << IW;
     reg  [NC-1:0] present;
     reg         gfl, gsv;           // COARSE: slot 6 holds gmv; ... and it survived the de-duplication
-    wire [NC-1:0] dd = dedup(present);
+    reg  [NC-1:0] dd;               // temporary of P_C3 (blocking)
     reg  signed [9:0] ex [0:NC-1], ey [0:NC-1];
     reg  signed [7:0] cx [0:NC-1], cy [0:NC-1];
     reg  [NC-1:0] todo;             // candidates still to issue (CAND) / ring points (RING)
@@ -320,6 +320,7 @@ module p_me #(
             ph <= P_C3;
         end
         P_C3: begin
+            dd = dedup(present);
             todo <= dd;
             gsv <= gfl && dd[6];    // gmv will be evaluated
             e_iss <= {EW{1'b0}};
