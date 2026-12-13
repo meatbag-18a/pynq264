@@ -40,6 +40,20 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0d. Update, 2026-12-13 13:00: user accepts the odd-MV cycles
+
+The user accepts the extra cycles of the new motion default as long as
+the margins hold: the 1080p60 clock target stays 71.67 MHz, and the worst
+measured case (crowd_run P frames, +~2.9 cycles/MB, ~+2 % on an IDR-10
+group average) shrinks its 10 % margin to roughly 8 %; 1080p30 has about
+twice the clock it needs. The motion agent was told to make the default
+change (`ODD_MV=1`, `ME_RING=2`, `ME_COARSE=1`), record the cycles and
+the margin, leave the cycle attribution as an optional note, and report.
+So §0b's "don't merge until the user answers" is superseded: merge
+`todo/me-combined` once its report checks out. The cycle rule from now
+on: extra cycles are fine within the margin of the clock target;
+recompute the margin whenever cycles change.
+
 ## 0c. Update, 2026-12-13 12:45: the video half is finished
 
 The Opus video-half agent reported and stopped (final RTL `506c105`, docs
