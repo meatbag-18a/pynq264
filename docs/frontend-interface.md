@@ -27,11 +27,14 @@ listens on the tap.
 - `vid_clk`, `vid_rst`, `vid_tap[27:0]` = {de, hsync, vsync, hdmi,
   rgb[23:0]}, `vid_mode[52:0]` = {interlaced, h_pol, v_pol, v_active,
   v_total, h_active, h_total}.
-- The AVI InfoFrame fields the conversion needs (colour space Y1Y0,
-  quantisation range Q / YQ, colorimetry). If `hdmi_rx_board` does not
-  export them yet, the video half adds a small output there, default
-  unchanged, and says so.
-- The shared 90 kHz PTS counter (as the audio capture uses it).
+- `vid_avi[20:0]` (pixel domain, new output of `hdmi_rx_board`, from
+  `hdmi_audio`'s `avi_valid` and `avi_pb`; 0 with `AUDIO = 0`) =
+  {avi_valid, vic[7:0] (PB4), yq[1:0] (PB5[7:6]), q[1:0] (PB3[3:2]),
+  ec[2:0] (PB3[6:4]), c[1:0] (PB2[7:6]), y[2:0] (PB1[7:5])}. The video
+  half samples it once per frame at the first active pixel.
+- `pts_gray[32:0]`: the shared 90 kHz PTS, Gray-coded, FCLK0 side
+  (`hdmi_rx_board` with `CAPTURE = 2`). The video half synchronises it
+  into `vid_clk` itself.
 
 ## Boundary: input frames in DDR
 
@@ -68,7 +71,7 @@ From the video half to the encoder half:
 | `frm_mbw[7:0]`, `frm_mbh[7:0]` | size in MBs (120 × 68 for 1080p) |
 | `frm_flags[7:0]` | [0] first frame after a mode change or a drop (the sequencer makes it an IDR), [1] input was YCbCr, [2] input range limited; rest 0 |
 | `drop_pulse` | one frame was dropped because no buffer was free |
-| `fe_err[3:0]` | sticky until `fe_enable` falls: [0] AXI write error, [1] FIFO overflow, [2] unsupported mode (interlaced, or larger than 1920 × 1088) |
+| `fe_err[3:0]` | sticky until `fe_enable` falls: [0] AXI write error, [1] FIFO overflow, [2] unsupported mode (interlaced, or larger than 1920 × 1088), [3] internal framing error (the FCLK0-side MB / row count disagrees with the frame header; should never fire) |
 
 Rules:
 - A buffer belongs to the video half until `frm_valid && frm_ready`, then
@@ -77,6 +80,9 @@ Rules:
   whole frame (`drop_pulse`) and sets `frm_flags[0]` on the next one.
 - After a mode change or loss of video the video half finishes or
   abandons the frame in progress without handing it over.
+- `fe_enable = 0` returns all three buffers to free, including ones the
+  encoder half holds; `rel_valid` while disabled is ignored. The encoder
+  half therefore drops `fe_enable` only when it is idle or resetting.
 - The encoder half does the crossing into `clk_core` itself.
 
 ## HP port plan (proposal; the encoder half decides and records it)
