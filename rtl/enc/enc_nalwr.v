@@ -114,26 +114,21 @@ module enc_nalwr #(
         d_full_m  <= d_level >= (1 << DAT_AW) - 4;
         ring_wait <= fs == F_OPEN && nal_valid && !space_ok && !f_ovf;
         if (clr) begin
-            fs <= F_IDLE; alloc_w <= 29'd0; half_v <= 1'b0;
-            f_start <= 32'd0; f_len <= 32'd0; f_ovf <= 1'b0;
+            fs <= F_IDLE; half_v <= 1'b0; f_ovf <= 1'b0;
         end else begin
             if (acc && !f_ovf) begin
-                f_len <= f_len + {29'd0, nbytes};
                 if (!half_v && !nal_last) begin
                     half   <= nal_m;
                     half_v <= 1'b1;
                 end else begin
                     d_din   <= half_v ? {nal_m, half} : {32'd0, nal_m};
                     d_push  <= 1'b1;
-                    alloc_w <= alloc_w + 29'd1;
                     half_v  <= 1'b0;
                 end
             end
             case (fs)
                 F_IDLE, F_CLOSED: if (open) begin
                     fs      <= F_OPEN;
-                    f_start <= alloc_b;
-                    f_len   <= 32'd0;
                     f_ovf   <= 1'b0;
                     half_v  <= 1'b0;
                 end
@@ -148,13 +143,25 @@ module enc_nalwr #(
                     if (half_v) begin
                         d_din   <= {32'd0, half};
                         d_push  <= 1'b1;
-                        alloc_w <= alloc_w + 29'd1;
                         half_v  <= 1'b0;
                     end
                     fs <= F_CLOSED;
                 end
             endcase
         end
+    end
+
+    // allocation count, frame start and length: one synchronous clear each (clr; for the
+    // length also a frame's open), so that it maps onto the flip-flops' reset pins
+    wire f_open  = (fs == F_IDLE || fs == F_CLOSED) && open;
+    wire beat    = (acc && !f_ovf && (half_v || nal_last)) || (fs == F_CLOSING && half_v);
+    always @(posedge clk) begin
+        if (clr) alloc_w <= 29'd0;
+        else if (beat) alloc_w <= alloc_w + 29'd1;
+        if (clr) f_start <= 32'd0;
+        else if (f_open) f_start <= alloc_b;
+        if (clr || f_open) f_len <= 32'd0;
+        else if (acc && !f_ovf) f_len <= f_len + {29'd0, nbytes};
     end
 
     // ---- AW

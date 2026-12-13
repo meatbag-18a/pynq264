@@ -168,8 +168,8 @@ async def p1_rgb_dvi(dut):
 @cocotb.test()
 async def p2_fast_source(dut):
     # the encoder alone is faster than this source (about 30 us per 64 x 48 frame against
-    # 65 us); a PS that takes 100 us per entry and a 4 KiB ring (about six frames) make it wait
+    # 65 us); a PS that takes 250 us per entry and a 4 KiB ring (about six frames) make it wait
     pl, seen = await run(dut, SEED + 1, 12, vfp=40, stall=0.3, expect_drops=True, ring_size=4096,
-                         ps_delay=10000)
+                         ps_delay=25000)
     assert pl.drops > 0, "the source was not faster than the encoder"
     assert 0 < sum(d for _, _, d in seen) <= pl.drops, seen

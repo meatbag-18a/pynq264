@@ -22,6 +22,7 @@
 #                                    enc_top + ps7_mode_a; rtl/fe and rtl/enc from the working tree)
 #                                    instead of the draft; FE_STANDIN / STATUS_GP0 do not apply; default
 #                                    OUT=build/mode_a_top. Default TOP=mode_a_draft_top
+#   FE_ROOT=<dir>                    rtl/fe from <dir>/rtl/fe (default: the working tree)
 # Needs `source pynq/env.sh` and build/chipdb/chipdb-xc7z020clg400-1.bin (rtl/h264/eval/pnr.sh).
 # Everything runs under nice -n 19; one nextpnr at a time; each heavy step waits for 1.5 GB of
 # MemAvailable (yosys peaks at ~1.3 GB, nextpnr pack ~1 GB, lut_sites.py ~1.5 GB).
@@ -61,10 +62,12 @@ if [[ ${STAGE:-all} != pack ]]; then
 	for f in rtl/hdmi/*.v rtl/hdmi/xil/*.v rtl/ps7/*.v rtl/hdmi/top/hdmi_rx_board.v; do CF="$CF $R/$f"; done
 	cp rtl/hdmi/*.hex "$B/"	# $readmemh paths are relative to yosys' cwd
 	FE=${FE_STANDIN:-0}; SG=${STATUS_GP0:-1}
+	FER=$(realpath "${FE_ROOT:-$R}")	# rtl/fe from there (e.g. a git archive snapshot)
 	# hierarchy -chparam fixes the top's parameters (and renames nothing: -top is the base name)
 	if [[ $TOP == mode_a_top ]]; then
 		TF=""
-		for f in rtl/fe/*.v rtl/enc/*.v rtl/top/mode_a_top.v; do TF="$TF $R/$f"; done
+		for f in "$FER"/rtl/fe/*.v; do TF="$TF $f"; done
+		for f in rtl/enc/*.v rtl/top/mode_a_top.v; do TF="$TF $R/$f"; done
 		HIER="hierarchy -top mode_a_top"
 		FE=-; SG=1
 	else
@@ -74,7 +77,7 @@ if [[ ${STAGE:-all} != pack ]]; then
 	cat >"$B/synth.ys" <<EOT
 read_verilog -sv -I$R/rtl/hdmi $CF
 read_verilog -I$H $HF
-read_verilog -sv -I$R/rtl/fe $TF
+read_verilog -sv -I$FER/rtl/fe $TF
 $HIER
 delete t:\$assert
 synth_xilinx -flatten -abc9 -arch xc7 -top $TOP
