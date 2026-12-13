@@ -122,11 +122,18 @@ class PSeqFrame(Frame):
         self.outs = None
 
 
+# ME_COARSE = 1 (toplevel parameter): the model's parameters and the
+# coarse-search state, which lives from the DUT's reset on (Bench.reset)
+COARSE = {"p": None, "st": None}
+
+
 def p_sequence(r, mbw, mbh, n, qp, kind, kw=None, idr_interval=10, base=0x1000, srcs=None):
     """Model I/P sequence (IDR every idr_interval) of check_pframes content
     (or of the pictures srcs), with ping-pong reference buffers.
     -> [PSeqFrame]"""
     mvctx, colmv = mvpred.MvContext(mbw, mbh), mvpred.ColMvStore(mbw * mbh)
+    if COARSE["p"]:
+        colmv.coarse = COARSE["st"]
     am = refstore.AddrMap(mbw, mbh, base=base)
     out, ref, fn, idrs = [], None, 0, 0
     for i, src in enumerate(srcs if srcs is not None else cp.content(kind, r, mbw, mbh, n, **(kw or {}))):
@@ -138,7 +145,7 @@ def p_sequence(r, mbw, mbh, n, qp, kind, kw=None, idr_interval=10, base=0x1000, 
             mbs, rec = me.encode_i_frame(src, qp, mvctx, colmv)
             want, n_intra, n_skip = bs.slice_nal(fp, mbs), mbw * mbh, 0
         else:
-            mbs, rec, decs = me.encode_p_frame(src, ref, qp, mvctx, colmv)
+            mbs, rec, decs = me.encode_p_frame(src, ref, qp, mvctx, colmv, COARSE["p"] or me.MeParams())
             want, mbinfo, dis = cp.p_slice_nal(fp, mbs, decs)
             assert not dis, dis[:2]
             kinds = [k for k, _ in mbinfo]
@@ -169,6 +176,8 @@ class Bench:
                   d.wd_limit, d.pix_valid, d.pix_data, d.pix_sof, d.pix_eol, d.nal_ready, d.ref_base, d.rec_base):
             s.value = 0
         d.rst.value = 1
+        import pseq
+        COARSE["p"], COARSE["st"] = pseq.coarse_of(d, "ME_COARSE")
         self.mem = RefMem(d, MEM, seed=self.r.randrange(1 << 30), gap=1.0 - self.p_rec, req_ready=self.p_rec,
                           wr_ready=self.p_rec)
         self.mem.start()
@@ -472,6 +481,28 @@ async def t8_static(dut):
         if i >= 2:
             skip = v(dut.st_skip_count)
             assert skip * 100 >= 99 * nmb, f"static f{i}: {skip} of {nmb} MBs P_Skip, want >= 99 %"
+    ffmpeg_check(dut, frames)
+
+
+@cocotb.test()
+async def t9_coarse(dut):
+    """ME_COARSE = 1 only: a pan by a probe MV (pseq.probe_pan), 6x4 MBs,
+    IDR + 4 P, QP 26: the probe finds the pan in the first P picture, the
+    gmv candidate spreads it in the next ones. NALs byte-exact, recon
+    exact, ffmpeg decode == recon."""
+    import pseq
+    r = random.Random(SEED + 8)
+    b = Bench(dut, r)
+    await b.reset()
+    if not COARSE["p"]:
+        dut._log.info("ME_COARSE = 0: nothing to do")
+        return
+    v, n = pseq.probe_pan(6, 4)
+    frames = p_sequence(r, 6, 4, 5, 26, "pan", {"v": v})
+    assert sum(f.n_intra for f in frames[2:]) < 3 * 24 // 2, "the pan is not found: the test is void"
+    for i, f in enumerate(frames):
+        await b.frame(f)
+        b.check(f, f"coarse f{i}")
     ffmpeg_check(dut, frames)
 
 

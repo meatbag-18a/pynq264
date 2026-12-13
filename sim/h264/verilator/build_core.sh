@@ -5,6 +5,7 @@
 # Run from anywhere, after `source pynq/env.sh`:
 #   sim/h264/verilator/build_core.sh            -> build/h264/vl_core/tb_core
 #   OUT=build/h264/vl_core_x sim/h264/verilator/build_core.sh
+#   VL_ARGS=-GME_COARSE=1 OUT=... sim/h264/verilator/build_core.sh    (top-level parameters)
 #
 # Memory-friendly on the shared VM: one compile job, -O1 for the C++, the
 # Verilator output split into small files, low priority. Expect a few
@@ -20,7 +21,7 @@ SRC=(
 	rtl/h264/s2/s2_fifo.v rtl/h264/s2/s2_qarb.v rtl/h264/s2/s2_fwd.v rtl/h264/s2/s2_quant.v
 	rtl/h264/s2/s2_ldc.v rtl/h264/s2/s2_cdc.v rtl/h264/s2/s2_inv.v rtl/h264/s2/s2_xform.v
 	rtl/h264/s2/s2_ipred.v
-	rtl/h264/p/p_mvpred.v rtl/h264/p/p_me.v rtl/h264/p/p_pdec.v rtl/h264/p/p_mc.v rtl/h264/p/p_s1.v
+	rtl/h264/p/p_mvpred.v rtl/h264/p/p_me.v rtl/h264/p/p_coarse.v rtl/h264/p/p_pdec.v rtl/h264/p/p_mc.v rtl/h264/p/p_s1.v
 	rtl/h264/p/p_refwin.v rtl/h264/p/p_recwr.v
 	rtl/h264/h264_coefbuf.v
 	rtl/h264/h264_slicehdr.v rtl/h264/h264_mbwriter.v rtl/h264/h264_coef_feed.v rtl/h264/h264_cavlc.v
@@ -32,7 +33,7 @@ nice -n 19 verilator --cc --exe --build -j 1 -O1 \
 	--x-assign unique --x-initial unique \
 	--output-split 20000 --output-split-cfuncs 2000 \
 	-Wno-fatal -Wno-lint -Wno-style -Wno-UNOPTFLAT -Wno-MULTIDRIVEN \
-	--top-module h264_core -Mdir "$B" -o tb_core \
+	${VL_ARGS:-} --top-module h264_core -Mdir "$B" -o tb_core \
 	"${SRC[@]}" sim/h264/verilator/tb_core.cpp \
 	-CFLAGS "-O1 -pipe" -MAKEFLAGS "-j 1" >"$B/build.log" 2>&1 \
 	|| { tail -30 "$B/build.log"; exit 1; }

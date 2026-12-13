@@ -25,12 +25,49 @@ class RecCol(mvpred.ColMvStore):
         return e
 
 
-def p_sequence(kind, r, mbw, mbh, n, qp, kw=None, p=None, with_i=False):
+def coarse_of(dut, name="COARSE"):
+    """(MeParams, CoarseState) of a DUT whose toplevel parameter `name` is 1
+    (the coarse search built in the RTL), else (None, None). The state must
+    live as long as the DUT runs without a reset: pass it to every
+    p_sequence call."""
+    try:
+        on = int(getattr(dut, name).value)
+    except AttributeError:
+        on = 0
+    return (me.MeParams(**me.COARSE_RTL), me.CoarseState()) if on else (None, None)
+
+
+def probe_pan(mbw, mbh, min_len=8):
+    """A pan the coarse search finds and the plain search does not, for a
+    DUT just out of reset: (v, n) with the content moving by v per picture,
+    so that the probe of the n-th P MB after the reset (MB n of the first P
+    picture) is exactly the MV -v, inside that MB's search area, n in the
+    middle of the picture (MBs before it get the MV only as the gmv
+    candidate of later pictures)."""
+    st, p = me.CoarseState(), me.MeParams()
+    for n in range(mbw * mbh):
+        mv = st.next_probe()
+        if n >= mbw + 1 and max(abs(mv[0]), abs(mv[1])) >= min_len and \
+                me.in_area(mv, me.search_area(n % mbw, n // mbw, mbw, mbh, p)):
+            return (-mv[0], -mv[1]), n
+    raise ValueError("no probe pan for %dx%d" % (mbw, mbh))
+
+
+def coarse_mvs(decs_of_pictures, v):
+    """Number of P16 decisions with the MV -v per P picture (lists of PDecision)."""
+    want = (-4 * v[0], -4 * v[1])
+    return [sum(1 for d in decs if d.kind == "P16" and tuple(d.mv) == want) for decs in decs_of_pictures]
+
+
+def p_sequence(kind, r, mbw, mbh, n, qp, kw=None, p=None, with_i=False, coarse=None):
     """-> list of dict(type="P", src, ref, rec, qp, mbs=[dict(mbx, mby, nbs, col, mvp, skip, dec)])
     for the P pictures of an n-picture sequence; with_i: also
-    dict(type="I", src, rec, qp, mbw, mbh) for the I pictures, in order."""
+    dict(type="I", src, rec, qp, mbw, mbh) for the I pictures, in order.
+    coarse: the me.CoarseState to continue (coarse-search options)."""
     p = p or me.MeParams()
     mvctx, colmv = cp.RecMvContext(mbw, mbh), RecCol(mbw * mbh)
+    if coarse is not None:
+        colmv.coarse = coarse
     out, ref = [], None
     for i, src in enumerate(cp.content(kind, r, mbw, mbh, n, **(kw or {}))):
         colmv.log = []

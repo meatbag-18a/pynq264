@@ -30,6 +30,17 @@
 //         in the area), one-cycle `done`.
 // lambda = LAMBDA16[QP] (intra.py; same table as s1_intra).
 //
+// COARSE = 1 (coarse search, docs/todo-q1-coarse-me.md; me.MeParams(gmv =
+// "vote", probe = 1, late = True)): two more evaluations per MB, at most
+// 16 in all. Both MVs come from p_coarse (integer pel, even), sampled at go:
+//   gmv_*  the dominant MV of the previous P picture: candidate 7, after
+//          the co-located one, clipped as the others but not de-duplicated
+//          (a repeated MV changes nothing: strictly lower wins);
+//   prb_*  the rotating full-range probe: clipped into the area and
+//          evaluated after the 8 ring points (ring slot 8), so it can win
+//          but the ring is never centred on it.
+// COARSE = 0 (default): the ports are unused and the logic is as before.
+//
 // Monitor outputs ev_* (one pulse per evaluated MV, in evaluation order)
 // for benches; unused in hardware.
 `timescale 1ps / 1ps
@@ -37,7 +48,9 @@ module p_me #(
     parameter MVW = 12,
     parameter RX  = 32,
     parameter RY  = 16,
-    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped, 5: see the current MB
+    parameter COARSE = 0,           // 1: the gmv candidate and the late probe (see above)
+    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped, 5: see the current MB,
+                                    // 6 (COARSE): the gmv candidate is de-duplicated
 ) (
     input              clk,
     input              rst,
@@ -64,6 +77,12 @@ module p_me #(
     input              col_inter,
     input      [MVW-1:0] col_mvx,
     input      [MVW-1:0] col_mvy,
+    // coarse search (COARSE = 1; p_coarse): integer pel, even
+    input              gmv_valid,
+    input signed [7:0] gmv_x,
+    input signed [7:0] gmv_y,
+    input signed [7:0] prb_x,
+    input signed [7:0] prb_y,
     // window cache luma read port
     output reg         ly_req,
     output reg [10:0]  ly_x,
@@ -88,7 +107,7 @@ module p_me #(
     output reg [21:0]  best_cost,
     output reg [15:0]  skip_sad,
     output reg         skip_ok,
-    output reg [3:0]   n_evals,
+    output reg [4:0]   n_evals,
     output     [10:0]  lambda,      // LAMBDA16[qp] of the current MB (for p_pdec)
     // monitor
     output reg         ev_valid,
@@ -186,19 +205,24 @@ module p_me #(
     reg  signed [MVW-1:0] pvx, pvy, skx, sky;
     reg  signed [7:0] xmin, xmax, ymin, ymax;
     reg  [2:0]  kxl, kxh, kyl, kyh;     // xmin = -16 kxl, xmax = 16 kxh, ... (CLIP16)
+    localparam NC = COARSE ? 8 : 7; // candidates (7 = gmv)
+    localparam NR = COARSE ? 9 : 8; // ring slots (8 = the late probe)
+    localparam EW = COARSE ? 5 : 4; // eval counters: up to 16 evals (the eval index is e[3:0])
     reg  signed [MVW-1:0] rawx [0:6], rawy [0:6];
-    reg  [6:0]  present;
-    reg  signed [9:0] ex [0:6], ey [0:6];
-    reg  signed [7:0] cx [0:6], cy [0:6];
-    reg  [6:0]  todo;               // candidates still to issue (CAND) / ring points (RING)
-    reg  signed [7:0] rx [0:7], ry [0:7];
+    reg  [NC-1:0] present;
+    reg  signed [9:0] ex [0:NC-1], ey [0:NC-1];
+    reg  signed [7:0] cx [0:NC-1], cy [0:NC-1];
+    reg  [NC-1:0] todo;             // candidates still to issue (CAND) / ring points (RING)
+    reg  signed [7:0] rx [0:NR-1], ry [0:NR-1];
     reg  signed [7:0] bmx, bmy;     // best so far (integer)
     reg  [21:0] bcost;
     reg         bvalid;
-    reg  [3:0]  e_iss;              // evals issued
-    reg  [3:0]  e_res;              // evals completed
+    reg  [EW-1:0] e_iss;            // evals issued
+    reg  [EW-1:0] e_res;            // evals completed
     reg  [1:0]  q;
-    reg  [7:0]  todo_r;
+    reg  [NR-1:0] todo_r;
+    reg  signed [9:0] lpx, lpy;     // the late probe (COARSE)
+    reg  signed [7:0] lcx, lcy;     // ... clipped
     assign busy = ph != P_IDLE;
     assign lambda = lam;
     integer i, ip;                  // ip: the combinational picker only
@@ -206,13 +230,13 @@ module p_me #(
     wire [6:0]  rem_x = mb_width - 7'd1 - mb_x, rem_y = mb_height - 7'd1 - mb_y;
 
     // next candidate / ring point (lowest set bit)
-    reg  [2:0]  pick;
+    reg  [3:0]  pick;
     reg         any;
     always @(*) begin
-        pick = 3'd0;
+        pick = 4'd0;
         any = 1'b0;
-        for (ip = 7; ip >= 0; ip = ip - 1)
-            if ((ph == P_RING) ? todo_r[ip] : (ip < 7 && todo[ip])) begin pick = ip; any = 1'b1; end
+        for (ip = NR - 1; ip >= 0; ip = ip - 1)
+            if ((ph == P_RING) ? todo_r[ip] : (ip < NC && todo[ip])) begin pick = ip; any = 1'b1; end
     end
     wire signed [7:0] px = (ph == P_RING) ? rx[pick] : cx[pick];
     wire signed [7:0] py = (ph == P_RING) ? ry[pick] : cy[pick];
@@ -248,6 +272,11 @@ module p_me #(
             end
             rawx[6] <= col_mvx; rawy[6] <= col_mvy;
             present <= {col_inter, nb_inter, 3'b111};
+            if (COARSE) begin
+                present[NC-1] <= gmv_valid;
+                ex[NC-1] <= gmv_x; ey[NC-1] <= gmv_y;
+                lpx <= prb_x; lpy <= prb_y;
+            end
             ph <= P_C1;
         end
         P_C1: begin
@@ -258,15 +287,19 @@ module p_me #(
             ph <= P_C2;
         end
         P_C2: begin
-            for (i = 0; i < 7; i = i + 1) begin
+            for (i = 0; i < NC; i = i + 1) begin
                 cx[i] <= CLIP16 ? clip16(ex[i], xmin, xmax, kxl, kxh) : clip(ex[i], xmin, xmax);
                 cy[i] <= CLIP16 ? clip16(ey[i], ymin, ymax, kyl, kyh) : clip(ey[i], ymin, ymax);
+            end
+            if (COARSE) begin
+                lcx <= CLIP16 ? clip16(lpx, xmin, xmax, kxl, kxh) : clip(lpx, xmin, xmax);
+                lcy <= CLIP16 ? clip16(lpy, ymin, ymax, kyl, kyh) : clip(lpy, ymin, ymax);
             end
             ph <= P_C3;
         end
         P_C3: begin
             todo <= dedup(present);
-            e_iss <= 4'd0;
+            e_iss <= {EW{1'b0}};
             q <= 2'd0;
             ph <= P_CAND;
         end
@@ -275,14 +308,14 @@ module p_me #(
                 ly_req <= 1'b1;
                 ly_x <= {mx, 4'd0} + {{3{px[7]}}, px};
                 ly_y <= {my, 4'd0} + {{3{py[7]}}, py} + {q, 2'd0};
-                ly_tag <= {2'b0, e_iss, q};
+                ly_tag <= {2'b0, e_iss[3:0], q};
                 if (q == 2'd0) begin
                     iss <= 1'b1;
                     imx <= px; imy <= py;
                 end
                 q <= q + 2'd1;
                 if (q == 2'd3) begin
-                    e_iss <= e_iss + 4'd1;
+                    e_iss <= e_iss + 1'b1;
                     if (ph == P_RING) todo_r[pick] <= 1'b0;
                     else todo[pick] <= 1'b0;
                 end
@@ -302,6 +335,10 @@ module p_me #(
                     todo_r[i] <= 1'b1;
                 end
             end
+            if (COARSE) begin       // the late probe, after the ring points
+                rx[NR-1] <= lcx; ry[NR-1] <= lcy;
+                todo_r[NR-1] <= 1'b1;
+            end
             ph <= P_RING;
         end
         default: begin              // P_FIN
@@ -309,19 +346,19 @@ module p_me #(
             best_mvx <= {{(MVW-10){bmx[7]}}, bmx, 2'b00};
             best_mvy <= {{(MVW-10){bmy[7]}}, bmy, 2'b00};
             best_cost <= bcost;
-            n_evals <= e_iss;
+            n_evals <= e_iss;       // zero-extended
             ph <= P_IDLE;
         end
         endcase
     end
 
-    function [6:0] dedup;
-        input [6:0] pr;
+    function [NC-1:0] dedup;        // candidates 0..6 only (not the gmv candidate)
+        input [NC-1:0] pr;
         integer a, b;
         begin
             dedup = pr;
             if (BUG != 2)
-                for (a = 1; a < 7; a = a + 1)
+                for (a = 1; a < ((BUG == 6) ? NC : 7); a = a + 1)
                     for (b = 0; b < a; b = b + 1)
                         if (pr[a] && pr[b] && cx[a] == cx[b] && cy[a] == cy[b]) dedup[a] = 1'b0;
         end
@@ -398,13 +435,13 @@ module p_me #(
         ev_sad <= r2sad;
         ev_cost <= r2cost;
         if (ph == P_C3) begin
-            e_res <= 4'd0;
+            e_res <= {EW{1'b0}};
             bvalid <= 1'b0;
             skip_ok <= skx[1:0] == 2'b00 && skx[2] == 1'b0 && sky[1:0] == 2'b00 && sky[2] == 1'b0
                        && in_area(skx[9:2], sky[9:2]) && skx[MVW-1:9] == {(MVW-9){skx[8]}}
                        && sky[MVW-1:9] == {(MVW-9){sky[8]}};
         end else if (r2v) begin
-            e_res <= e_res + 4'd1;
+            e_res <= e_res + 1'b1;
             if (!bvalid || r2cost < bcost || (BUG == 1 && r2cost == bcost)) begin
                 bvalid <= 1'b1;
                 bcost <= r2cost;
