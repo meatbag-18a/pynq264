@@ -166,7 +166,9 @@ What `record` does:
 - **Colour tags.** mirrorctl reads the SPS's VUI and tags the MKV (Matroska Colour) with its
   range, **full unless the VUI says limited**, and primaries/transfer/matrix, **BT.709 unless
   it says otherwise**. With x265 the same values also go into the HEVC VUI, so full range
-  survives the re-encode (players then show the right levels).
+  survives the re-encode (players then show the right levels). The chroma siting
+  (`chroma_sample_loc_type`; the board signals 1, centre of the 2 × 2 block) is passed as
+  `-chroma_sample_location` when the VUI has it (ffmpeg 7.1 also carries it over by itself).
 - **x265 too slow: automatic switch to copy.** x265 at slow presets may not keep up with
   1080p30 on every PC. ffmpeg then falls behind and the TS queues in memory. When x265 is
   `--switch-backlog-mb` behind (default 64 MB, about 2 s at 240 Mb/s), mirrorctl switches at
@@ -199,7 +201,7 @@ What `record` does:
   rec.mkv` with the x265 options given. Delete `rec.src.mkv` yourself once the transcode is
   checked.
 - `transcode` keeps the source's colour tags (from ffprobe; unknown means full range,
-  BT.709) and copies the audio.
+  BT.709) and chroma siting (if ffprobe reports one) and copies the audio.
 - **Live view** (`view`, `record --view`) pipes the received TS into mpv (preferred) or
   ffplay, whichever is on `PATH`, with low-latency options and 32/44.1 kHz audio relabelled.
   The player is fed from a separate queue: if it falls behind by 32 MB, data for it is

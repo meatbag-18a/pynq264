@@ -230,7 +230,7 @@ pub fn ffprobe_for(ffmpeg: &str) -> String {
 
 /// `mirrorctl transcode IN OUT`: the video re-encoded with libx265, everything else copied.
 /// The colour tags come from `colour` (ffprobe's view of IN; unknown values default to full
-/// range and BT.709 as in `args`).
+/// range and BT.709 as in `args`); the chroma siting is passed on when ffprobe reports one.
 pub fn transcode_args(inp: &Path, out: &Path, x: &X265, colour: &[(String, String)], o: &Options) -> Vec<String> {
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-nostdin".into(), "-loglevel".into(), o.loglevel.clone(),
                                   "-stats".into(), "-i".into(), inp.to_string_lossy().into_owned(),
@@ -246,6 +246,10 @@ pub fn transcode_args(inp: &Path, out: &Path, x: &X265, colour: &[(String, Strin
               "-color_primaries".into(), get("color_primaries", "bt709"),
               "-color_trc".into(), get("color_transfer", "bt709"),
               "-colorspace".into(), get("color_space", "bt709")]);
+    let cl = get("chroma_location", "");
+    if !cl.is_empty() {
+        a.extend(["-chroma_sample_location".into(), cl]);
+    }
     a.extend(["-f".into(), "matroska".into(), if o.overwrite { "-y" } else { "-n" }.into(),
               out.to_string_lossy().into_owned()]);
     a
@@ -288,7 +292,7 @@ pub fn probe_starts(ffprobe: &str, f: &Path) -> Result<(f64, f64), String> {
 pub fn probe_colour(ffprobe: &str, f: &Path) -> Result<Vec<(String, String)>, String> {
     let out = Command::new(ffprobe)
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries",
-               "stream=codec_name,color_range,color_space,color_transfer,color_primaries",
+               "stream=codec_name,color_range,color_space,color_transfer,color_primaries,chroma_location",
                "-of", "default=noprint_wrappers=1"])
         .arg(f)
         .output()
@@ -377,7 +381,7 @@ mod tests {
 
     fn full_709() -> VideoInfo {
         VideoInfo { profile_idc: 66, level_idc: 51, width: 1920, height: 1080, full_range: Some(true),
-                    colour: Some((1, 1, 1)) }
+                    colour: Some((1, 1, 1)), chroma_loc: None }
     }
 
     #[test]
@@ -421,6 +425,13 @@ mod tests {
         let a = transcode_args(Path::new("a.mkv"), Path::new("b.mkv"), &x, &c, &opts(Video::X265(x.clone()))).join(" ");
         assert!(a.contains("-i a.mkv -map 0:v -map 0:a? -c:a copy -c:v libx265 -preset fast -crf 20 -x265-params repeat-headers=1 -color_range tv \
                             -color_primaries bt709 -color_trc bt709 -colorspace bt709 -f matroska -n b.mkv"), "{}", a);
+        let c = vec![("chroma_location".to_string(), "center".to_string())];
+        let a = transcode_args(Path::new("a.mkv"), Path::new("b.mkv"), &x, &c, &opts(Video::X265(x.clone()))).join(" ");
+        assert!(a.contains("-colorspace bt709 -chroma_sample_location center -f matroska"), "{}", a);
+        let mut v = full_709();
+        v.chroma_loc = Some(1);
+        let a = args(Path::new("rec.mkv"), 48_000, Some(&v), &opts(Video::X265(x.clone()))).join(" ");
+        assert!(a.contains("-colorspace bt709 -chroma_sample_location center -c:a flac"), "{}", a);
         assert_eq!(ffprobe_for("ffmpeg"), "ffprobe");
         assert_eq!(ffprobe_for("/opt/ff/bin/ffmpeg.exe"), "/opt/ff/bin/ffprobe.exe");
         assert_eq!(ffprobe_for("/usr/bin/avconv"), "ffprobe");

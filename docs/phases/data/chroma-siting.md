@@ -1,6 +1,6 @@
 # Chroma siting in the SPS VUI (Phase 7)
 
-**Status:** design and code (2026-12-13); host tests, ffprobe check: see the end.
+**Status:** done on the host (2026-12-13): host tests, C = Python, ffprobe; not on the board.
 
 ## Why
 
@@ -80,26 +80,33 @@ both carry 1.
    sizes × range × colour × num_ref_frames). Done.
 2. C writer = Python writer for 240 configurations (6 sizes × range × colour × deblocking ×
    chroma {none, 0, 1, 2, 5}) with a scratch harness in `build/chroma/`. Done.
-3. `make pump-test` (host tests incl. the new vectors; check_ts on va/vb with
-   `chroma_location=center`).
-4. ffprobe on an Annex B stream = `h264hdr.py --chroma-loc 1` header + the core's NALs:
-   `chroma_location=center`; without the option: `unspecified`, and ffmpeg's decoded MD5s
-   unchanged.
+3. `make pump-test`: pass (host test 469 checks, 0 failures; check_ts on va.ts, vb.ts and
+   the loopback va1: ffprobe `chroma center`, decoded video BIT-EXACT vs
+   `core_320x192_q32.md5`).
+4. Annex B streams of the core's 40 NALs (`core_320x192_q32.264`) with `h264hdr.py` SPS/PPS
+   (320×180) before each IDR: with `chroma_loc=1` ffprobe gives `chroma_location=center`;
+   with the default ffprobe gives `left` (ffmpeg's assumption when the VUI is silent).
+   Both decode to the same 40 frames, equal to the committed MD5 list.
 
 ## mirrorctl
 
 `mirrorctl` copies the H.264 (default) or re-encodes with libx265 (`--video x265`,
 `mirrorctl transcode`). With copy the SPS (and so the siting) is kept bit for bit. For x265
 it passes the colour explicitly (`-color_range`, `-color_primaries`, `-color_trc`,
-`-colorspace`) from the SPS (`h264.rs`) or ffprobe (`transcode_args`), but nothing for the
-chroma location. Plan: parse `chroma_loc_info` in `h264.rs` and add
-`-chroma_sample_location <name>` when the SPS has it (and from ffprobe's `chroma_location`
-in `transcode`), with unit tests; then check with a short x265 encode whether ffmpeg 7.1's
-libx265 writes it into the HEVC VUI.
+`-colorspace`) from the SPS (`h264.rs`) or ffprobe (`transcode_args`), and passed nothing
+for the chroma location. Checked with ffmpeg 7.1.6 here: a libx265 re-encode of the type-1
+stream already reports `center` both in the MKV and in the HEVC elementary stream, with or
+without `-chroma_sample_location` (ffmpeg takes it from the decoded frames). mirrorctl now
+passes it explicitly anyway, like the other colour tags, so it does not depend on that
+ffmpeg behaviour: `h264.rs` parses `chroma_loc_info` (`VideoInfo::chroma_loc`; a short VUI
+there only loses the siting) and `ffmpeg_colour_args()` adds `-chroma_sample_location
+<name>`; `transcode` adds ffprobe's `chroma_location` when it is known. Unit tests: the
+board's SPS (`board_sps_chroma_loc`), the record and transcode argument lists. `join`
+(stream copy into MKV) is unchanged.
 
 ## Files
 
 `sw/pump/h264hdr.c`, `sw/pump/h264hdr.h`, `sw/pump/venc.c`, `sim/hardh264/h264hdr.py`,
 `sw/pump/test/ts_model.py`, `sw/pump/test/video_test.c`, `sw/pump/test/check_ts.py`,
 `docs/protocol.md`, `sw/pump/README.md`, this note; `mirrorctl/src/h264.rs`,
-`mirrorctl/src/ffmpeg.rs` (if the x265 check says it matters).
+`mirrorctl/src/ffmpeg.rs`, `mirrorctl/README.md`.

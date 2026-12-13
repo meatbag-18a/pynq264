@@ -116,6 +116,9 @@ pub struct VideoInfo {
     pub full_range: Option<bool>,
     /// VUI colour_primaries, transfer_characteristics, matrix_coefficients, if present
     pub colour: Option<(u8, u8, u8)>,
+    /// VUI chroma_sample_loc_type_top_field, if chroma_loc_info_present_flag (the board
+    /// signals 1: chroma at the centre of each 2 x 2 block)
+    pub chroma_loc: Option<u8>,
 }
 
 /// Parse an SPS NAL unit (with its header byte).
@@ -185,7 +188,8 @@ pub fn parse_sps(nal: &[u8]) -> Option<VideoInfo> {
         width = width.checked_sub(cx * (l + rr))?;
         height = height.checked_sub(cy * (t + bt))?;
     }
-    let mut info = VideoInfo { profile_idc, level_idc, width, height, full_range: None, colour: None };
+    let mut info = VideoInfo { profile_idc, level_idc, width, height, full_range: None, colour: None,
+                                 chroma_loc: None };
     if b.flag()? {
         // vui_parameters()
         if b.flag()? {
@@ -202,6 +206,11 @@ pub fn parse_sps(nal: &[u8]) -> Option<VideoInfo> {
             if b.flag()? {
                 info.colour = Some((b.u(8)? as u8, b.u(8)? as u8, b.u(8)? as u8));
             }
+        }
+        if b.flag() == Some(true) {
+            // chroma_loc_info_present_flag: top field, bottom field (frames: the same);
+            // a short VUI here only loses the siting, not the rest
+            info.chroma_loc = b.ue().map(|t| t.min(255) as u8);
         }
     }
     Some(info)
@@ -234,14 +243,26 @@ impl VideoInfo {
         )
     }
 
+    /// ffmpeg's -chroma_sample_location name of the VUI's chroma_sample_loc_type, if given
+    /// (type T is AVChromaLocation T + 1).
+    pub fn ffmpeg_chroma_loc(&self) -> Option<&'static str> {
+        const NAMES: [&str; 6] = ["left", "center", "topleft", "top", "bottomleft", "bottom"];
+        self.chroma_loc.and_then(|t| NAMES.get(t as usize).copied())
+    }
+
     /// ffmpeg options that tag the output with this stream's colour (range from the VUI,
-    /// full by default; BT.709 by default).
+    /// full by default; BT.709 by default) and, if the VUI gives it, the chroma siting
+    /// (so an x265 re-encode signals it too).
     pub fn ffmpeg_colour_args(&self) -> Vec<String> {
         let (p, t, m) = self.ffmpeg_colour();
-        vec![
+        let mut a: Vec<String> = vec![
             "-color_range".into(), if self.is_full_range() { "pc" } else { "tv" }.into(),
             "-color_primaries".into(), p, "-color_trc".into(), t, "-colorspace".into(), m,
-        ]
+        ];
+        if let Some(c) = self.ffmpeg_chroma_loc() {
+            a.extend(["-chroma_sample_location".into(), c.into()]);
+        }
+        a
     }
 
     pub fn describe(&self) -> String {
@@ -294,6 +315,21 @@ mod tests {
         assert!(i.is_full_range());
         assert_eq!(i.ffmpeg_colour_args()[1], "pc");
         assert!(i.describe().contains("full range (not in the VUI: assumed)"), "{}", i.describe());
+    }
+
+    // The board's SPS (sim/hardh264/h264hdr.py 1920 1080 --chroma-loc 1, as sw/pump/venc.c
+    // writes it): full range, BT.709, chroma_sample_loc_type 1 (centre of the 2 x 2 block).
+    const SPS_BOARD: &str = "6742c033da01e0089f966e0202034810";
+
+    #[test]
+    fn board_sps_chroma_loc() {
+        let i = parse_sps(&hex(SPS_BOARD)).unwrap();
+        assert_eq!((i.profile_idc, i.level_idc, i.width, i.height), (66, 51, 1920, 1080));
+        assert_eq!((i.full_range, i.colour, i.chroma_loc), (Some(true), Some((1, 1, 1)), Some(1)));
+        assert_eq!(i.ffmpeg_colour_args().join(" "),
+                   "-color_range pc -color_primaries bt709 -color_trc bt709 -colorspace bt709 \
+                    -chroma_sample_location center");
+        assert_eq!(parse_sps(&hex(SPS_FULL)).unwrap().chroma_loc, None);
     }
 
     #[test]
