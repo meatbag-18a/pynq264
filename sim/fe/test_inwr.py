@@ -22,6 +22,7 @@ class Feed:
         self.popped = {"l": 0, "c": 0}
         dut.l_valid.value = 0
         dut.c_valid.value = 0
+        dut.l_more.value = 0
         cocotb.start_soon(self._run())
 
     def push(self, lu, ch):
@@ -48,6 +49,7 @@ class Feed:
                 getattr(dut, n + "_valid").value = int(self.head[n] is not None)
                 if self.head[n] is not None:
                     getattr(dut, n + "_dout").value = self.head[n]
+            dut.l_more.value = int(bool(self.q["l"]))
 
     async def drained(self):
         for _ in range(200000):
@@ -211,7 +213,7 @@ async def aborted_frames(dut):
 @cocotb.test()
 async def framing_errors(dut):
     """Streams that fe_pack never produces: a row missing, a row too many, the last-row flag
-    on the wrong row, half a luma pair, headers that differ, a header inside a frame. Each
+    on the wrong row, half a luma pair, a header inside a frame. Each
     sets err_frame, the broken frame is not handed over, and frames pass afterwards."""
     hp, feed, enc, rng = await init(dut)
     n_ok = 0
@@ -235,17 +237,13 @@ async def framing_errors(dut):
     def chroma_early_last(lu, ch):
         return lu, ch[:1] + [e | (1 << 64) for e in ch[1:5]] + ch[5:]
 
-    def hdr_differs(lu, ch):
-        return lu, [ch[0] ^ (1 << 40)] + ch[1:]
-
-    for fn in (missing_row, extra_row, early_last, half_pair, chroma_short, chroma_early_last, hdr_differs):
+    for fn in (missing_row, extra_row, early_last, half_pair, chroma_short, chroma_early_last):
         lu, ch = fn(*fifo_entries(pic(rng, 32, 20)))
         n = len(enc.frames)
         feed.push(lu, ch)
         await idle(dut, hp, feed)
         assert int(dut.err_frame.value) == 1, fn.__name__
-        if fn is not hdr_differs:                      # (that one is written from the luma header)
-            assert len(enc.frames) == n, fn.__name__
+        assert len(enc.frames) == n, fn.__name__
         dut.en.value = 0
         await ClockCycles(dut.clk, 3)
         assert int(dut.err_frame.value) == 0
@@ -328,6 +326,7 @@ async def disable_and_video_reset(dut):
     feed.clear()
     dut.l_valid.value = 0
     dut.c_valid.value = 0
+    dut.l_more.value = 0
     dut.vflush.value = 1
     await ClockCycles(dut.clk, 5)
     dut.vflush.value = 0

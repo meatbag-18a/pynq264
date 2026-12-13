@@ -26,6 +26,7 @@ module fe_afifo #(
 	input  wire         pop,
 	output reg  [W-1:0] dout,
 	output reg          valid = 1'b0,
+	output wire         more,           // another entry is behind the head
 	output wire         rflush          // wrst as seen in rclk
 );
 	function [AW:0] g2b(input [AW:0] g);
@@ -64,7 +65,8 @@ module fe_afifo #(
 	end
 
 	sync_bits srst (.clk(rclk), .d(wrst), .q(rflush));
-	wire        fetch = (wptr_r != rptr) && (!valid || pop) && !rflush;
+	assign more = wptr_r != rptr;
+	wire        fetch = more && (!valid || pop) && !rflush;
 	wire [AW:0] rnext = rptr + 1'b1;
 	always @(posedge rclk)
 		if (fetch)

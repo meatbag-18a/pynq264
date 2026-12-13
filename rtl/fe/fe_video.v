@@ -130,12 +130,12 @@ module fe_video #(
 		if (ovf) ovf_tog <= ~ovf_tog;
 
 	// ---------------- crossing
-	wire        l_valid, c_valid, l_pop, c_pop, vflush;
+	wire        l_valid, c_valid, l_pop, c_pop, l_more, vflush;
 	wire [66:0] l_dout, c_dout;
 	fe_afifo #(.W(67), .AW(FIFO_AW), .BUG(BUG)) lfifo (.wclk(vid_clk), .wrst(vrst), .push(l_push), .din(l_din),
-		.full(l_full), .rclk(ps_clk), .pop(l_pop), .dout(l_dout), .valid(l_valid), .rflush(vflush));
+		.full(l_full), .rclk(ps_clk), .pop(l_pop), .dout(l_dout), .valid(l_valid), .more(l_more), .rflush(vflush));
 	fe_afifo #(.W(67), .AW(FIFO_AW), .BUG(BUG)) cfifo (.wclk(vid_clk), .wrst(vrst), .push(c_push), .din(c_din),
-		.full(c_full), .rclk(ps_clk), .pop(c_pop), .dout(c_dout), .valid(c_valid), .rflush());
+		.full(c_full), .rclk(ps_clk), .pop(c_pop), .dout(c_dout), .valid(c_valid), .more(), .rflush());
 	wire unsup_p, ovf_p;
 	sync_bits #(2) sst (.clk(ps_clk), .d({unsup, ovf_tog}), .q({unsup_p, ovf_p}));
 
@@ -143,7 +143,7 @@ module fe_video #(
 	wire err_axi, err_frame;
 	fe_inwr #(.STRIDE(IN_STRIDE), .MAXO(MAXO), .BUG(BUG)) inwr (.clk(ps_clk), .en(fe_enable), .vflush(vflush),
 		.in_base(in_base),
-		.l_valid(l_valid), .l_dout(l_dout), .l_pop(l_pop), .c_valid(c_valid), .c_dout(c_dout), .c_pop(c_pop),
+		.l_valid(l_valid), .l_more(l_more), .l_dout(l_dout), .l_pop(l_pop), .c_valid(c_valid), .c_dout(c_dout), .c_pop(c_pop),
 		.hp_awaddr(hp_awaddr), .hp_awlen(hp_awlen), .hp_awvalid(hp_awvalid), .hp_awready(hp_awready),
 		.hp_wdata(hp_wdata), .hp_wstrb(hp_wstrb), .hp_wlast(hp_wlast), .hp_wvalid(hp_wvalid),
 		.hp_wready(hp_wready), .hp_bresp(hp_bresp), .hp_bvalid(hp_bvalid), .hp_bready(hp_bready),

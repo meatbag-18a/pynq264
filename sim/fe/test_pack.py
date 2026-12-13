@@ -10,9 +10,17 @@ from fe_tb import K_ABORT, K_DATA, K_EOF, K_HDR, ds_rows, fifo_entries, hdr_word
 HDR = hdr_word(0x123456789, 3, 2, 5, 1, 0, 1)
 
 
-def norm(e):
-    """Terminators carry no data (the data bits are whatever was there)."""
-    return e if (e >> 65) in (K_DATA, K_HDR) else (e >> 65) << 65
+def xint(v):
+    """Unknown bits (don't-care data of headers and terminators) read as 0."""
+    return int(str(v).lower().replace("x", "0").replace("z", "0"), 2)
+
+
+def norm(e, luma=False):
+    """Terminators and the luma header carry no data (the bits are whatever was there)."""
+    k = e >> 65
+    if k == K_HDR and not luma:
+        return e & ~(1 << 64)              # (the last-row bit of a header means nothing)
+    return e if k == K_DATA else k << 65
 
 
 class Bench:
@@ -34,10 +42,10 @@ class Bench:
             self.cyc += 1
             if int(dut.l_push.value):
                 assert not int(dut.l_full.value), "push into a full luma FIFO"
-                self.lu.append(norm(int(dut.l_din.value)))
+                self.lu.append(norm(xint(dut.l_din.value), luma=True))
             if int(dut.c_push.value):
                 assert not int(dut.c_full.value), "push into a full chroma FIFO"
-                self.ch.append(norm(int(dut.c_din.value)))
+                self.ch.append(norm(xint(dut.c_din.value)))
             self.ovf += int(dut.ovf.value)
             lf, cf = self.l_full(self.cyc), self.c_full(self.cyc)
             if self.block:
@@ -128,8 +136,7 @@ async def init(dut):
 
 def want(ycc):
     lu, ch = fifo_entries(ycc)
-    h = (K_HDR << 65) | HDR
-    return [h] + lu[1:], [h] + ch[1:]
+    return [K_HDR << 65] + lu[1:], [(K_HDR << 65) | HDR] + ch[1:]
 
 
 @cocotb.test()
@@ -146,7 +153,9 @@ async def frames(dut):
         wl += a
         wc += c
     assert b.lu == wl, "luma entries"
-    assert b.ch == wc, "chroma entries"
+    d = next((i for i, (x, y) in enumerate(zip(b.ch, wc)) if x != y), None)
+    assert b.ch == wc, f"chroma entries: {len(b.ch)} vs {len(wc)}, first difference at {d}: " \
+        f"{b.ch[d]:#x} vs {wc[d]:#x}" if d is not None else "chroma entries: length"
     assert b.ovf == 0
 
 
@@ -159,7 +168,8 @@ async def full_at_header(dut):
     ycc = rng.integers(0, 256, (4, 32, 3), dtype=np.uint8)
     for which in ("l", "c"):
         n0 = (len(b.lu), len(b.ch), b.ovf)
-        setattr(b, which + "_full", lambda cyc, c0=b.cyc: int(cyc < c0 + 6))
+        setattr(b, which + "_full", lambda cyc, c0=b.cyc: int(cyc < c0 + 8))
+        await ClockCycles(dut.clk, 2)
         await b.frame(ycc)
         assert (len(b.lu), len(b.ch)) == n0[:2] and b.ovf == n0[2] + 1, which
         await b.frame(ycc)

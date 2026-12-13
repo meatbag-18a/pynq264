@@ -4,17 +4,25 @@
 // half (docs/frontend-interface.md).
 //
 // Layout (docs/h264-core.md D8 / 4.1): MB n of the frame at buffer + 384 n; in it luma row
-// r at 16 r (16 B), Cb row r at 256 + 8 r, Cr row r at 320 + 8 r (8 B each). So a luma
-// line becomes one 2-beat burst per MB and a chroma row one 1-beat burst per MB and
-// component, 384 B apart. Bursts are 16-byte aligned and never cross 4 KiB. Entries of the
-// last picture row (flag [64]) are written again, 16 B (luma) or 8 B (chroma) further on,
-// for each of the vpad (vpad / 2) padding rows; those bursts queue up in the FIFOs and
-// drain in the vertical blanking.
+// r at 16 r (16 B), Cb row r at 256 + 8 r, Cr row r at 320 + 8 r (8 B each). A luma line
+// becomes one 2-beat burst per MB, a chroma row one 1-beat burst per MB and component.
+// Bursts are aligned to their size and never cross 4 KiB. Entries of the last picture row
+// (flag [64]) are written vpad + 1 (chroma: vpad / 2 + 1) times, 16 B (8 B) apart, as
+// 1-beat bursts: the entry stays at the FIFO head until its last copy. Those bursts queue
+// up in the FIFOs and drain in the vertical blanking.
 //
-// AXI: one ID, up to MAXO bursts outstanding; AW and W of a burst are issued together (W
-// starts in the same clock as AWVALID); a new burst can follow in the clock in which the
-// previous one's AW and last W beat are accepted. Luma and chroma bursts alternate when
-// both wait.
+// No data registers: W data is the head of the luma or the chroma FIFO (its block RAM
+// output register). A luma burst is issued when both of its entries are in the FIFO.
+// One address register per stream holds the address of its next burst and is stepped at
+// each issue (+384 to the next MB, a per-frame constant back to the start of the next
+// line, ...). Address = {hi, 22 bits}: the registers are 23 bits wide and start at
+// in_base[21:0], so `hi` (in_base[31:22] + buffer) only needs + 1 when bit 22 is set.
+//
+// AXI: one ID, up to MAXO bursts outstanding, one burst's W beats at a time; AW and the
+// first W beat can follow the previous burst's last beat without a gap when the other
+// stream is next. A burst that has been issued is always completed: if its data does not
+// come (frame cut, video reset, error), the missing beats are sent with whatever is on
+// the bus (the frame is not handed over).
 //
 // Frames: with both FIFO heads on a header the frame is opened: with a free buffer (and
 // `en`) it is written, otherwise dropped (drop_pulse if enabled) by discarding entries up
@@ -23,9 +31,10 @@
 // the next handed-over frame carries frm_flags[0]. `vflush` (video reset) ends the frame
 // in progress the same way. en = 0: the frame in progress is cut, the hand-off queue is
 // emptied, all three buffers are free and the error flags are cleared.
+// The frame header is taken from the chroma FIFO's header entry.
 `default_nettype none
 module fe_inwr #(
-	parameter [31:0]  STRIDE = 32'h0040_0000,
+	parameter [31:0]  STRIDE = 32'h0040_0000,     // must be 4 MiB (address split above)
 	parameter integer MAXO   = 8,
 	parameter integer BUG    = 0
 ) (
@@ -35,11 +44,12 @@ module fe_inwr #(
 	input  wire [31:0] in_base,
 	// FIFO read sides
 	input  wire        l_valid,
+	input  wire        l_more,
 	input  wire [66:0] l_dout,
-	output reg         l_pop,
+	output wire        l_pop,
 	input  wire        c_valid,
 	input  wire [66:0] c_dout,
-	output reg         c_pop,
+	output wire        c_pop,
 	// AXI3 write master
 	output reg  [31:0] hp_awaddr,
 	output reg  [3:0]  hp_awlen,
@@ -48,7 +58,7 @@ module fe_inwr #(
 	output wire [63:0] hp_wdata,
 	output wire [7:0]  hp_wstrb,
 	output wire        hp_wlast,
-	output reg         hp_wvalid = 1'b0,
+	output wire        hp_wvalid,
 	input  wire        hp_wready,
 	input  wire [1:0]  hp_bresp,
 	input  wire        hp_bvalid,
@@ -56,12 +66,12 @@ module fe_inwr #(
 	// hand-off
 	input  wire        rel_valid,
 	input  wire [1:0]  rel_buf,
-	output reg         frm_valid = 1'b0,
+	output wire        frm_valid,
 	input  wire        frm_ready,
-	output reg  [1:0]  frm_buf,
-	output reg  [32:0] frm_pts,
-	output reg  [7:0]  frm_mbw, frm_mbh,
-	output reg  [7:0]  frm_flags,
+	output wire [1:0]  frm_buf,
+	output wire [32:0] frm_pts,
+	output wire [7:0]  frm_mbw, frm_mbh,
+	output wire [7:0]  frm_flags,
 	output reg         drop_pulse = 1'b0,
 	output reg         err_axi = 1'b0,
 	output reg         err_frame = 1'b0
@@ -72,6 +82,8 @@ module fe_inwr #(
 	wire [1:0]  lkind = l_dout[66:65];
 	wire [1:0]  ckind = c_dout[66:65];
 	wire        l_lr = l_dout[64], c_lr = c_dout[64];
+	wire        l_isd = l_valid && lkind == K_DATA;
+	wire        c_isd = c_valid && ckind == K_DATA;
 
 	reg  [1:0]  fst = F_IDLE;
 	reg         kill = 1'b0;             // the frame being written will not be handed over
@@ -80,96 +92,124 @@ module fe_inwr #(
 	reg  [2:0]  b_enc = 3'b000;          // buffer belongs to the encoder half
 	reg  [1:0]  cur = 2'd0;
 	reg         pend_disc = 1'b1;
-	// header of the frame being written
-	reg  [32:0] h_pts;
+	// of the frame being written
 	reg  [7:0]  h_mbw, h_mbh;
 	reg  [3:0]  h_vpad;
-	reg  [2:0]  h_fl;                    // {lim, ycc, disc}
-	reg  [21:0] rowbytes;                // 384 * mbw
+	reg  [9:0]  hi0, hi1;                // address bits 31:22, and + 1
+	reg  [16:0] lwrap, cwrap;            // steps from a line's last burst to the next line's first
 
-	// ---------------- luma channel
+	// ---------------- stream state
 	reg         l_half = 1'b0, l_complete = 1'b0, l_bad = 1'b0;
-	reg  [63:0] l_h0;
-	reg         lh_v = 1'b0;             // a 2-beat burst waits
-	reg  [127:0] lh_d;
-	reg  [31:0] lh_addr;
-	reg  [3:0]  lh_rep;
-	reg  [31:0] l_addr, l_mbrow;
+	reg  [22:0] la;                      // address of the next luma burst
+	reg  [3:0]  l_rep;                   // copies of the head entry already issued (last row)
 	reg  [7:0]  l_mbx, l_mby;
 	reg  [3:0]  l_sub;
-	// ---------------- chroma channel
 	reg         c_sel = 1'b0, c_complete = 1'b0, c_bad = 1'b0;
-	reg         ch_v = 1'b0;             // a 1-beat burst waits
-	reg  [63:0] ch_d;
-	reg  [31:0] ch_addr;
-	reg  [2:0]  ch_rep;
-	reg  [31:0] c_addr, c_mbrow;
+	reg  [22:0] ca;
+	reg  [2:0]  c_rep;
 	reg  [7:0]  c_mbx, c_mby;
 	reg  [2:0]  c_sub;
+	wire        l_eol = l_mbx == h_mbw - 8'd1;
+	wire        c_eol = c_mbx == h_mbw - 8'd1;
+	wire [2:0]  vp2 = h_vpad[3:1];
 
-	// ---------------- AXI issue
+	// ---------------- W engine: one burst at a time
+	reg         w_act = 1'b0;            // a burst's beats are being sent
+	reg         w_ch;                    // 0 luma, 1 chroma
+	reg         w_two;                   // one more beat after the current one
+	reg         w_keep;                  // the entry stays at the head (a further copy follows)
+	reg         w_dummy = 1'b0;          // send the rest without data
 	reg  [3:0]  outst = 4'd0;
 	reg         prio_c = 1'b0;
-	reg         w_two = 1'b0;
-	reg  [127:0] wd;
-	wire        aw_free = !hp_awvalid || hp_awready;
-	wire        w_free  = !hp_wvalid || (hp_wready && !w_two);
-	wire        can     = aw_free && w_free && outst < MAXO && !kill;
-	wire        pick_l  = lh_v && (!ch_v || !prio_c);
-	wire        iss_l   = can && pick_l;
-	wire        iss_c   = can && ch_v && !pick_l;
-	assign hp_wdata  = wd[63:0];
+	wire        w_isd  = w_ch ? c_isd : l_isd;
+	wire        w_fill = w_dummy || kill || (w_ch ? c_valid : l_valid) && !w_isd;   // data will not come
+	assign hp_wvalid = w_act && (w_isd || w_fill);
+	assign hp_wdata  = w_ch ? c_dout[63:0] : l_dout[63:0];
 	assign hp_wstrb  = 8'hff;
 	assign hp_wlast  = !w_two;
 	assign hp_bready = 1'b1;
-	wire        axi_idle = outst == 4'd0 && !hp_awvalid && !hp_wvalid;
+	wire        w_beat = hp_wvalid && hp_wready;
+	wire        w_take = w_beat && !w_fill && !w_keep;           // the beat takes the head entry
+	wire        w_end  = w_beat && !w_two;
+	wire        axi_idle = outst == 4'd0 && !hp_awvalid && !w_act;
 
-	// ---------------- pops (combinational: the FIFO heads fall through)
+	// ---------------- issue
+	wire        writing = fst == F_WRITE && !kill;
+	wire        aw_free = !hp_awvalid || hp_awready;
+	wire        slot    = aw_free && outst < MAXO;
+	// a stream may be issued while its own burst is not on the W channel (its head then is
+	// the next entry); the other stream may follow in the clock of the last beat
+	wire        l_rdy = writing && !l_done && !l_complete && l_isd && (l_lr || l_more);
+	wire        c_rdy = writing && !c_done && !c_complete && c_isd;
+	wire        l_can = l_rdy && slot && (!w_act || (w_end && w_ch));
+	wire        c_can = c_rdy && slot && (!w_act || (w_end && !w_ch));
+	wire        iss_l = l_can && (!c_can || !prio_c);
+	wire        iss_c = c_can && !iss_l;
+	wire        l_last_copy = !l_lr || BUG == 10 || l_rep == h_vpad;
+	wire        c_last_copy = !c_lr || BUG == 10 || c_rep == vp2;
+	// address steps (sign-extended): to the next burst of the stream
+	wire [8:0]  l_back = 9'd384 - {1'b0, h_vpad, 4'd0};          // 384 - 16 vpad
+	wire [8:0]  c_back = 9'd320 - {3'd0, vp2, 3'd0};             // 320 - 8 (vpad / 2)
+	reg  [16:0] l_step, c_step;
+	always @(*) begin
+		if (!l_lr)                                               // 2-beat burst, one MB of a line
+			l_step = !l_eol ? 17'd384 : l_sub == 4'd15 ? 17'd144 : lwrap;
+		else if (!l_last_copy)
+			l_step = 17'd16;
+		else if (!l_half)                                        // to the second beat's first copy
+			l_step = {8'd0, l_back} - 17'd376;                   // 8 - 16 vpad
+		else
+			l_step = {8'd0, l_back} - 17'd8;                     // 376 - 16 vpad
+		if (!c_lr)
+			c_step = !c_sel ? (BUG == 11 ? 17'd56 : 17'd64) : !c_eol ? (BUG == 11 ? 17'd328 : 17'd320) :
+			         c_sub == 3'd7 ? 17'd264 : cwrap;
+		else if (!c_last_copy)
+			c_step = 17'd8;
+		else if (!c_sel)
+			c_step = {8'd0, c_back} - 17'd256;                   // 64 - 8 (vpad / 2)
+		else
+			c_step = {8'd0, c_back};                             // 320 - 8 (vpad / 2)
+	end
+
+	// ---------------- pops
 	wire l_hdr = l_valid && lkind == K_HDR;
 	wire c_hdr = c_valid && ckind == K_HDR;
 	wire open  = fst == F_IDLE && l_hdr && c_hdr;
-	wire l_term = lkind == K_EOF || lkind == K_ABORT;
-	wire c_term = ckind == K_EOF || ckind == K_ABORT;
-	wire l_dis  = kill || l_complete;                    // discard luma data
-	wire c_dis  = kill || c_complete;
-	// luma data: first beat into l_h0, second (with the first) into the burst register
-	wire l_take0 = fst == F_WRITE && !l_done && l_valid && lkind == K_DATA && !l_dis && !l_half;
-	wire l_take1 = fst == F_WRITE && !l_done && l_valid && lkind == K_DATA && !l_dis && l_half && !lh_v;
-	wire c_take  = fst == F_WRITE && !c_done && c_valid && ckind == K_DATA && !c_dis && !ch_v;
-	wire l_end   = fst == F_WRITE && !l_done && l_valid && l_term && (!lh_v || kill);
-	wire c_end   = fst == F_WRITE && !c_done && c_valid && c_term && (!ch_v || kill);
-	always @(*) begin
-		l_pop = 1'b0;
-		c_pop = 1'b0;
-		case (fst)
-			F_IDLE: begin
-				l_pop = l_valid && (lkind != K_HDR || c_hdr);
-				c_pop = c_valid && (ckind != K_HDR || l_hdr);
-			end
-			F_WRITE: begin
-				l_pop = l_take0 || l_take1 || l_end ||
-				        (!l_done && l_valid && lkind == K_DATA && l_dis);
-				c_pop = c_take || c_end ||
-				        (!c_done && c_valid && ckind == K_DATA && c_dis);
-			end
-			default: begin                               // F_DROP: up to the terminators
-				l_pop = !l_done && l_valid && lkind != K_HDR;
-				c_pop = !c_done && c_valid && ckind != K_HDR;
-			end
-		endcase
-	end
+	wire l_term = l_valid && (lkind == K_EOF || lkind == K_ABORT);
+	wire c_term = c_valid && (ckind == K_EOF || ckind == K_ABORT);
+	wire l_busy = w_act && !w_ch;                                // the luma head belongs to a burst
+	wire c_busy = w_act && w_ch;
+	// data that will not be written: after a kill, or beyond the last row
+	wire l_dis  = fst == F_WRITE && !l_done && l_isd && (kill || l_complete) && !l_busy;
+	wire c_dis  = fst == F_WRITE && !c_done && c_isd && (kill || c_complete) && !c_busy;
+	wire l_end  = fst == F_WRITE && !l_done && l_term && !l_busy;
+	wire c_end  = fst == F_WRITE && !c_done && c_term && !c_busy;
+	wire l_idle_pop = fst == F_IDLE && l_valid && (lkind != K_HDR || c_hdr);
+	wire c_idle_pop = fst == F_IDLE && c_valid && (ckind != K_HDR || l_hdr);
+	wire l_drop_pop = fst == F_DROP && !l_done && l_valid && lkind != K_HDR;
+	wire c_drop_pop = fst == F_DROP && !c_done && c_valid && ckind != K_HDR;
+	assign l_pop = (w_take && !w_ch) || l_dis || l_end || l_idle_pop || l_drop_pop;
+	assign c_pop = (w_take && w_ch) || c_dis || c_end || c_idle_pop || c_drop_pop;
+	wire l_took = w_take && !w_ch;                               // a luma entry was written
+	wire c_took = w_take && w_ch;
 
 	// first free buffer
 	wire        any_free = b_free != 3'b000;
 	wire [1:0]  first_free = b_free[0] ? 2'd0 : b_free[1] ? 2'd1 : 2'd2;
-	wire [31:0] buf_base = {in_base[31:12], 12'd0} + (first_free == 2'd0 ? 32'd0 :
-	                        first_free == 2'd1 ? STRIDE : {STRIDE[30:0], 1'b0});
-	wire [7:0]  hd_mbw = l_dout[40:33];
+	wire [7:0]  hd_mbw = c_dout[40:33];
+	wire [16:0] hd_rowbytes = {1'b0, hd_mbw, 8'd0} + {2'b0, hd_mbw, 7'd0};
 
-	// hand-off queue (at most three frames wait)
+	// hand-off queue (at most three frames wait): written when the frame is opened, made
+	// visible when it is complete; the head is read straight from the LUT RAM
 	reg  [53:0] q_mem [0:3];
 	reg  [2:0]  q_w = 3'd0, q_r = 3'd0;
 	wire [53:0] q_head = q_mem[q_r[1:0]];
+	assign frm_valid = q_w != q_r;
+	assign frm_buf   = q_head[53:52];
+	assign frm_flags = {5'd0, q_head[51:49]};
+	assign frm_mbh   = q_head[48:41];
+	assign frm_mbw   = q_head[40:33];
+	assign frm_pts   = q_head[32:0];
 	wire        frame_end = fst == F_WRITE && l_done && c_done && (axi_idle || BUG == 12);
 	wire        good = l_ok && c_ok && !kill && en;
 
@@ -179,85 +219,71 @@ module fe_inwr #(
 		// ---- AXI
 		if (hp_awvalid && hp_awready)
 			hp_awvalid <= 1'b0;
-		if (hp_wvalid && hp_wready) begin
-			if (w_two) begin
-				wd[63:0] <= wd[127:64];
-				w_two    <= 1'b0;
-			end else
-				hp_wvalid <= 1'b0;
+		if (w_beat) begin
+			if (w_two)
+				w_two <= 1'b0;
+			else begin
+				w_act   <= 1'b0;
+				w_dummy <= 1'b0;
+			end
+			if (w_fill)
+				w_dummy <= w_two;                // once without data, the rest too
 		end
 		if (iss_l) begin
 			hp_awvalid <= 1'b1;
-			hp_awaddr  <= lh_addr;
-			hp_awlen   <= 4'd1;
-			hp_wvalid  <= 1'b1;
-			wd         <= lh_d;
-			w_two      <= 1'b1;
-			prio_c     <= 1'b1;
-			if (lh_rep != 4'd0) begin
-				lh_rep  <= lh_rep - 4'd1;
-				lh_addr <= lh_addr + 32'd16;
-			end else
-				lh_v <= 1'b0;
+			hp_awaddr  <= {la[22] ? hi1 : hi0, la[21:0]};
+			hp_awlen   <= {3'd0, !l_lr};
+			w_act  <= 1'b1;
+			w_ch   <= 1'b0;
+			w_two  <= !l_lr;
+			w_keep <= !l_last_copy;
+			w_dummy <= 1'b0;
+			prio_c <= 1'b1;
+			la     <= la + {{6{l_step[16]}}, l_step};
+			l_rep  <= l_last_copy ? 4'd0 : l_rep + 4'd1;
 		end
 		if (iss_c) begin
 			hp_awvalid <= 1'b1;
-			hp_awaddr  <= ch_addr;
+			hp_awaddr  <= {ca[22] ? hi1 : hi0, ca[21:0]};
 			hp_awlen   <= 4'd0;
-			hp_wvalid  <= 1'b1;
-			wd[63:0]   <= ch_d;
-			w_two      <= 1'b0;
-			prio_c     <= 1'b0;
-			if (ch_rep != 3'd0) begin
-				ch_rep  <= ch_rep - 3'd1;
-				ch_addr <= ch_addr + 32'd8;
-			end else
-				ch_v <= 1'b0;
+			w_act  <= 1'b1;
+			w_ch   <= 1'b1;
+			w_two  <= 1'b0;
+			w_keep <= !c_last_copy;
+			w_dummy <= 1'b0;
+			prio_c <= 1'b0;
+			ca     <= ca + {{6{c_step[16]}}, c_step};
+			c_rep  <= c_last_copy ? 3'd0 : c_rep + 3'd1;
 		end
 		outst <= outst + (iss_l || iss_c) - hp_bvalid;
 		if (hp_bvalid && hp_bresp != 2'b00) begin
 			err_axi <= 1'b1;
 			kill    <= 1'b1;
 		end
-		if (kill) begin
-			lh_v <= 1'b0;
-			ch_v <= 1'b0;
-		end
 
-		// ---- luma data
-		if (l_take0) begin
-			l_h0   <= l_dout[63:0];
-			l_half <= 1'b1;
-		end
-		if (l_take1) begin
-			lh_d    <= {l_dout[63:0], l_h0};
-			lh_v    <= 1'b1;
-			lh_addr <= l_addr;
-			lh_rep  <= (l_lr && BUG != 10) ? h_vpad : 4'd0;
-			l_half  <= 1'b0;
-			if (l_mbx != h_mbw - 8'd1) begin
-				l_mbx  <= l_mbx + 8'd1;
-				l_addr <= l_addr + 32'd384;
-			end else begin
-				l_mbx <= 8'd0;
-				if (l_lr) begin
-					l_complete <= 1'b1;
-					if (l_mby != h_mbh - 8'd1 || l_sub != 4'd15 - h_vpad)
-						l_bad <= 1'b1;
-				end else if (l_sub == 4'd15) begin
-					l_sub   <= 4'd0;
-					l_mby   <= l_mby + 8'd1;
-					l_mbrow <= l_mbrow + rowbytes;
-					l_addr  <= l_mbrow + rowbytes;
-					if (l_mby == h_mbh - 8'd1)
-						l_bad <= 1'b1;
-				end else begin
-					l_sub  <= l_sub + 4'd1;
-					l_addr <= l_mbrow + {l_sub + 4'd1, 4'd0};
+		// ---- luma entries written
+		if (l_took) begin
+			l_half <= ~l_half;
+			if (l_half) begin
+				if (!l_eol)
+					l_mbx <= l_mbx + 8'd1;
+				else begin
+					l_mbx <= 8'd0;
+					if (l_lr) begin
+						l_complete <= 1'b1;
+						if (l_mby != h_mbh - 8'd1 || l_sub != 4'd15 - h_vpad)
+							l_bad <= 1'b1;
+					end else if (l_sub == 4'd15) begin
+						l_sub <= 4'd0;
+						l_mby <= l_mby + 8'd1;
+						if (l_mby == h_mbh - 8'd1)
+							l_bad <= 1'b1;
+					end else
+						l_sub <= l_sub + 4'd1;
 				end
 			end
 		end
-		if (fst == F_WRITE && !l_done && l_valid && lkind == K_DATA && l_complete && !kill)
+		if (l_dis && l_complete && !kill)
 			l_bad <= 1'b1;                               // data after the last row
 		if (l_end) begin
 			l_done <= 1'b1;
@@ -265,44 +291,35 @@ module fe_inwr #(
 			if (lkind == K_EOF && !kill && (!l_complete || l_half || l_bad))
 				err_frame <= 1'b1;
 		end
-		if (fst != F_IDLE && !l_done && l_hdr) begin     // a header inside a frame
+		if (fst != F_IDLE && !l_done && l_hdr && !l_busy) begin  // a header inside a frame
 			l_done    <= 1'b1;
 			l_ok      <= 1'b0;
 			err_frame <= 1'b1;
 		end
 
-		// ---- chroma data
-		if (c_take) begin
-			ch_d    <= c_dout[63:0];
-			ch_v    <= 1'b1;
-			ch_addr <= c_addr;
-			ch_rep  <= c_lr ? h_vpad[3:1] : 3'd0;
-			c_sel   <= ~c_sel;
-			if (!c_sel)
-				c_addr <= c_addr + (BUG == 11 ? 32'd56 : 32'd64);
-			else if (c_mbx != h_mbw - 8'd1) begin
-				c_mbx  <= c_mbx + 8'd1;
-				c_addr <= c_addr + (BUG == 11 ? 32'd328 : 32'd320);
-			end else begin
-				c_mbx <= 8'd0;
-				if (c_lr) begin
-					c_complete <= 1'b1;
-					if (c_mby != h_mbh - 8'd1 || c_sub != 3'd7 - h_vpad[3:1])
-						c_bad <= 1'b1;
-				end else if (c_sub == 3'd7) begin
-					c_sub   <= 3'd0;
-					c_mby   <= c_mby + 8'd1;
-					c_mbrow <= c_mbrow + rowbytes;
-					c_addr  <= c_mbrow + rowbytes + 32'd256;
-					if (c_mby == h_mbh - 8'd1)
-						c_bad <= 1'b1;
-				end else begin
-					c_sub  <= c_sub + 3'd1;
-					c_addr <= c_mbrow + 32'd256 + {c_sub + 3'd1, 3'd0};
+		// ---- chroma entries written
+		if (c_took) begin
+			c_sel <= ~c_sel;
+			if (c_sel) begin
+				if (!c_eol)
+					c_mbx <= c_mbx + 8'd1;
+				else begin
+					c_mbx <= 8'd0;
+					if (c_lr) begin
+						c_complete <= 1'b1;
+						if (c_mby != h_mbh - 8'd1 || c_sub != 3'd7 - vp2)
+							c_bad <= 1'b1;
+					end else if (c_sub == 3'd7) begin
+						c_sub <= 3'd0;
+						c_mby <= c_mby + 8'd1;
+						if (c_mby == h_mbh - 8'd1)
+							c_bad <= 1'b1;
+					end else
+						c_sub <= c_sub + 3'd1;
 				end
 			end
 		end
-		if (fst == F_WRITE && !c_done && c_valid && ckind == K_DATA && c_complete && !kill)
+		if (c_dis && c_complete && !kill)
 			c_bad <= 1'b1;
 		if (c_end) begin
 			c_done <= 1'b1;
@@ -310,14 +327,14 @@ module fe_inwr #(
 			if (ckind == K_EOF && !kill && (!c_complete || c_sel || c_bad))
 				err_frame <= 1'b1;
 		end
-		if (fst != F_IDLE && !c_done && c_hdr) begin
+		if (fst != F_IDLE && !c_done && c_hdr && !c_busy) begin
 			c_done    <= 1'b1;
 			c_ok      <= 1'b0;
 			err_frame <= 1'b1;
 		end
 		if (fst == F_DROP) begin
-			if (l_pop && l_term) l_done <= 1'b1;
-			if (c_pop && c_term) c_done <= 1'b1;
+			if (l_drop_pop && l_term) l_done <= 1'b1;
+			if (c_drop_pop && c_term) c_done <= 1'b1;
 			if (l_done && c_done) fst <= F_IDLE;
 		end
 
@@ -329,20 +346,21 @@ module fe_inwr #(
 				kill <= 1'b0;
 				cur <= first_free;
 				b_free[first_free] <= 1'b0;
-				h_pts  <= l_dout[32:0];
+				q_mem[q_w[1:0]] <= {first_free, c_dout[55:54], c_dout[53] | pend_disc, c_dout[48:0]};
 				h_mbw  <= hd_mbw;
-				h_mbh  <= l_dout[48:41];
-				h_vpad <= l_dout[52:49];
-				h_fl   <= l_dout[55:53];
-				rowbytes <= {hd_mbw, 8'd0} + {hd_mbw, 7'd0};
-				l_addr <= buf_base; l_mbrow <= buf_base;
-				c_addr <= buf_base + 32'd256; c_mbrow <= buf_base;
+				h_mbh  <= c_dout[48:41];
+				h_vpad <= c_dout[52:49];
+				lwrap  <= 17'd400 - hd_rowbytes;
+				cwrap  <= 17'd328 - hd_rowbytes;
+				hi0 <= in_base[31:22] + {8'd0, first_free};
+				hi1 <= in_base[31:22] + {8'd0, first_free} + 10'd1;
+				la  <= {1'b0, in_base[21:12], 12'd0};
+				ca  <= {1'b0, in_base[21:12], 12'd0} + 23'd256;
+				l_rep <= 4'd0; c_rep <= 3'd0;
 				l_mbx <= 8'd0; l_mby <= 8'd0; l_sub <= 4'd0;
 				c_mbx <= 8'd0; c_mby <= 8'd0; c_sub <= 3'd0;
 				l_half <= 1'b0; l_complete <= 1'b0; l_bad <= 1'b0;
 				c_sel <= 1'b0; c_complete <= 1'b0; c_bad <= 1'b0;
-				if (l_dout[55:0] != c_dout[55:0])        // the two FIFOs disagree
-					err_frame <= 1'b1;
 			end else begin
 				fst <= F_DROP;
 				if (en) begin
@@ -363,7 +381,6 @@ module fe_inwr #(
 			fst  <= F_IDLE;
 			kill <= 1'b0;
 			if (good) begin
-				q_mem[q_w[1:0]] <= {cur, h_fl[2:1], h_fl[0] | pend_disc, h_mbh, h_mbw, h_pts};
 				q_w       <= q_w + 3'd1;
 				pend_disc <= 1'b0;
 			end else begin
@@ -374,17 +391,8 @@ module fe_inwr #(
 
 		// ---- hand-off and release
 		if (frm_valid && frm_ready) begin
-			frm_valid      <= 1'b0;
+			q_r            <= q_r + 3'd1;
 			b_enc[frm_buf] <= 1'b1;
-		end
-		if (!frm_valid && q_w != q_r) begin
-			frm_valid <= 1'b1;
-			frm_buf   <= q_head[53:52];
-			frm_flags <= {5'd0, q_head[51:49]};
-			frm_mbh   <= q_head[48:41];
-			frm_mbw   <= q_head[40:33];
-			frm_pts   <= q_head[32:0];
-			q_r       <= q_r + 3'd1;
 		end
 		if (rel_valid && rel_buf != 2'd3 && b_enc[rel_buf]) begin
 			b_enc[rel_buf]  <= 1'b0;
@@ -395,7 +403,6 @@ module fe_inwr #(
 		if (!en) begin
 			if (fst == F_WRITE && !frame_end) kill <= 1'b1;
 			q_r       <= q_w;
-			frm_valid <= 1'b0;
 			b_free    <= 3'b111;
 			b_enc     <= 3'b000;
 			pend_disc <= 1'b1;
