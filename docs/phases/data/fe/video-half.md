@@ -246,8 +246,9 @@ RAMs and DSPs; LUT, CARRY4 and MUXF count one each). "Before" is the first versi
   blanking at 227 / 215. With an 8-line blanking that stalled case overflows the luma
   FIFO (it did not before the pass). `fe_inwr` alone still needs 3.03 clocks per 16
   pixels.
-- Re-run after the pass: see the table in `HANDOVER.md`; the broken variants have not
-  been re-run on the new `fe_inwr` / `fe_pack` / `fe_frame`.
+- Re-run after the pass: all 44 tests of `sim/fe/run.py` pass in one run on the final
+  RTL; the broken variants have not been re-run on the new `fe_inwr` / `fe_pack` /
+  `fe_frame`.
 
 ## Changes outside `rtl/fe/`, `sim/fe/`
 

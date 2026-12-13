@@ -106,7 +106,7 @@ Next: wait for `all2.out`, `drain.log`, `synA.out`; copy wip2 into `rtl/fe`; run
 |---|---|
 | pass 1 | `pack` 5/5, `inwr` 8/8; `video`: `rgb_small`, `axi_error_and_disable`, `formats_full`, `wide_1080_timing`, `buffers_drop_release`, `mode_change_and_loss`, `unsupported` pass, `wide_backpressure` after its blanking change; `video_ovf` 1/1 |
 | pass 2 | `csc` 5/5 (one test added: `reload_rules`), `frame` 5/5; `video`: `rgb_small`, `frame_rate` |
-| pass 2, full run `sim/fe/run.py` | block benches `afifo` 6/6, `csc` 5/5, `ds` 4/4, `frame` 5/5, `pack` 5/5, `inwr` 8/8 passed; `video` (10) and `video_ovf` (1) were still running at the handover: result lines in `build/fe/all2.out` (ends with `done`), otherwise re-run them |
+| pass 2, full run `sim/fe/run.py` | **all 44 tests pass** in one run on the final RTL (`afifo` 6, `csc` 5, `ds` 4, `frame` 5, `pack` 5, `inwr` 8, `video` 10, `video_ovf` 1; result lines in `build/fe/all2.out`) |
 | broken variants after the passes | **not re-run.** Must be: `sim/fe/run.py --bugs` (23 runs). BUG 17 changed meaning (PTS one tick early instead of "at vsync"); BUG 10 / 11 / 12 / 13 / 14 were re-implemented in the new `fe_inwr`, BUG 6 / 7 in the new `fe_pack`. |
 
 Test count is now 44 (43 + `csc.reload_rules`).
