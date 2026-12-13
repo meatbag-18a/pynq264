@@ -109,6 +109,8 @@ class MeParams:
                                     # and de-duplicated there; if it survives, the first ring point is not
                                     # evaluated); the probe takes the place of the last ring point and is
                                     # dropped (not clipped) outside the area
+    zc_slots: tuple = ()            # zc: (ring index the probe takes, ring index dropped for gmv);
+                                    # () = ZC_SLOTS of the pattern, else (last, first)
     late: bool = False              # probe / psad candidates are evaluated after the refinement (they
                                     # can win, but the ring is never centred on one)
     psad: int = 0                   # rotating probes with a partial SAD (4 rows per read); best -> 1 candidate
@@ -358,6 +360,12 @@ PATTERNS = {
 }
 
 
+# zc (slot sharing): the ring points given up, as indices into the pattern:
+# (the probe's slot, the point dropped when gmv is evaluated). Default: the
+# last and the first point. The crosses keep their +-2 points (the reach).
+ZC_SLOTS = {"c1c2": (6, 1), "r1c2": (10, 1)}
+
+
 def refine_passes(p):
     """List of passes; each pass is a pattern around the best MV so far."""
     if p.pattern:
@@ -464,8 +472,11 @@ def decide_p_mb(src, rec, win, mbx, mby, qp, nbs, col, left_dec, top_dec, p=MePa
     for k, pattern in enumerate(refine_passes(p)):
         centre = best[0]
         pts = [(centre[0] + dx, centre[1] + dy) for dx, dy in pattern]
-        if p.zc and k == 0:     # the probe in the last ring slot; no first point if gmv was evaluated
-            pts = pts[1 if gmv_used else 0:-1] + [late[0]]
+        if p.zc and k == 0:     # the probe in a ring slot; one more point is dropped if gmv was evaluated
+            ps, gs = p.zc_slots or ZC_SLOTS.get(p.pattern, (len(pts) - 1, 0))
+            pts[ps] = late[0]
+            if gmv_used:
+                del pts[gs]
         for mv in pts:
             if not in_area(mv, area):
                 continue

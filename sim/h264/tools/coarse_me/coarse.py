@@ -102,6 +102,12 @@ CFGS = {
     "r1": dict(even_only=False, pattern="r1"),
     "r1_z": dict(even_only=False, pattern="r1", probe_all=True, **me.COARSE_RTL),
     "r1_v1": dict(even_only=False, pattern="r1", probe_all=True, **me.COARSE_V1),
+    "c1c2": dict(even_only=False, pattern="c1c2"),
+    "c1c2_z": dict(even_only=False, pattern="c1c2", probe_all=True, **me.COARSE_RTL),
+    "c1c2_zC": dict(even_only=False, pattern="c1c2", probe_all=True, zc_slots=(7, 0), **me.COARSE_RTL),
+    "c1c2_zB": dict(even_only=False, pattern="c1c2", probe_all=True, zc_slots=(4, 3), **me.COARSE_RTL),
+    "c1x2": dict(even_only=False, pattern="c1x2"),
+    "c1x2_z": dict(even_only=False, pattern="c1x2", probe_all=True, **me.COARSE_RTL),
     "r1_full": dict(even_only=False, pattern="r1", full=True),
     # with odd MVs and the 16-point refinement (task Q2's mode); the probes stay on the even grid
     "odd": dict(even_only=False, refine_pts=16),

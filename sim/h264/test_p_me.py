@@ -281,7 +281,10 @@ def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None, early=(), 
         c = best[0]
         pts = [(c[0] + dx, c[1] + dy) for dx, dy in pattern]
         if p.zc:
-            pts = pts[1 if gmv_used else 0:-1] + [late[0]]
+            ps, gs = p.zc_slots or me.ZC_SLOTS.get(p.pattern, (len(pts) - 1, 0))
+            pts[ps] = late[0]
+            if gmv_used:
+                del pts[gs]
         for mv in pts:
             if me.in_area(mv, area):
                 sad = me.sad16(src, win, mbx, mby, mv)

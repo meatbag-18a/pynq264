@@ -47,10 +47,11 @@
 //   gmv_*  the dominant MV of the previous P picture, sampled at go: it
 //          takes the co-located candidate's slot when the MB has no
 //          co-located MV (rounded, clipped and de-duplicated there). If it
-//          is evaluated, the first ring point is not.
+//          is evaluated, one ring point is not (slot GS).
 //   prb_*  the rotating full-range probe (held by p_coarse until done):
-//          it takes the place of the last ring point, so it can win but
-//          the ring is never centred on it; outside the area it is dropped.
+//          it takes the place of one ring point (slot PS), so it can win
+//          but the ring is never centred on it; outside the area it is
+//          dropped.
 // COARSE = 0 (default): the ports are unused and the logic is as before.
 //
 // Monitor outputs ev_* (one pulse per evaluated MV, in evaluation order)
@@ -228,6 +229,11 @@ module p_me #(
     reg  signed [MVW-1:0] rawx [0:6], rawy [0:6];
     localparam NC = 7;              // candidates
     localparam NRING = (ODD && RING == 3) ? 12 : 8; // refinement points
+    // COARSE: the ring slot the probe takes and the one dropped when gmv is evaluated (me.ZC_SLOTS):
+    // the last and the first point; with the crosses a +-1 point each, (0, 1) and (0, -1) or
+    // (1, 1) and (-1, -1), so that the +-2 points (the reach) stay
+    localparam PS = (ODD && RING == 2) ? 6 : (ODD && RING == 3) ? 10 : NRING - 1;
+    localparam GS = (ODD && (RING == 2 || RING == 3)) ? 1 : 0;
     localparam NR = NRING;                          // ring slots (COARSE: the last = the probe)
     localparam MAXE = 6 + NRING;                    // evals per MB at most (<= 6 distinct candidates)
     localparam IW = (MAXE > 16) ? 5 : 4;            // eval index
@@ -235,7 +241,7 @@ module p_me #(
     localparam NE = 1 << IW;
     reg  [NC-1:0] present;
     reg         gfl, gsv;           // COARSE: slot 6 holds gmv; ... and it survived the de-duplication
-    reg  [NC-1:0] dd;               // temporary of P_C3 (blocking)
+    reg         c3d;                // the cycle after P_C3: todo is the de-duplicated set
     reg  signed [9:0] ex [0:NC-1], ey [0:NC-1];
     reg  signed [7:0] cx [0:NC-1], cy [0:NC-1];
     reg  [NC-1:0] todo;             // candidates still to issue (CAND) / ring points (RING)
@@ -273,6 +279,10 @@ module p_me #(
         ly_req <= 1'b0;
         done <= 1'b0;
         iss <= 1'b0;
+        if (COARSE) begin
+            c3d <= ph == P_C3;
+            if (c3d) gsv <= gfl && todo[6];     // gmv will be evaluated
+        end
         if (rst) begin
             ph <= P_IDLE;
         end else case (ph)
@@ -320,9 +330,7 @@ module p_me #(
             ph <= P_C3;
         end
         P_C3: begin
-            dd = dedup(present);
-            todo <= dd;
-            gsv <= gfl && dd[6];    // gmv will be evaluated
+            todo <= dedup(present);
             e_iss <= {EW{1'b0}};
             q <= 2'd0;
             ph <= P_CAND;
@@ -360,9 +368,9 @@ module p_me #(
                 end
             end
             if (COARSE) begin
-                if (gsv && BUG != 7) todo_r[0] <= 1'b0;
-                rx[NR-1] <= prb_x; ry[NR-1] <= prb_y;       // the probe in the last ring slot
-                todo_r[NR-1] <= in_area(prb_x, prb_y);
+                if (gsv && BUG != 7) todo_r[GS] <= 1'b0;
+                rx[PS] <= prb_x; ry[PS] <= prb_y;           // the probe in a ring slot
+                todo_r[PS] <= in_area(prb_x, prb_y);
             end
             ph <= P_RING;
         end
