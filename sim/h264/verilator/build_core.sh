@@ -5,6 +5,7 @@
 # Run from anywhere, after `source pynq/env.sh`:
 #   sim/h264/verilator/build_core.sh            -> build/h264/vl_core/tb_core
 #   OUT=build/h264/vl_core_x sim/h264/verilator/build_core.sh
+#   VFLAGS="-GODD_MV=1 -GME_RING=1" OUT=... sim/h264/verilator/build_core.sh    (core parameters)
 #
 # Memory-friendly on the shared VM: one compile job, -O1 for the C++, the
 # Verilator output split into small files, low priority. Expect a few
@@ -32,7 +33,7 @@ nice -n 19 verilator --cc --exe --build -j 1 -O1 \
 	--x-assign unique --x-initial unique \
 	--output-split 20000 --output-split-cfuncs 2000 \
 	-Wno-fatal -Wno-lint -Wno-style -Wno-UNOPTFLAT -Wno-MULTIDRIVEN \
-	--top-module h264_core -Mdir "$B" -o tb_core \
+	${VFLAGS:-} --top-module h264_core -Mdir "$B" -o tb_core \
 	"${SRC[@]}" sim/h264/verilator/tb_core.cpp \
 	-CFLAGS "-O1 -pipe" -MAKEFLAGS "-j 1" >"$B/build.log" 2>&1 \
 	|| { tail -30 "$B/build.log"; exit 1; }

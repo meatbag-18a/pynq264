@@ -56,10 +56,11 @@ VARIANTS = {
 
 
 def cycles(slots, passes):
-    """p_me go -> done for one MB (rtl/h264/p/p_me.v): go + 3 candidate
-    cycles + FIN, 4 per evaluated MV, and per dependent phase (candidates,
-    each refinement pass) 1 set-up + 9 drain (window 7, SAD, sum, cost)."""
-    return 5 + 4 * slots + 10 * (1 + passes)
+    """p_me go -> done for one MB (rtl/h264/p/p_me.v): 4 per evaluated MV, 16
+    per dependent phase (the candidates and each refinement pass: set-up and
+    the drain of window 7 + SAD + sum + cost), 6 fixed. Matches the p_me
+    bench: 10 evals 78, 11 evals 82 cycles with one refinement pass."""
+    return 6 + 4 * slots + 16 * (1 + passes)
 
 
 def frames_of(clip, n):

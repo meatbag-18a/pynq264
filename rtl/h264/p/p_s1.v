@@ -253,6 +253,13 @@ module p_s1 #(
                 d_mvx <= dmvx; d_mvy <= dmvy; d_mvdx <= dmvdx; d_mvdy <= dmvdy;
                 res_v <= 1'b1;
                 st <= S_DEC2;
+                // ODD: an inter MB with a free slot starts the MC here (p_mc
+                // reads d_mv* next cycle), one cycle earlier than via S_DEC2
+                if (ODD && dinter && (slots_used != 2'd2 || pb_free)) begin
+                    mc_go <= 1'b1;
+                    mc_ph <= 1'b1;
+                    st <= S_MC;
+                end
             end
             S_DEC2: begin
                 if (!d_inter) begin

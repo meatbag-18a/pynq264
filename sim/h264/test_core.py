@@ -53,6 +53,9 @@ from refmem import RefMem  # noqa: E402
 MEM = 1 << 22
 
 SEED = int(os.environ.get("CORE_SEED", "1"))
+# Odd integer MVs (task Q2): CORE_ODD=<me.PATTERNS name> with the core at ODD_MV=1 ME_RING=<n>, e.g.
+#   CORE_ODD=r1 sim/h264/run_variant.py core ODD_MV=1 ME_RING=1 --expect-pass
+ODD = os.environ.get("CORE_ODD", "")
 
 
 def v(s):
@@ -138,7 +141,8 @@ def p_sequence(r, mbw, mbh, n, qp, kind, kw=None, idr_interval=10, base=0x1000, 
             mbs, rec = me.encode_i_frame(src, qp, mvctx, colmv)
             want, n_intra, n_skip = bs.slice_nal(fp, mbs), mbw * mbh, 0
         else:
-            mbs, rec, decs = me.encode_p_frame(src, ref, qp, mvctx, colmv)
+            mbs, rec, decs = me.encode_p_frame(src, ref, qp, mvctx, colmv,
+                                               me.MeParams(even_only=False, pattern=ODD) if ODD else me.MeParams())
             want, mbinfo, dis = cp.p_slice_nal(fp, mbs, decs)
             assert not dis, dis[:2]
             kinds = [k for k, _ in mbinfo]
@@ -429,7 +433,10 @@ async def t7_p_sequences(dut):
     await b.reset()
     cases = [(4, 3, 7, 34, "object", {}), (2, 2, 12, 20, "noisy_static", {"noise": 2}),
              (3, 3, 7, 40, "cuts", {}), (1, 3, 5, 24, "pan", {"v": (3, 1)}), (4, 1, 5, 12, "pan", {"v": (-4, 0)})]
-    for mbw, mbh, n, qp, kind, kw in cases[:n_cases()]:
+    if ODD:
+        cases += [(5, 3, 5, 26, "pan", {"v": (1, 0)}), (4, 4, 5, 30, "pan", {"v": (-5, 3)}),
+                  (5, 3, 5, 18, "object", {"v": (1, 3), "objects": 3})]
+    for mbw, mbh, n, qp, kind, kw in (cases if ODD else cases[:n_cases()]):
         frames = p_sequence(r, mbw, mbh, n, qp, kind, kw)
         for i, f in enumerate(frames):
             await b.frame(f)

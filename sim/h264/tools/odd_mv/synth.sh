@@ -10,7 +10,7 @@ set -e
 ROOTDIR=$(git rev-parse --show-toplevel)
 OUT=$ROOTDIR/build/h264/odd_mv/synth
 mkdir -p "$OUT"
-RTL=$ROOTDIR/rtl/h264
+RTL=${RTL_DIR:-$ROOTDIR/rtl/h264}       # RTL_DIR: another tree (e.g. git archive of master)
 TOP=$1; TAG=$2; PARAMS=$3; shift 3
 AV=$(free -m | awk '/Mem:/{print $7}')
 if [ "$AV" -lt 1200 ]; then echo "only $AV MB available, not starting yosys"; exit 1; fi
