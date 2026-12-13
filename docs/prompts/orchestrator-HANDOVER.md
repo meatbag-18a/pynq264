@@ -8,6 +8,38 @@ them. Facts here were true at 09:15 on 2026-12-13: check `git log`,
 `git status`, `git worktree list` and the hand-over notes of the
 sub-agents before relying on a state.
 
+## 0. Update, 2026-12-13 09:50: the encoder half is finished
+
+The Opus encoder-half agent reported and stopped (commits `f5e9465` …
+`63de382` on master; its figures, not re-run by the orchestrator):
+- **The whole-PL bench `pl` passes 2/2** (`build/enc/pl9.log`, 3–6 min per
+  test): video on the tap → DDR → core → NAL ring → index, ffmpeg decode
+  identical to the reconstruction; the second test covers a periodic IDR,
+  two dropped frames and the IDR after them. The earlier failures were
+  bench bugs. `hdmi_rx_board` and the PS7 are not in the bench. Open
+  detail: neither test ever hands over source frames 0–2 (not
+  investigated: look at it).
+- The `core.progress: ERROR` lines at 0 ps are the core's checkers
+  sampling before reset: harmless. With a full NAL ring the core's
+  bounded-liveness checkers report the stall; the bench discounts only
+  those.
+- **`enc_top` is 1,513 LUT** (was 1,805; budget ~1,550), register
+  interface unchanged; depth 10 LUT levels on FCLK0, 9 on the core clock.
+- **`mode_a_top` synthesises as a whole** in yosys (812 s): 34,725 LUT,
+  30,489 FF, 3,681 CARRY4, 2,032 LUT-RAM eq., 64.0 RAMB36 eq., 34 DSP,
+  against the draft top with the stand-in: 34,446 / 31,709 / 3,574 / 1,968
+  / 63.5 / 34. That was with master's core (no row-bank saving yet) and
+  the video half at `15ff214`. No pack step: no LUT-position figure.
+  `area.sh` has a new `FE_ROOT=` option.
+- All its benches pass after the changes: fast 32/32, broken variants
+  19/19, `enc_core` 4/4, `core_ref` 1/1, `pl` 2/2, `make pump-test`.
+- Its results draft (`docs/phases/data/enc/encoder-half.md`) is complete
+  and waits to be merged into 07-results.md. **No encoder-half agent needs
+  relaunching.** Also: the old video-half agent's last run showed all 44
+  `sim/fe` tests passing on the area-passed RTL (`b7c4327`).
+- The user has been reminded about the chroma-siting item (below); they
+  have not answered yet.
+
 ## 1. What the user wants now, in their order
 
 1. **A fully implemented, properly working mode A design** (HDMI
