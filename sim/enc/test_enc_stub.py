@@ -537,6 +537,7 @@ async def t8_stop(dut):
     while not (await tb.rd(STATUS)) & ST_BUSY:
         pass
     await tb.wr(CTRL, 0x30000)          # Stop
+    await tb.clocks(4)
     assert v(dut.fe_enable) == 1, "fe_enable must stay up while the encoder holds a buffer"
     assert not (await tb.rd(STATUS)) & ST_ACTIVE
     x = m.frame(f, 31)

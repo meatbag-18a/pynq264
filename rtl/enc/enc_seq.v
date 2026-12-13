@@ -176,7 +176,11 @@ module enc_seq (
                 S_RST: begin
                     busy_lvl <= 1'b0;
                     fd_abort <= rc == 4'd0;
+`ifdef ENC_BUG_RST_NODRAIN
+                    if (rc == 4'd15) st <= S_CLR;       // broken variant: no drain
+`else
                     if (rc == 4'd15 && all_idle) st <= S_CLR;
+`endif
                 end
                 S_CLR: begin
                     nw_clr    <= 1'b1;
@@ -211,9 +215,15 @@ module enc_seq (
                 S_PREP: begin
                     mb_width  <= x_f_mbw[6:0];
                     mb_height <= x_f_mbh[6:0];
+`ifndef ENC_BUG_SEQ_QP
                     qp        <= qp_next;
+`endif
                     idr       <= want_idr;
+`ifdef ENC_BUG_SEQ_FN
+                    frame_num <= fn_prev + 4'd1;        // broken variant
+`else
                     frame_num <= want_idr ? 4'd0 : fn_prev + 4'd1;
+`endif
                     idr_pic_id <= idr_cnt;
                     if (want_idr) force_done <= force_s;
                     e_err <= 1'b0; e_axi <= 1'b0;
@@ -242,7 +252,11 @@ module enc_seq (
                     st <= S_FIN;
                 end
                 S_FIN: if (srst_req) st <= S_RST;
+`ifdef ENC_BUG_IDX_FULL
+                else if (nw_f_done && !fd_busy && rr_idle && rw_idle && !nw_close) begin     // broken variant
+`else
                 else if (nw_f_done && !fd_busy && rr_idle && rw_idle && idx_room && !nw_close) begin
+`endif
                     e_err <= st_dropped || err_overflow || nw_f_ovf;
                     if (nw_f_axi_err) begin
                         e_axi      <= 1'b1;
@@ -273,16 +287,25 @@ module enc_seq (
                     end
                 end
                 S_ACK: begin
+`ifdef ENC_BUG_SEQ_NOIDR
+                    need_idr <= 1'b0;           // broken variant (sim/enc/broken.py)
+`else
                     need_idr <= e_err || e_axi;
+`endif
                     first    <= 1'b0;
                     fn_prev  <= frame_num;
+`ifndef ENC_BUG_SEQ_PP                  // broken variant: no ping-pong
                     pp       <= ~pp;
+`endif
                     if (idr) begin
                         since   <= 16'd1;
                         idr_cnt <= idr_cnt + 16'd1;
                     end else if (since != 16'hffff)
                         since <= since + 16'd1;
                     wr_ptr    <= nw_alloc;
+`ifdef ENC_BUG_SEQ_QP
+                    qp        <= qp_next;       // broken variant: QP taken at the previous frame's end
+`endif
                     ev_commit <= 1'b1;
                     ev_err    <= e_err;
                     ev_axi    <= e_axi;

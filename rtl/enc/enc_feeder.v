@@ -70,7 +70,11 @@ module enc_feeder #(
     assign d_ready = cnt != 2'd2;
     wire        push = d_valid && d_ready;
     assign pix_valid = cnt != 2'd0 && st == RUN;
+`ifdef ENC_BUG_FEED_SWAP
+    assign pix_data  = hi ? b0[31:0] : b0[63:32];   // broken variant
+`else
     assign pix_data  = hi ? b0[63:32] : b0[31:0];
+`endif
     wire        pix_x = pix_valid && pix_ready;
     wire        pop   = pix_x && hi;
 
@@ -81,7 +85,11 @@ module enc_feeder #(
     wire        last_y  = oy == r_h - 7'd1;
     reg         first;
     assign pix_sof = first;
+`ifdef ENC_BUG_FEED_EOL
+    assign pix_eol = last_bt;               // broken variant (sim/enc/broken.py)
+`else
     assign pix_eol = last_bt && last_x;
+`endif
     assign busy    = st != IDLE;
 
     always @(posedge clk) begin
@@ -128,7 +136,11 @@ module enc_feeder #(
                 end
                 FLUSH: begin
                     cnt <= 2'd0; hi <= 1'b0;
+`ifdef ENC_BUG_FEED_FLUSH
+                    st <= IDLE;                 // broken variant: no drain
+`else
                     if (rd_idle) st <= IDLE;
+`endif
                 end
                 default: st <= IDLE;
             endcase

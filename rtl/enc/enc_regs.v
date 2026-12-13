@@ -167,7 +167,11 @@ module enc_regs #(
 
     wire [5:0]  level   = wbin - rptr;
     wire        i_valid = level != 6'd0;
+`ifdef ENC_BUG_REGS_POP
+    wire        i_pop   = r_wr && r_waddr == 6'h15;     // broken variant (sim/enc/broken.py)
+`else
     wire        i_pop   = r_wr && r_waddr == 6'h15 && i_valid;
+`endif
     wire        active  = en && !rst_busy;
     assign irq       = irq_en && i_valid;
     assign frm_ready = slot_idle && active && fe_enable;
@@ -187,7 +191,11 @@ module enc_regs #(
             f_flags <= 8'd0; x_f_buf <= 2'd0; x_f_pts <= 33'd0; x_f_mbw <= 8'd0; x_f_mbh <= 8'd0;
             x_f_idr <= 1'b0; x_f_dropped <= 8'd0;
         end else begin
+`ifdef ENC_BUG_FE_EN
+            fe_enable <= en && !rst_busy;   // broken variant: disabled while holding a buffer
+`else
             fe_enable <= (en || !slot_idle) && !rst_busy;
+`endif
             if (!fe_enable) first_en <= 1'b1;
             if (i_pop) rptr <= rptr + 6'd1;
 
@@ -211,7 +219,11 @@ module enc_regs #(
             end
             if (f_fin) begin
                 slot_idle <= 1'b1;
+`ifdef ENC_BUG_REL
+                rel_valid <= x_ev_commit;   // broken variant: no release of a skipped frame
+`else
                 rel_valid <= 1'b1;
+`endif
                 if (x_ev_commit) begin
                     wr_ptr   <= x_wr_ptr;
                     c_frames <= c_frames + 32'd1;

@@ -59,7 +59,11 @@ module enc_axird #(
 
     assign dat_valid = rvalid && !flush;
     assign dat_data  = rdata;
+`ifdef ENC_BUG_RD_LAST
+    assign dat_last  = rlast;               // broken variant (sim/enc/broken.py)
+`else
     assign dat_last  = rlast && lastq[rp];
+`endif
     assign rready    = flush || dat_ready;
     assign idle      = !open && !arvalid && n_out == 4'd0;
 

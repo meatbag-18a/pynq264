@@ -59,10 +59,18 @@ module enc_axiwr (
     reg         fl;                     // flushing: the data source is gone
     reg         pend;                   // a source beat was presented and not taken
     wire        src   = !fl && (!flush || pend);
+`ifdef ENC_BUG_WR_FLUSH
+    assign wvalid    = w_ok && dat_valid && src;    // broken variant: open bursts are left
+`else
     assign wvalid    = w_ok && (fl || (dat_valid && src));
+`endif
     assign dat_ready = w_ok && wready && src;
     assign wdata     = dat_data;
+`ifdef ENC_BUG_WR_STRB
+    assign wstrb     = 8'hff;               // broken variant: the flush writes
+`else
     assign wstrb     = fl ? 8'h00 : 8'hff;
+`endif
     assign flushing  = fl;
     assign wlast     = wpos == 4'd15 || rem_w == 7'd1;
     wire        w_x   = wvalid && wready;

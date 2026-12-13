@@ -97,11 +97,19 @@ module enc_nalwr #(
     wire        room   = space_ok && !d_full_m;
     assign nal_ready = fs == F_OPEN && (room || f_ovf);
     wire        acc    = nal_valid && nal_ready;
+`ifdef ENC_BUG_NAL_FDONE
+    assign f_done = fs == F_CLOSED && sent_w == alloc_w;    // broken variant: B not awaited
+`else
     assign f_done = fs == F_CLOSED && bdone_w == alloc_w;
+`endif
 
     always @(posedge clk) begin
         d_push    <= 1'b0;
+`ifdef ENC_BUG_NAL_SPACE
+        space_ok  <= 1'b1;                  // broken variant (sim/enc/broken.py): no flow control
+`else
         space_ok  <= (alloc_b - rd_ptr) <= ring_size - MARGIN && ring_size >= MARGIN;
+`endif
         rd_eq     <= rd_ptr == f_start;
         d_full_m  <= d_level >= (1 << DAT_AW) - 4;
         ring_wait <= fs == F_OPEN && nal_valid && !space_ok && !f_ovf;
@@ -153,7 +161,11 @@ module enc_nalwr #(
     reg  [4:0]  bq [0:7];               // burst lengths (beats), AW -> W -> B
     reg  [3:0]  aw_p, w_p, b_p;
     wire [31:3] avail = alloc_w - sent_w;
+`ifdef ENC_BUG_NAL_128
+    wire [4:0]  aroom = 5'd16;              // broken variant: bursts cross 128-byte boundaries
+`else
     wire [4:0]  aroom = 5'd16 - {1'b0, sent_w[6:3]};
+`endif
     wire        big   = avail >= {24'd0, aroom};
     wire [4:0]  blen  = big ? aroom : avail[7:3];
     wire        flush = fs == F_CLOSED && avail != 29'd0;

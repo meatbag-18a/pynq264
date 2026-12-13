@@ -41,8 +41,16 @@ module enc_cdc_bus #(
     wire         ack_s, req_s;
     enc_sync sa (.clk(sclk), .d(ack), .q(ack_s));
     enc_sync sr (.clk(dclk), .d(req), .q(req_s));
+`ifdef ENC_BUG_CDC_LOSE
+    // broken variant (sim/enc/broken.py): a change during a transfer is not sent afterwards
+    reg [W-1:0] dq = RST;
+    always @(posedge sclk) dq <= d;
+    always @(posedge sclk)
+        if (req == ack_s && d != dq) begin
+`else
     always @(posedge sclk)
         if (req == ack_s && d != hold) begin
+`endif
             hold <= d;
             req  <= ~req;
         end

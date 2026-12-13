@@ -1,0 +1,157 @@
+"""Bench `pl`: the whole mode A PL data path in one simulation (tb/pl_tb.v: the real fe_video
+and the real enc_top with h264_core, wired as in rtl/top/mode_a_top.v): video on the capture
+tap -> colour conversion, 4:2:0, MB tiling -> input frames in DDR (S_AXI_HP1) -> feeder ->
+core -> reference frames and the NAL ring in DDR -> index, read by the PS model as the pump
+does. Not in it: hdmi_rx_board (the TMDS receiver in front of the tap; the bench drives
+vid_tap, vid_avi and the clocks directly, with sim/fe's video source) and the PS7.
+
+Per test, a few 64 x 48 frames (4 x 3 MBs) of smooth RGB content, pixel clock 148.5 MHz,
+FCLK0 100 MHz, core clock 71.67 MHz, random AXI stalls:
+  * every index entry belongs to a frame the video half handed over (same PTS, in order);
+  * that frame's tiles in DDR == sim/fe's reference model of the conversion (fe_model.py)
+    of the source frame on the tap with that PTS;
+  * the slice NAL from the ring == the model encoder's NAL for those tiles (as bench
+    `enc_core`), the reference frame in DDR == the model's reconstruction;
+  * SPS/PPS (h264hdr.py) + all NALs: ffmpeg decodes silently to the reconstruction.
+
+p1_rgb_dvi       DVI RGB full range, slow source: every frame from the first stable one is
+                 coded (IDR + P ...), no drops.
+p2_fast_source   the source runs faster than the encoder: the video half drops frames (three
+                 buffers), DROP_IN counts them, the frame after a drop is an IDR and carries
+                 the count; the stream still decodes to the reconstruction.
+"""
+import os
+import random
+import sys
+from pathlib import Path
+
+import cocotb
+import numpy as np
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles, RisingEdge, ReadOnly
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "sim/fe"))
+from fe_tb import Timing, Video as TapVideo, expect, rand_frame, VID_PS, SYS_PS    # noqa: E402
+
+import intra            # noqa: E402
+from axi import AxiWr   # noqa: E402
+from enctb import *     # noqa: F401,F403,E402
+from enctb import EncTb, v      # noqa: E402
+from test_enc_core import Seq, check, ffmpeg_check, tiles_to_yuv     # noqa: E402
+
+SEED = int(os.environ.get("ENC_SEED", "1"))
+W, H, MBW, MBH = 64, 48, 4, 3
+
+
+class Pl:
+    def __init__(self, dut, seed):
+        self.dut = dut
+        self.tb = EncTb(dut, seed, video_model=False)
+        cocotb.start_soon(Clock(dut.vid_clk, VID_PS, unit="ps").start())
+        cocotb.start_soon(Clock(dut.sys_clk, SYS_PS, unit="ps").start())
+        self.hp1 = AxiWr(dut, dut.aclk, "hp_", self.tb.ddr, rng=random.Random(seed + 100))
+        self.handed = []            # (pts, buf, flags, tiles) at each hand-over
+        self.drops = 0
+        self.rel = []
+        cocotb.start_soon(self._watch())
+
+    async def reset(self):
+        d = self.dut
+        d.vid_rst.value = 1
+        d.vid_tap.value = 0
+        d.vid_avi.value = 0
+        await self.tb.hard_reset()
+        await ClockCycles(d.vid_clk, 8)
+        d.vid_rst.value = 0
+        await ClockCycles(d.aclk, 60)
+        self.vid = TapVideo(d, hdmi=0)
+
+    async def _watch(self):
+        d = self.dut
+        while True:
+            await RisingEdge(d.aclk)
+            await ReadOnly()
+            if v(d.frm_valid) and v(d.frm_ready):
+                buf, n = v(d.frm_buf), 384 * v(d.frm_mbw) * v(d.frm_mbh)
+                self.handed.append(dict(pts=v(d.frm_pts), buf=buf, flags=v(d.frm_flags), mbw=v(d.frm_mbw),
+                                        mbh=v(d.frm_mbh), tiles=self.tb.ddr.read(IN0 + STRIDE * buf, n)))
+            self.drops += v(d.drop_pulse)
+            if v(d.rel_valid) and v(d.fe_enable):
+                self.rel.append(v(d.rel_buf))
+
+
+async def run(dut, seed, n_frames, vfp, stall, qp=28, idr_interval=6, expect_drops=False):
+    pl = Pl(dut, seed)
+    tb = pl.tb
+    await pl.reset()
+    tb.stalls(stall, lat=(1, 16), b_delay=(0, 16))
+    pl.hp1.aw_stall = pl.hp1.w_stall = stall
+    rng = np.random.default_rng(seed)
+    t = Timing(W, H, vfp=vfp)
+    await tb.start(qp=qp, idr_interval=idr_interval)
+    assert v(dut.fe_enable) == 1
+    frames = [rand_frame(rng, W, H, "ramp") for _ in range(n_frames)]
+    want_tiles = expect(frames, 1, False)       # DVI RGB full range -> BT.709 full range
+
+    async def source():
+        for f in frames:
+            await pl.vid.frame(f, t)
+        await pl.vid.blank(t, 4)
+    src_task = cocotb.start_soon(source())
+
+    s = Seq(MBW, MBH, idr_interval)
+    seen = []
+    k = 0
+    while True:
+        if src_task.done() and k == len(pl.handed):
+            await tb.clocks(4000)               # the last frame may still be on its way
+            if k == len(pl.handed):
+                break
+        e = await tb.get(limit=3000000)
+        h = pl.handed[k]
+        assert e["pts"] == h["pts"], f"entry {k}: PTS {e['pts']} is not the next handed-over frame's ({h['pts']})"
+        assert (h["mbw"], h["mbh"]) == (MBW, MBH)
+        # which source frame: the one whose first active pixel had this PTS
+        idx = [i for i, p in enumerate(pl.vid.first_pts) if (h["pts"] - p) & 0x1FFFFFFFF <= 1]
+        assert len(idx) == 1, f"entry {k}: PTS {h['pts']} matches source frames {idx} of {pl.vid.first_pts}"
+        assert h["tiles"] == want_tiles[idx[0]], f"entry {k}: input frame in DDR != the conversion model"
+        pic = intra.Pic(MBW, MBH)
+        yuv = tiles_to_yuv(h["tiles"], MBW, MBH)
+        n = 256 * MBW * MBH
+        pic = intra.Pic(MBW, MBH, list(yuv[:n]), list(yuv[n:n + n // 4]), list(yuv[n + n // 4:]))
+        s.need_idr = s.need_idr or bool(h["flags"] & 1)
+        f = s.encode(pic, qp)
+        check(tb, e, f, f"source frame {idx[0]}", recon=not expect_drops)
+        if h["flags"] & 1 and k:
+            assert e["idr"], f"flagged frame: {e}"
+        seen.append((idx[0], e["idr"], e["dropped"]))
+        k += 1
+    await tb.clocks(50)
+    assert seen and [i for i, _, _ in seen] == sorted({i for i, _, _ in seen}), f"source order: {seen}"
+    assert int(dut.fe_err.value) == 0 and v(dut.sim_n_err) == 0
+    assert pl.rel == [h["buf"] for h in pl.handed], "one release per handed-over frame, in order"
+    assert await tb.rd(DROP_IN) == pl.drops and await tb.rd(FRAMES) == len(seen)
+    assert await tb.rd(SIZE) == (H << 16) | W
+    assert await tb.rd(ABORTS) == 0 and await tb.rd(AXI_ERR) == 0
+    assert tb.axi_idle() and pl.hp1.idle()
+    ffmpeg_check(dut, s.frames, f"pl{seed}")
+    dut._log.info("%d source frames, %d coded (source index, IDR, dropped before): %s; %d dropped", n_frames,
+                  len(seen), seen, pl.drops)
+    return pl, seen
+
+
+@cocotb.test()
+async def p1_rgb_dvi(dut):
+    pl, seen = await run(dut, SEED, 8, vfp=260, stall=0.15)
+    assert pl.drops == 0 and len(seen) >= 5, seen
+    idx = [i for i, _, _ in seen]
+    assert idx == list(range(idx[0], 8)), f"every frame from the first stable one: {idx}"
+    assert [i for _, i, _ in seen][:2] == [1, 0]
+
+
+@cocotb.test()
+async def p2_fast_source(dut):
+    pl, seen = await run(dut, SEED + 1, 16, vfp=40, stall=0.3, expect_drops=True)
+    assert pl.drops > 0, "the source was not faster than the encoder"
+    assert 0 < sum(d for _, _, d in seen) <= pl.drops, seen
