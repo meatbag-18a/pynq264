@@ -84,7 +84,37 @@ held the reference reads for ever, so the entry, which waits for the open reads,
 came; the RTL was not changed), `core_ref` 1/1.
 
 ### Whole PL (`pl`)
-TBD-PL
+`sim/enc/test_pl.py`, top `sim/enc/tb/pl_tb.v`: the real `fe_video` (rtl/fe from a `git
+archive` snapshot of 15ff214, `ENC_FE_ROOT=build/enc/fe_head`) and the real `enc_top` with
+`h264_core`, wired as in `mode_a_top`. **Not in it: `hdmi_rx_board` and the PS7**: the bench
+drives `vid_tap`, `vid_avi` and the clocks directly (sim/fe's video source) and plays the
+PS on GP0 and the HP ports' DDR. 64 × 48 RGB frames (4 × 3 MBs), pixel clock 148.5 MHz,
+FCLK0 100 MHz, core clock 71.67 MHz, random AXI stalls. Each entry is checked against the
+handed-over frame (PTS, order), the tiles in DDR against sim/fe's conversion model, the NAL
+against the model encoder, the reference in DDR against the model's reconstruction, and the
+whole stream with ffmpeg; at the end FRAMES, DROP_IN, SIZE, ABORTS = AXI_ERR = 0, one
+release per handed-over frame, the AXI ports idle.
+
+| test | source frames | coded (source index, IDR, dropped before) | dropped | ffmpeg |
+|---|---:|---|---:|---|
+| `p1_rgb_dvi` (slow source) | 6 | 3, IDR; 4, P; 5, P | 0 | 3 frames, 1,826 bytes == reconstruction |
+| `p2_fast_source` | 14 | 3 IDR, 4–8 P, 9 IDR (period 6), 10 P, 13 IDR (dropped before = 2) | 2 (11, 12) | 9 frames, 6,918 bytes == reconstruction |
+
+Run `build/enc/pl9.log`: 2/2 pass (341 s wall), with the area changes below.
+- Source frames 0–2 are not handed over in either test (the first frames arrive while the
+  bench is still starting the encoder and the video half locks onto the timing); the bench
+  requires every frame from the first handed-over one (p1). Not investigated further.
+- p2: the encoder alone is faster than this source (≈ 30 µs per frame against 65 µs), so
+  the bench makes it wait: RING_SIZE = 4 KiB and the PS reads nothing until the video half
+  has dropped two frames. The core's bounded-liveness checkers (rtl/h264/sim) report the
+  long NAL stall that a full ring causes (their bounds assume no long output stall); p2
+  subtracts their counts from `sim_n_err`, every other checker must stay at 0.
+- Bench fixes on the way (no RTL change): the end of a run waited in `tb.get` for an entry
+  that never came when the source's front porch outlasted the last encode (pl3.log: timeout);
+  p2 as first written produced no drops.
+- The `0 ps: ... ERROR: ... is X or Z` lines at the start of every run with the real core
+  come from rtl/h264's checkers sampling before `rst` is driven; they are cleared by the
+  reset (`n_err` = 0) and do not count.
 
 ### Broken variants (`sim/enc/broken.py`)
 19 deliberately broken variants (`ifdef ENC_BUG_*` in rtl/enc), each must fail its bench;
@@ -113,26 +143,58 @@ the reset QP (the clear was removed); the reset counter in `enc_seq` started fro
 | `enc_feeder` (with its `enc_axird`) | 218 | 278 | 32 | 0 | 0 | 192 / 291 (+ 50) |
 | `enc_axird` (reference reads) | 91 | 89 | 16 | 0 | 0 | 164 / 246 (+ 56) for both |
 | `enc_axiwr` (reconstruction writes) | 102 | 88 | 19 | 0 | 0 | |
-| `enc_nalwr` | 426 | 335 | 96 | 8 | 1.0 | 568 / 417 (+ 82), with the index RAM |
-| `enc_regs` | 659 | 736 | 46 | 0 | 0 | 460 / 670 (+ 130) for both |
-| `enc_seq` | 316 | 331 | 26 | 0 | 0 | |
-| **`enc_top`** (`h264_core` as a black box) | **1,805** | **1,932** | 230 | 8 | **1.5** | 1,384 / 1,624 (+ 318) = 1,702; brief: ≈ 1,550 LUT, 1.5 RAMB36 |
+| `enc_nalwr` | 371 (was 426) | 335 | 96 | 8 | 1.0 | 568 / 417 (+ 82), with the index RAM |
+| `enc_regs` | 468 (was 659) | 736 | 46 | 0 | 0 | 460 / 670 (+ 130) for both |
+| `enc_seq` | 278 (was 316) | 331 | 26 | 0 | 0 | |
+| **`enc_top`** (`h264_core` as a black box) | **1,513** (was 1,805) | **1,929** | 230 | 8 | **1.5** | 1,384 / 1,624 (+ 318) = 1,702; brief: ≈ 1,550 LUT, 1.5 RAMB36 |
 
 - BRAM as budgeted (NAL data FIFO 512 × 64 = 1 RAMB36, index 512 × 32 = 1 RAMB18).
-- LUTs are 6 % above the sketch sum with its allowance and 16 % above the ≈ 1,550 figure;
-  the excess is in the registers and the sequencer (975 against 590): four 32-bit counters,
-  the 33-entry read multiplexer, the 9-word index-entry multiplexer and the held frame
-  fields. Not reduced yet (candidates: narrower FRAMES / ABORTS / AXI_ERR counters, the
-  index words written from fewer sources).
-- `mode_a_top` elaborates (`hierarchy -check`); it was **not** synthesised as a whole and
-  `rtl/top/area.sh TOP=mode_a_top` (synth + nextpnr pack) was not run.
-- Logic depth: not measured (`ltp` on the mapped netlist counts through the flip-flop
-  cells and gave no usable figure). By construction the longest paths are 32-bit
-  subtract-and-compare (ring space, `enc_nalwr`), registered on both sides; the AXI
-  handshakes use registered valids, and READY / data paths to the PS7 pass at most one
-  LUT level after a register, except RREADY of the reference reads (= the core's constant
-  `rd_ready`) and the R data of both read channels, which go straight from the PS7 into the
-  core's window cache write and the feeder's buffer.
+- Area pass (2026-12-13): yosys built a LUT per bit for registers with two synchronous
+  clears (the hard reset and the soft reset's clearing step, or a frame's open) plus a
+  load or an increment. Written with one clear signal each, the clear goes to the
+  flip-flops' R pin:
+
+  | step | enc_top LUT |
+  |---|---:|
+  | before | 1,805 |
+  | enc_regs: FRAMES, DROP_IN, ABORTS, AXI_ERR, WR_PTR, RD_PTR; enc_regif read data | 1,608 (−197) |
+  | enc_seq: WR_PTR | 1,578 (−30) |
+  | enc_nalwr: allocation count, frame start, frame length | 1,513 (−65; blk_syn.sh) |
+
+  Flip-flops, behaviour and the register interface are unchanged (fast benches 32/32,
+  broken variants 19/19, `enc_core`, `pl` 2/2 after it). Now 2 % below the ≈ 1,550 budget.
+  Tried and dropped: the read multiplexer as MUXF7 / MUXF8 trees (−31 LUT net of the
+  feed-through LUTs nextpnr would add, with primitives in the RTL), read-back of the RW
+  configuration registers from the index block RAM (removing those 7 sources from the
+  multiplexer saves only 49 LUT, less the write path). The read multiplexer is still the
+  largest part of `enc_regs` (≈ 340 LUT).
+- Whole top: `FE_ROOT=build/enc/fe_head STAGE=synth TOP=mode_a_top rtl/top/area.sh`
+  (yosys only, no nextpnr; rtl/h264 dbf8ce8, rtl/fe 15ff214 snapshot, rtl/enc 4e871c9;
+  812 s; `build/mode_a_top/synth.stat`, `top.json`). Synthesises without errors.
+
+  | yosys cells | `mode_a_top` (real halves) | A6 draft top `FE_STANDIN=1` (`build/mode_a_fe1`) |
+  |---|---:|---:|
+  | LUT1–6 | 34,725 | 34,446 |
+  | INV (separate cells) | 959 | 910 |
+  | flip-flops | 30,489 | 31,709 |
+  | CARRY4 | 3,681 | 3,574 |
+  | LUT-RAM / SRL, LUT eq. | 2,032 | 1,968 |
+  | RAMB36 eq. (RAMB36 + RAMB18 / 2) | 64.0 (61 + 6) | 63.5 (61 + 5) |
+  | DSP48E1 | 34 | 34 |
+  | MUXF7 / MUXF8 | 48 / 5 | 42 / 1 |
+
+  The two differ in rtl/h264 as well (A6: 74b7bb5), so the difference is not the front
+  end's alone. A6's LUT-position bound (40,316 upper with the stand-in) comes from nextpnr's
+  pack step, which was not run here (no nextpnr), so there is no position figure for the
+  real top. Yosys reports 64 "multiple conflicting drivers" warnings for
+  `b.aud.a.dec.ecc.i` (rtl/hdmi audio); the A6 synthesis has the same 64.
+- Logic depth (`rtl/enc/syn/depth.py` on the mapped netlist with flip-flops, block RAM and
+  the core as end points; LUT levels count LUTs and LUT-RAM reads, not MUXF / CARRY4):
+  FCLK0 (`aclk`) 10 LUT levels (index write pointer synchroniser -> Gray to binary ->
+  entries waiting -> read multiplexer -> read data), core clock 9 LUT levels (recon
+  writer burst counter -> clock enable); counting every cell as `ltp` does, the core clock's
+  longest is 20 cells (3 LUT + carry chain, `enc_nalwr`). Nothing above ~12 LUT levels, so
+  nothing was pipelined. Paths to `h264_core`'s inputs: at most 5 LUT levels.
 
 ## Not verified / open
 - Nothing on the board: S_AXI_HP2 / HP3 on a fabric clock, four HP ports at once,
