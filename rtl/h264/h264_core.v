@@ -361,13 +361,8 @@ module h264_core #(
     reg         p_fstart;
     wire [4:0]  s1_row_n = (prst || go) ? 5'd0 : !s1_pop ? s1_row : (s1_row == 5'd23) ? 5'd0 : s1_row + 1'b1;
     p_refwin_rep #(.W(2), .N(4)) u_s1rrep (.clk(clk), .d(s1_row_n[3:2]), .q(s1_row_rep));
-    generate
-        if (ODD_MV) begin : orow    // p_me's current-MB memories hold all 16 rows each
-            p_refwin_rep #(.W(2), .N(4)) u_s1lrep (.clk(clk), .d(s1_row_n[1:0]), .q(s1_row_lo_rep));
-        end else begin : erow
-            assign s1_row_lo_rep = 8'd0;
-        end
-    endgenerate
+    // and of s1_row[1:0]: p_me's current-MB memories hold all 16 rows each
+    p_refwin_rep #(.W(2), .N(4)) u_s1lrep (.clk(clk), .d(s1_row_n[1:0]), .q(s1_row_lo_rep));
     always @(posedge clk) begin
         p_go <= !prst && s1_pop && s1_row == 5'd15;
         m_valid_q <= !prst && m_valid;

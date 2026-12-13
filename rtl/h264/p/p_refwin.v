@@ -42,23 +42,24 @@
 //          Pipeline: in reg -> divmod3 / slot -> bank addresses -> BRAM ->
 //          BRAM out reg -> per-bank circular byte rotation by x mod 8 ->
 //          row select and whole-word rotation by the column bank.
-//          With ODDX = 1 (odd integer MVs, task Q2; docs/todo-q2-odd-mv.md)
-//          x and y are any integer and the rows come out in row-bank
-//          order: output row j is the picture line with line mod 4 = j,
+//          Rows come out in row-bank order (ROWBANK = 1, the default, or
+//          ODDX = 1): output row j is the picture line with line mod 4 = j,
 //          i.e. block row (j - y) mod 4; ly_rot = y mod 4 and ly_rot_rep
 //          (per j, (j - y) mod 4) go out with the data, so the users
 //          rotate by address (p_me's current-MB store, p_mc's buffer
-//          write) and the aligner needs no row rotation. Stage 6's row
-//          select bit becomes x mod 2 instead: the same 6-way select per
-//          output word as with EVEN = 1 (the general EVEN = 0 aligner is
-//          +2,400 LUTs).
+//          write) and the aligner needs no row rotation: stage 6 is a
+//          3-way word select. With ODDX = 1 (odd integer MVs, task Q2;
+//          docs/todo-q2-odd-mv.md) x and y are any integer and stage 6
+//          also selects by x mod 2 (6 ways; the general EVEN = 0 aligner
+//          with ROWBANK = 0 is +2,400 LUTs). ROWBANK = 0 keeps the rows
+//          in block order (the aligner rotates them; ly_rot = 0).
 //   chroma 8 px of one line of one component at integer (c_x, c_y); with
 //          ODDX = 1 a 9th sample (c_data[71:64]) for the bilinear filter.
 //
 // BUG (broken variants for the bench self-test): 1 no overwrite rule,
 // 2 win_ok while the tile whose first user is the next MB is missing, 3 word rotation wrong when word mod 3 = 2,
 // 4 tile valid at its first beat, 5 one fanout copy of the byte rotation (row bank 2, word 1) wrong,
-// 6 one copy of ly_tag_out[1:0] in ly_tag_rep wrong, 7 (ODDX) one copy in ly_rot_rep wrong.
+// 6 one copy of ly_tag_out[1:0] in ly_tag_rep wrong, 7 one copy in ly_rot_rep wrong.
 `timescale 1ps / 1ps
 module p_refwin #(
     parameter TW      = 8,
@@ -67,6 +68,8 @@ module p_refwin #(
     parameter MAX_OUT = 4,
     parameter EVEN    = 1,          // luma reads at even x and y only (v1); 0: any integer
     parameter ODDX    = 0,          // 1: any integer x and y, rows in row-bank order (overrides EVEN)
+    parameter ROWBANK = 1,          // 1: rows in row-bank order + ly_rot (the users rotate by address);
+                                    // 0: rows in block order, ly_rot = 0 (the aligner rotates; EVEN = 0 or 1)
     parameter BUG     = 0
 ) (
     input              clk,
@@ -99,8 +102,8 @@ module p_refwin #(
     output reg [511:0] ly_data,        // sample 16 r + c at [8 (16 r + c) +: 8]
     output reg [TW-1:0] ly_tag_out,
     output     [7:0]   ly_tag_rep,      // 4 copies of ly_tag_out[1:0] (fanout: p_me's current-MB banks)
-    output     [1:0]   ly_rot,          // ODDX: y mod 4 of the read (output row j = block row (j - y) mod 4)
-    output     [7:0]   ly_rot_rep,      // ODDX: (j - y) mod 4 for row bank j at [2j +: 2]
+    output     [1:0]   ly_rot,          // ROWBANK / ODDX: y mod 4 of the read (output row j = block row (j - y) mod 4)
+    output     [7:0]   ly_rot_rep,      // ROWBANK / ODDX: (j - y) mod 4 for row bank j at [2j +: 2]
     // chroma read: 8 px of one line
     input              c_req,
     input              c_comp,         // 0 Cb, 1 Cr
@@ -400,8 +403,8 @@ module p_refwin #(
     // EVEN: x and y even (v1: even MVs, 4q, 16 mby), so s takes 4 values
     // and the row rotation 2 (constant-zero select bits, removed in synthesis).
     reg  [191:0] l5_r [0:3];
-    // {l5_m, l5_y2 (EVEN: bit 1 only, bit 0 is 0)}, one copy per output
-    // row i6 at [(2 + YW) i6 +: 2 + YW] (fanout, closure step 3). Only the
+    // {l5_m, l5_y2 (EVEN: bit 1 only, bit 0 is 0)} (see CW), one copy per output
+    // row i6 at [CW i6 +: CW] (fanout, closure step 3). Only the
     // bits that vary are copied: yosys cannot see a constant through an
     // FDRE.
     // The byte rotation s (EVEN: bits [2:1] of x, bit 0 is 0), one copy per
@@ -416,9 +419,11 @@ module p_refwin #(
     reg  [2:0]  l4_s;
     reg  [191:0] l5_n;
     integer u5, q5;
-    localparam YW = E5 ? 1 : 2;
-    wire [4*(2+YW)-1:0] l5_c;
-    reg  [2+YW-1:0] l5_ci;
+    localparam RB = ROWBANK || ODDX;    // rows in row-bank order: no row select in stage 6
+    // stage-6 select copy: {m} (RB), {m, x mod 2} (ODDX), {m, y[1]} (EVEN), {m, y[1:0]}
+    localparam CW = RB ? (ODDX ? 3 : 2) : (EVEN ? 3 : 4);
+    wire [4*CW-1:0] l5_c;
+    reg  [3:0]  l5_ci;
     reg  [383:0] v2;
     always @(posedge clk)
         for (i5 = 0; i5 < 4; i5 = i5 + 1) begin
@@ -437,8 +442,9 @@ module p_refwin #(
     p_refwin_rep #(.W(SW), .N(12)) u_l4rep (.clk(clk), .d(l3_x[2 -: SW]), .q(l4_sc));
     reg         l4_x0;
     always @(posedge clk) l4_x0 <= l3_x[0];
-    wire [2+YW-1:0] l5_d = ODDX ? {l4_m, l4_x0} : {l4_m, l4_y2[1 -: YW]};
-    p_refwin_rep #(.W(2 + YW), .N(4)) u_l5rep (.clk(clk), .d(l5_d), .q(l5_c));
+    wire [3:0]  l5_dw = RB ? (ODDX ? {1'b0, l4_m, l4_x0} : {2'b0, l4_m})
+                           : (EVEN ? {1'b0, l4_m, l4_y2[1]} : {l4_m, l4_y2});
+    p_refwin_rep #(.W(CW), .N(4)) u_l5rep (.clk(clk), .d(l5_dw[CW-1:0]), .q(l5_c));
     // stage 6: row i from bank (y + i) mod 4, output word u = R word (m + u) mod 3
     reg  [TW-1:0] lt [1:6];
     reg  [6:1]  lv;
@@ -447,10 +453,10 @@ module p_refwin #(
     reg  [383:0] rj2;
     always @(posedge clk) begin
         for (i6 = 0; i6 < 4; i6 = i6 + 1) begin
-            l5_ci = l5_c[(2 + YW) * i6 +: 2 + YW];
-            l5_m = l5_ci[YW +: 2];
+            l5_ci = l5_c[CW * i6 +: CW];
+            l5_m = l5_ci[CW - 1 -: 2];
             l5_y2 = EVEN ? {l5_ci[0], 1'b0} : l5_ci[1:0];
-            rj = l5_r[ODDX ? i6 : (l5_y2 + i6) & 3];
+            rj = l5_r[RB ? i6 : (l5_y2 + i6) & 3];
             rj2 = {rj, rj};
             for (k6 = 0; k6 < 2; k6 = k6 + 1) begin
                 wu = (l5_m + k6) % 3;
@@ -471,7 +477,7 @@ module p_refwin #(
     p_refwin_rep #(.W(2), .N(4)) u_ltrep (.clk(clk), .d(lt[5][1:0]), .q(ly_tag_rep_i));
     assign ly_tag_rep = ly_tag_rep_i ^ ((BUG == 6) ? 8'h04 : 8'h00);
     generate
-        if (ODDX) begin : rot
+        if (RB) begin : rot
             // y mod 4 beside the data: l4_y2 is stage 5's input, so one more
             // register reaches stage 6's input and the copies its output
             reg  [1:0] l5_y2r;

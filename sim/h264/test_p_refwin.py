@@ -23,7 +23,8 @@ outstanding, poison). Checked:
 
     sim/h264/run.py p_refwin
     sim/h264/run_variant.py p_refwin BUG=1      # 1..4 must fail
-    RW_ODD=1 sim/h264/run_variant.py p_refwin EVEN=0 --expect-pass   # general aligner
+    RW_ROWBANK=0 sim/h264/run_variant.py p_refwin ROWBANK=0 --expect-pass                 # rows in block order
+    RW_ROWBANK=0 RW_ODD=1 sim/h264/run_variant.py p_refwin ROWBANK=0 EVEN=0 --expect-pass  # general aligner
     RW_ODDX=1 sim/h264/run_variant.py p_refwin ODDX=1 --expect-pass  # task Q2: any x, y, rows in row-bank
                                                                      # order + ly_rot, 9-sample chroma reads
     RW_ODDX=1 sim/h264/run_variant.py p_refwin ODDX=1 BUG=7          # must fail (also BUG=3, 5)
@@ -47,13 +48,14 @@ SEED = int(os.environ.get("RW_SEED", "1"))
 QUICK = int(os.environ.get("RW_QUICK", "0"))      # 1: a few shapes only (busy VM)
 ODDX = int(os.environ.get("RW_ODDX", "0"))        # 1: harness ODDX=1 (rows in row-bank order, 72-bit chroma)
 ODD = int(os.environ.get("RW_ODD", "0")) or ODDX  # 1: luma reads at any x, y (harness EVEN=0 or ODDX=1)
+RB = int(os.environ.get("RW_ROWBANK", "1")) or ODDX     # rows in row-bank order + ly_rot (harness ROWBANK=1 / ODDX=1)
 
 
 def luma_want(ref, x, y):
-    """Expected ly_data (+ ly_rot, ly_rot_rep above bit 512 with ODDX): row
+    """Expected ly_data (+ ly_rot, ly_rot_rep above bit 512). Row-bank order: row
     j is the line with line mod 4 = j, i.e. block row (j - y) mod 4."""
-    if not ODDX:
-        return sum(ref.y.get(x + i % 16, y + i // 16) << (8 * i) for i in range(64))
+    if not RB:
+        return sum(ref.y.get(x + i % 16, y + i // 16) << (8 * i) for i in range(64)) | 0b11100100 << 514
     v = sum(ref.y.get(x + i % 16, y + ((i // 16 - y) & 3)) << (8 * i) for i in range(64))
     return v | (y & 3) << 512 | sum(((j - y) & 3) << (514 + 2 * j) for j in range(4))
 
@@ -162,7 +164,7 @@ class Bench:
             self.cycles += 1
             if int(d.ly_valid.value):
                 self.lres[int(d.ly_tag_out.value)] = int(d.ly_data.value) | (
-                    (int(d.ly_rot.value) | int(d.ly_rot_rep.value) << 2) << 512 if ODDX else 0)
+                    (int(d.ly_rot.value) | int(d.ly_rot_rep.value) << 2) << 512)
             if int(d.c_valid.value):
                 try:
                     cv = int(d.c_data.value)

@@ -45,7 +45,7 @@ module p_mc #(
     parameter MVW = 12,
     parameter ODD = 0,              // 1: odd integer MVs (bilinear chroma, rows in bank order)
     parameter BUG = 0               // 1: chroma MV not halved (luma scale), 2: see sl_c, 3 (ODD): no vertical filter,
-                                    // 4 (ODD): luma rows not rotated
+                                    // 4: luma rows not rotated
 ) (
     input              clk,
     input              rst,
@@ -65,7 +65,7 @@ module p_mc #(
     input              ly_valid,
     input      [511:0] ly_data,
     input      [7:0]   ly_tag_out,
-    input      [1:0]   ly_rot,      // ODD: y mod 4 of the returned read (p_refwin)
+    input      [1:0]   ly_rot,      // y mod 4 of the returned read (p_refwin)
     output reg         c_req,
     output reg         c_comp,
     output reg [9:0]   c_x,
@@ -212,9 +212,9 @@ module p_mc #(
     endgenerate
     wire [3:0]  ca_b = {sl_c[0], c_tag_out[2:0]};
     wire [3:0]  ca_r = {sl_c[1], c_tag_out[2:0]};
-    // ODD: data row lw_rn of a luma result is block row (lw_rn - rot) mod 4
+    // data row lw_rn of a luma result is block row (lw_rn - rot) mod 4 (p_refwin's row-bank order)
     reg  [1:0]  rot_r;
-    wire [1:0]  rot_n = !ODD || BUG == 4 ? 2'd0 : ly_valid ? ly_rot : rot_r;
+    wire [1:0]  rot_n = BUG == 4 ? 2'd0 : ly_valid ? ly_rot : rot_r;
     wire [1:0]  lw_a = lw_rn - rot_n;
     wire [3:0]  cra = {pb_slot, pb_row[2:0]};
     reg  [63:0] mcb [0:15], mcr [0:15];

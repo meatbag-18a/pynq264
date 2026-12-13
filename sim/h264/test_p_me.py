@@ -88,8 +88,8 @@ class Window:
                     self.b.fail("window read outside the picture: (%d, %d)" % (x, y))
                     data = 0
                 else:
-                    # ODD: row j is the line with line mod 4 = j (block row (j - y) mod 4)
-                    data = sum(pl.get(x + i % 16, y + (((i // 16 - y) & 3) if ODD else i // 16)) << (8 * i)
+                    # row-bank order: row j is the line with line mod 4 = j (block row (j - y) mod 4)
+                    data = sum(pl.get(x + i % 16, y + ((i // 16 - y) & 3)) << (8 * i)
                                for i in range(64))
                 self.q.append((self.cyc + LAT, data, t, y & 3))
                 self.reads += 1

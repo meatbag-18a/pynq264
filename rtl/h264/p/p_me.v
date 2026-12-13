@@ -35,10 +35,11 @@
 // skip_ok does not need an even skip MV, and the refinement is one pass of
 // NR points given by RING: 1 "r1" (the step-1 ring, 8), 2 "c1c2" (the
 // step-1 and step-2 crosses, 8), 3 "r1c2" (step-1 ring and step-2 cross,
-// 12). The window (p_refwin ODDX = 1) then returns its rows in row-bank
-// order, and the current-MB store is read with the matching row order:
-// memory j (16 rows each) at {q, (j - y) mod 4} (ly_rot_rep), so no data
-// is rotated on either side.
+// 12).
+// The window (p_refwin) returns its rows in row-bank order, and the
+// current-MB store is read with the matching row order: memory j (16 rows
+// each) at {q, (j - y) mod 4} (ly_rot_rep), so no data is rotated on
+// either side (ODD or not).
 //
 // Monitor outputs ev_* (one pulse per evaluated MV, in evaluation order)
 // for benches; unused in hardware.
@@ -49,7 +50,7 @@ module p_me #(
     parameter RY  = 16,
     parameter ODD = 0,              // 1: odd integer MVs (see above)
     parameter RING = 0,             // ODD: refinement pattern 1 r1, 2 c1c2, 3 r1c2 (0: the step-2 ring)
-    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped, 5, 6 (ODD): see the current MB
+    parameter BUG = 0               // 1: ties to the later eval, 2: no dedup, 3: refine points clipped not dropped, 5, 6: see the current MB
 ) (
     input              clk,
     input              rst,
@@ -60,7 +61,7 @@ module p_me #(
     input              cur_we,
     input      [3:0]   cur_row,
     input      [7:0]   cur_row_rep,     // 4 copies of cur_row[3:2]: copy b at [2b +: 2] (bank b's write address)
-    input      [7:0]   cur_row_lo_rep,  // ODD: 4 copies of cur_row[1:0]
+    input      [7:0]   cur_row_lo_rep,  // 4 copies of cur_row[1:0]
     input      [127:0] cur_data,
     // MB start
     input              go,
@@ -86,7 +87,7 @@ module p_me #(
     input      [511:0] ly_data,
     input      [7:0]   ly_tag_out,
     input      [7:0]   ly_tag_rep,      // 4 copies of ly_tag_out[1:0]: copy b at [2b +: 2] (bank b's read address)
-    input      [7:0]   ly_rot_rep,      // ODD: (j - y) mod 4 of the returned read, for memory j at [2j +: 2]
+    input      [7:0]   ly_rot_rep,      // (j - y) mod 4 of the returned read, for memory j at [2j +: 2]
     // SAD unit
     output reg         sad_valid,
     output reg [511:0] sad_a,
@@ -174,9 +175,9 @@ module p_me #(
     endfunction
 
     // ---------------------------------------------------------------- current MB
-    // Rows 4g + b in bank b (4 words x 128 bit, LUT-RAM), word g: a window
-    // reads word g = ly_tag_out[1:0] of every bank. Each bank has its own
-    // copy of both addresses (closure plan A4: as one 16-word memory with
+    // Four memories of 16 rows x 128 bit (LUT-RAM), one per window row bank
+    // (below); a window read takes rows 4g + .. with g = ly_tag_out[1:0].
+    // Each memory has its own copy of both addresses (closure plan A4: as one 16-word memory with
     // four read ports, cur_row and ly_tag_out[1:0] went to all 88 RAM32M).
     // BUG 5 (bench self-test): bank 2 is read with the wrong address copy.
     wire [127:0] cur_q [0:3];
@@ -184,20 +185,14 @@ module p_me #(
     generate
         for (gb = 0; gb < 4; gb = gb + 1) begin : cb
             wire [1:0] ra = ly_tag_rep[2 * gb +: 2] ^ ((BUG == 5 && gb == 2) ? 2'd1 : 2'd0);
-            if (ODD) begin : o
-                // memory gb pairs with the window's row bank gb: all 16 rows,
-                // read at {q, (gb - y) mod 4} (the same 22 RAM32M as 4 words)
-                reg  [127:0] m [0:15];
-                wire [1:0] rr = ly_rot_rep[2 * gb +: 2] ^ ((BUG == 6 && gb == 1) ? 2'd2 : 2'd0);
-                always @(posedge clk)
-                    if (cur_we) m[{cur_row_rep[2 * gb +: 2], cur_row_lo_rep[2 * gb +: 2]}] <= cur_data;
-                assign cur_q[gb] = m[{ra, rr}];
-            end else begin : e
-                reg  [127:0] m [0:3];
-                always @(posedge clk)
-                    if (cur_we && cur_row[1:0] == gb) m[cur_row_rep[2 * gb +: 2]] <= cur_data;
-                assign cur_q[gb] = m[ra];
-            end
+            // memory gb pairs with the window's row bank gb (p_refwin returns
+            // its rows in row-bank order): all 16 rows, read at
+            // {q, (gb - y) mod 4} (the same 22 RAM32M as a 4-word memory)
+            reg  [127:0] m [0:15];
+            wire [1:0] rr = ly_rot_rep[2 * gb +: 2] ^ ((BUG == 6 && gb == 1) ? 2'd2 : 2'd0);
+            always @(posedge clk)
+                if (cur_we) m[{cur_row_rep[2 * gb +: 2], cur_row_lo_rep[2 * gb +: 2]}] <= cur_data;
+            assign cur_q[gb] = m[{ra, rr}];
         end
     endgenerate
 

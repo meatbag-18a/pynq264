@@ -9,6 +9,7 @@ module refwin_tb #(
     parameter BUG = 0,
     parameter EVEN = 1,
     parameter ODDX = 0,
+    parameter ROWBANK = 1,
     parameter RECWR_BUG = 0
 ) (
     input              clk,
@@ -66,7 +67,7 @@ module refwin_tb #(
 );
     wire [63+8*ODDX:0] c_d;
     assign c_data = c_d;
-    p_refwin #(.BUG(BUG), .EVEN(EVEN), .ODDX(ODDX)) u_win (
+    p_refwin #(.BUG(BUG), .EVEN(EVEN), .ODDX(ODDX), .ROWBANK(ROWBANK)) u_win (
         .clk(clk), .rst(rst), .start(start), .abort(1'b0), .mb_width(mb_width), .mb_height(mb_height), .ref_base(ref_base),
         .busy(busy), .win_ok(win_ok), .s1_done(s1_done),
         .rd_req_valid(rd_req_valid), .rd_req_ready(rd_req_ready), .rd_req_addr(rd_req_addr),
