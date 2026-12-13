@@ -63,6 +63,43 @@ Behaviour changes inside the boundary's rules (DDR contents and `frm_*` unchange
 - After a format change the coefficient reload takes ~30 clocks in blanking; the first
   frame after a format change was already skipped.
 
+## Continuation log (second agent, 2026-12-13; newest first)
+
+Verified on the final area-pass RTL (`9e5d020`, unchanged in `rtl/fe`):
+- Block benches `afifo` 6/6, `csc` 5/5, `ds` 4/4, `frame` 5/5, `pack` 5/5, `inwr` 8/8 (from
+  `build/fe/all2.out`). `video` / `video_ovf`: the full run `sim/fe/run.py` (started 08:46)
+  was still in `video` at 09:40; so far `wide_1080_timing` and `wide_backpressure` logged
+  passing lines. Result lines go to `build/fe/all2.out` (ends with `done` and
+  `all benches passed` / `FAILED:`). If it is gone without `done`, re-run `video`, `video_ovf`.
+- Broken variants (`build/fe/bugs1.out`): 1 2 3 5 6 8 9 12 13 14 17 18 caught.
+  **BUG 7 (fe_pack: a data entry lost to a full FIFO does not abort the frame) is NOT
+  caught by `video_ovf`** on the final RTL: open, to investigate (the `fe_pack` rewrite
+  changed what BUG 7 does, or `video_ovf` no longer hits it). Not yet run: 4, 10, 11, 15,
+  16 (block and `video` variants).
+
+Work in progress, NOT in `rtl/fe` yet (scratch copy `build/fe/wip2/`, lint-clean, not
+simulated):
+- `fe_err[3]` restored as the coordinator asked: `fe_pack` puts a 2-bit frame tag (frames
+  opened mod 4) into bits 57:56 of both header entries; `fe_inwr` compares them in
+  F_IDLE; on a mismatch err_frame + pend_disc, nothing written, the header of the stream
+  that is behind is dropped with its frame (self-resync). BUG 19 = compare disabled.
+- FCLK0 depth: the 12-level path was `h_mbw` -> `h_mbw - 1` (carry) -> `l_eol` compare ->
+  `l_step` mux -> 23-bit `la` adder. wip2 counts MB columns / rows down and registers
+  `l_eol` / `c_eol`; `h_mbh` register removed.
+- Synthesis of wip2 queued under the lock: `build/fe/heavy.sh` (snapshot
+  `build/fe/snapA` -> `build/fe/synA/`, log `build/fe/synA.out`, ends with `done`).
+  `build/fe/syn_any.sh` = `rtl/fe/syn.sh` with `SYN_SRC` / `SYN_OUT`.
+- Uncommitted sim changes (need the wip2 RTL, do not commit alone): `sim/fe/test_inwr.py`
+  (`fifo_desync`), `sim/fe/test_pack.py` (tag check), `sim/fe/run.py` (BUG 19, bench
+  `drain`), new `sim/fe/test_drain.py` (drain after the last active line vs vertical
+  blanking for 1080p60/50, 720p60, 576p50, 480p60 at 40 % stalls; log `build/fe/drain.log`,
+  run on the current RTL).
+- Note: frm_* path = 1 LUT-RAM level from registered `q_r` (syn.sh deletes RAM32M so ltp
+  does not show it); the "LUT" column excludes the 9 RAM32M (36 LUT sites) of the queue.
+
+Next: wait for `all2.out`, `drain.log`, `synA.out`; copy wip2 into `rtl/fe`; run `pack`,
+`inwr`, `drain`, then all benches and `--bugs`; investigate BUG 7; then area ideas.
+
 ## Benches re-run
 
 | after | re-run, result |
