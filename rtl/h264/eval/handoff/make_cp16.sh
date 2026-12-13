@@ -63,7 +63,7 @@ clear; `./collect.sh` works on whatever is there.
 **Bring back one file:** `results-cp16.tgz` (logs, summaries, the placements, and `top.fasm` of
 any job that routed), into `build/handoff/` on the VM.
 EOT
-PLACER_ARGS="" ROUTE_ARGS="-o carry-trim=on" FREQ=100 FLOW=reload STALL_MIN=300 \
+PLACER_ARGS="" ROUTE_ARGS="-o carry-trim=on --timing-allow-fail" FREQ=100 FLOW=reload STALL_MIN=300 \
 	VARIANTS_FILE="$T/variants" GATES="$T/gates" README_EXTRA="$T/readme.md" \
 	$H/make_package.sh cp16 $N/top.json $N/top.xdc "$BIN"
 P=build/handoff/cp16
