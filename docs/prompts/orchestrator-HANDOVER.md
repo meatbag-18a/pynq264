@@ -40,6 +40,31 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0b. Update, 2026-12-13 10:00: the motion default failed its cycle gate
+
+The motion agent (branch tip `083ae4b`) did **not** make the default
+change: the chosen default (odd MVs + c1c2 + coarse) is slower than
+master on 1080p P frames. Its figures, cycles/MB for P frames 1 / 2:
+
+| build | minecraft | crowd_run |
+|---|---|---|
+| master | 125.45 / 126.24 | 125.40 / 125.90 |
+| odd c1c2 + coarse | 125.68 / 126.78 | 128.30 / 128.75 |
+| odd c1c2, coarse off | (worse) | 128.77 / 129.05 |
+| even + coarse | – | 125.24 / 125.79 |
+
+The 54-case regression mean is lower than master's (134.99 against
+136.11; one case +1.84). All benches pass, all-off is identical to
+master, every build is conformant. So the coarse search is neutral and
+the cost is in the odd-MV path. The agent was asked to attribute the
+extra cycles (probably the vertical half-sample chroma fetch and the
+extra distinct candidate), remove them bit-exactly if it can, and
+otherwise report the residual and the recomputed clock target. **The
+user has been asked how to proceed and has not answered**: don't merge
+`todo/me-combined` with the new default until they do. Merging it with
+all parameters off (the −778 LUT row-bank saving, bit-exact) is
+uncontroversial.
+
 ## 1. What the user wants now, in their order
 
 1. **A fully implemented, properly working mode A design** (HDMI
