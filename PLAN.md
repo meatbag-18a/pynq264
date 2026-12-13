@@ -277,12 +277,25 @@ order of expected value (measure each with a P&R A/B, no seed sweeps):
   pel/frame pan codes 99 % intra, a (−4, 2) pan 32 % (Track P checks,
   582e892). Accepted as good enough for Phase 6b (user, 2026-12-11). Later:
   add a coarse search (e.g. a few long-range or global-MV candidates, a
-  coarse ring, or a subsampled pre-search). S1 has room for ~5 more
-  4-cycle candidates before 1080p60 gets tight.
+  coarse ring, or a subsampled pre-search). *Status 2026-12-12:* a coarse search
+  ("vote + late probe": the previous P picture's dominant MV as a
+  candidate, plus one probe MV stepping through the range) is built on
+  branch `todo/coarse-me` behind `ME_COARSE` (default off): a (10, 6)
+  pan goes from 99.9 % to 16 % intra, +169 LUT, no BD-rate change on the
+  corpus clips. It costs 2 to 7 cycles/MB, so it is being made
+  cycle-neutral before it is turned on. **S1 has no spare cycles for more
+  ME candidates** (measured: each extra evaluation costs whole-MB cycles
+  almost 1:1; the P floor is S1-bound for inter MBs). See
+  `docs/todo-results.md` Q1.
 - **Odd integer MVs with bilinear chroma MC** (Phase 6b step 7; not an
   exit criterion, user 2026-12-11). `p_refwin` already has an `EVEN=0`
   general aligner; needs the bilinear chroma interpolation in MC and the
   16-point refinement ring. Then half/quarter-pel luma (stretch).
+- **Model disagreement on a panned clip** (user, 2026-12-12: TODO). With
+  odd MVs, crowd_run frame 0 panned by (−5, 3) is 87–100 % intra in task
+  Q2's runs and 10.6 % in task Q1's (a 30 × 17-MB crop, 16 points). Find
+  the difference (crop, pan generator, search options) and which figure
+  is right. `docs/todo-results.md` Q1, Q2.
 - **Maybe: passthrough picture with fork-built bitstreams** (lowest
   priority; user, 2026-12-11). Board A/B of `hdmi_passthrough_top` on the
   same 1080p60 RGB source:
