@@ -36,9 +36,15 @@ Verified:
   Baseline enc_top: aclk 10 LUT levels (sg.q -> wbin -> level -> read mux), clk 9.
 - Tried and rejected: MUXF7/F8 read mux (-31 LUT net, primitives), read-back of RW config
   from BRAM (removing 7 sources from the read mux saves only 49 LUT).
-Next: pl p2 verdict; rerun enc_core + broken + pl with the area changes; budget 1,550
-(28 LUT to go: candidates ABORTS/AXI_ERR 16-bit (doc), nalwr space_ok, index mux);
-whole-top synth (step 3); fill TBD-PL; final report.
+- enc_nalwr alloc_w / f_start / f_len likewise (4e871c9): blk_syn enc_top 1,513 LUT / 1,929 FF
+  (regs 468, seq 278, nalwr 371, feeder 218, axird 91, axiwr 102). Fast 32/32 after it.
+  Depth after: aclk 10, clk 9 LUT levels (no pipelining needed).
+Running (09:2x): pl p2 with PS delay 25000 (build/enc/pl6.log); broken variants
+(build/enc/broken2.log, last line rc=); whole-top synth waiting on the flock
+(build/enc/topsyn.log -> build/mode_a_top/synth.stat; FE_ROOT=build/enc/fe_head snapshot,
+because rtl/fe in the working tree is mid-edit by the video-half agent).
+Next: verdicts; enc_core + core_ref + pl p1 under the area change; fill TBD-PL and the
+synthesis table in encoder-half.md; final report.
 
 ## Running when this was written
 Whole-PL bench `pl` (real fe_video from a HEAD snapshot + enc_top), started in the background:
