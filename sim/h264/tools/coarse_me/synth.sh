@@ -31,6 +31,9 @@ EOT
         | awk '{printf "%s=%s ", $2, $1; if ($2 ~ /^LUT/) l+=$1; if ($2 ~ /^FD/) f+=$1} END {print "\nLUT1-6 total", l, " FF total", f}'
     grep -i longest "$OUT/$tag.ltp"
 }
+# master's p_me, to show that COARSE = 0 synthesises to the same cells
+mkdir -p "$OUT/master" && git -C "$ROOT" archive master rtl/h264/p/p_me.v | tar -x -C "$OUT/master"
+RTL=$OUT/master/rtl/h264 run p_me_master p_me "" p/p_me.v
 run p_me_off p_me "" p/p_me.v
 run p_me_on p_me "COARSE 1" p/p_me.v
 run p_coarse p_coarse "" p/p_coarse.v

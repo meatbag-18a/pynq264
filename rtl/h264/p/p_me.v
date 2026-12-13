@@ -230,10 +230,11 @@ module p_me #(
     wire [6:0]  rem_x = mb_width - 7'd1 - mb_x, rem_y = mb_height - 7'd1 - mb_y;
 
     // next candidate / ring point (lowest set bit)
-    reg  [3:0]  pick;
+    localparam PW = COARSE ? 4 : 3;
+    reg  [PW-1:0] pick;
     reg         any;
     always @(*) begin
-        pick = 4'd0;
+        pick = {PW{1'b0}};
         any = 1'b0;
         for (ip = NR - 1; ip >= 0; ip = ip - 1)
             if ((ph == P_RING) ? todo_r[ip] : (ip < NC && todo[ip])) begin pick = ip; any = 1'b1; end
