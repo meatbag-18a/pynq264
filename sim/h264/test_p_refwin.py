@@ -46,7 +46,8 @@ from refmem import RefMem  # noqa: E402
 
 SEED = int(os.environ.get("RW_SEED", "1"))
 QUICK = int(os.environ.get("RW_QUICK", "0"))      # 1: a few shapes only (busy VM)
-ODDX = int(os.environ.get("RW_ODDX", "0"))        # 1: harness ODDX=1 (rows in row-bank order, 72-bit chroma)
+ODDX = int(cocotb.top.ODDX.value)                  # 1: harness ODDX=1 (the default; rows in row-bank order, 72-bit chroma)
+assert int(os.environ.get("RW_ODDX", ODDX)) == ODDX, "RW_ODDX disagrees with the harness's ODDX"
 ODD = int(os.environ.get("RW_ODD", "0")) or ODDX  # 1: luma reads at any x, y (harness EVEN=0 or ODDX=1)
 RB = int(os.environ.get("RW_ROWBANK", "1")) or ODDX     # rows in row-bank order + ly_rot (harness ROWBANK=1 / ODDX=1)
 

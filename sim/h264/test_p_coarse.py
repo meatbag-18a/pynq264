@@ -44,7 +44,8 @@ async def t1_random(dut):
     for _ in range(3):
         await FallingEdge(d.clk)
     d.rst.value = 0
-    ALL = int(os.environ.get("CO_ALL", "0"))    # harness ALL=1: every integer MV (odd-MV builds)
+    ALL = int(d.ALL.value)                      # ALL=1: every integer MV (odd-MV builds)
+    assert int(os.environ.get("CO_ALL", ALL)) == ALL, "CO_ALL disagrees with the DUT's ALL"
     p = me.MeParams(**me.COARSE_RTL, probe_all=bool(ALL), even_only=not ALL)
     st = me.CoarseState()
     n_probe = n_gmv = n_none = n_mv = 0

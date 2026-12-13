@@ -3,9 +3,9 @@
 # with sim/h264/verilator/tb_core.cpp, straight from the RTL (no yosys
 # netlist, unlike sim/hardh264/build.sh), with the SIM checkers compiled in.
 # Run from anywhere, after `source pynq/env.sh`:
-#   sim/h264/verilator/build_core.sh            -> build/h264/vl_core/tb_core
+#   sim/h264/verilator/build_core.sh            -> build/h264/vl_core/tb_core (the defaults: ODD_MV=1 ME_RING=2 ME_COARSE=1)
 #   OUT=build/h264/vl_core_x sim/h264/verilator/build_core.sh
-#   VL_ARGS="-GODD_MV=1 -GME_RING=1 -GME_COARSE=1" OUT=... sim/h264/verilator/build_core.sh    (top-level parameters)
+#   VL_ARGS="-GODD_MV=0 -GME_COARSE=0" OUT=... sim/h264/verilator/build_core.sh    (top-level parameters; this one = master's v1 search)
 #
 # Memory-friendly on the shared VM: one compile job, -O1 for the C++, the
 # Verilator output split into small files, low priority. Expect a few

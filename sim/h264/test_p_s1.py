@@ -47,7 +47,7 @@ import refstore  # noqa: E402
 from refmem import RefMem  # noqa: E402
 
 SEED = int(os.environ.get("PS1_SEED", "1"))
-ODD = os.environ.get("PS1_ODD", "")         # "" (v1) or the me.PATTERNS name the harness's RING implements
+ODD = pseq.odd_of(cocotb.top, "PS1_ODD")   # "" (v1) or the me.PATTERNS name of the harness's ODD / RING; PS1_ODD cross-checks
 
 
 def s(v, bits=12):

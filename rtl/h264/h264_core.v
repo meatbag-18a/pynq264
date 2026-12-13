@@ -93,7 +93,7 @@
 //
 // ---------------------------------------------------------------- not here yet
 // lambda_sel / me_ref_pts: fixed in v1 (LAMBDA16, 8 refinement points).
-// ODD_MV = 1 (default 0 = v1): any integer MV (p_me ODD / RING, p_mc's
+// ODD_MV = 1 (the default; 0 = v1, even MVs only): any integer MV (p_me ODD / RING, p_mc's
 // bilinear chroma, p_refwin ODDX); streams follow me.MeParams(even_only=
 // False, pattern=...).
 // NAL output FIFO (8 KB): only the packer's 4-word FIFO for now.
@@ -103,9 +103,9 @@
 `timescale 1ps / 1ps
 module h264_core #(
     parameter CX_LAT = 2,           // context store read latency (fixed: BRAM + output register)
-    parameter ODD_MV = 0,           // 1: odd integer MVs with bilinear chroma MC (task Q2, docs/todo-q2-odd-mv.md)
-    parameter ME_RING = 1,          // ODD_MV: p_me's refinement pattern (1 r1, 2 c1c2, 3 r1c2)
-    parameter ME_COARSE = 0         // 1: coarse motion search (p_s1 COARSE; docs/todo-q1-coarse-me.md)
+    parameter ODD_MV = 1,           // 1 (default): odd integer MVs with bilinear chroma MC (task Q2, docs/todo-q2-odd-mv.md)
+    parameter ME_RING = 2,          // ODD_MV: p_me's refinement pattern (1 r1, 2 c1c2 = default, 3 r1c2)
+    parameter ME_COARSE = 1         // 1 (default): coarse motion search (p_s1 COARSE; docs/todo-q1-coarse-me.md)
 ) (
     input              clk,
     input              rst,

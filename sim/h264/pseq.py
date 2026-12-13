@@ -7,6 +7,7 @@ returns, for every P picture, what S1 sees per MB: the p_mvpred outputs
 decision (me.PDecision with the evaluated (mv, sad, cost) list in SAD-unit
 order, intra decision and costs), plus the source and reference pictures.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -23,6 +24,21 @@ class RecCol(mvpred.ColMvStore):
         e = super().read(n)
         self.log.append(e)
         return e
+
+
+RING_PATTERN = {1: "r1", 2: "c1c2", 3: "r1c2"}      # p_me RING -> me.PATTERNS name
+
+
+def odd_of(top, env, odd="ODD", ring="RING"):
+    """me.PATTERNS name of the DUT's odd-MV search ("" = the even v1 search),
+    from its toplevel parameters (cocotb.top, available when the test module
+    is imported). The environment variable `env`, if set, must agree."""
+    o = int(getattr(top, odd).value)
+    pat = RING_PATTERN[int(getattr(top, ring).value)] if o else ""
+    e = os.environ.get(env)
+    if e is not None and e != pat:
+        raise ValueError(f"{env}={e!r} but the DUT has {odd}={o} -> pattern {pat!r}")
+    return pat
 
 
 def coarse_of(dut, name="COARSE", odd=""):

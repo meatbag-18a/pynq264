@@ -5,9 +5,9 @@
 `timescale 1ps / 1ps
 module me_tb #(
     parameter BUG = 0,
-    parameter ODD = 0,
-    parameter RING = 1,
-    parameter COARSE = 0
+    parameter ODD = 1,              // the core's default (ODD_MV = 1, ME_RING = 2, ME_COARSE = 1)
+    parameter RING = 2,
+    parameter COARSE = 1
 ) (
     input              clk,
     input              rst,

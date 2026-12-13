@@ -8,7 +8,7 @@
 module refwin_tb #(
     parameter BUG = 0,
     parameter EVEN = 1,
-    parameter ODDX = 0,
+    parameter ODDX = 1,             // the core's default (ODD_MV = 1)
     parameter ROWBANK = 1,
     parameter RECWR_BUG = 0
 ) (

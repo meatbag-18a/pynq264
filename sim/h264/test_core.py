@@ -55,7 +55,8 @@ MEM = 1 << 22
 SEED = int(os.environ.get("CORE_SEED", "1"))
 # Odd integer MVs (task Q2): CORE_ODD=<me.PATTERNS name> with the core at ODD_MV=1 ME_RING=<n>, e.g.
 #   CORE_ODD=r1 sim/h264/run_variant.py core ODD_MV=1 ME_RING=1 --expect-pass
-ODD = os.environ.get("CORE_ODD", "")
+import pseq  # noqa: E402
+ODD = pseq.odd_of(cocotb.top, "CORE_ODD", "ODD_MV", "ME_RING")     # from the DUT; CORE_ODD only cross-checks
 
 
 def v(s):

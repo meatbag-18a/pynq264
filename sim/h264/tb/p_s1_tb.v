@@ -10,9 +10,9 @@ module p_s1_tb #(
     parameter DEC_BUG = 0,
     parameter MC_BUG = 0,
     parameter WIN_BUG = 0,
-    parameter ODD = 0,
-    parameter RING = 1,
-    parameter COARSE = 0,
+    parameter ODD = 1,              // the core's default (ODD_MV = 1, ME_RING = 2, ME_COARSE = 1)
+    parameter RING = 2,
+    parameter COARSE = 1,
     parameter CO_BUG = 0
 ) (
     input              clk,

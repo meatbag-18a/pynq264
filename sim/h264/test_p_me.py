@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "models"))
 import pseq  # noqa: E402
 
 SEED = int(os.environ.get("ME_SEED", "1"))
-ODD = os.environ.get("ME_ODD", "")          # "" (v1) or a me.PATTERNS name the harness's RING implements
+ODD = pseq.odd_of(cocotb.top, "ME_ODD")    # "" (v1) or the me.PATTERNS name of the harness's ODD / RING; ME_ODD cross-checks
 import me  # noqa: E402
 LAT = 7
 M12 = (1 << 12) - 1
