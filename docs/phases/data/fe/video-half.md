@@ -100,3 +100,86 @@ chroma bursts = **261,120 bursts, 391,680 beats per frame**.
 
 At FCLK0 = 100 MHz the last row is one burst per 4.1 clocks and one beat per 3.1 clocks
 on average.
+
+Keeping up, in simulation (`sim/fe`, pixel clock 148.5 MHz, FCLK0 100 MHz, 1920-pixel
+lines with the CEA 1080p horizontal timing, i.e. the 1080p60 line rate):
+
+- `fe_inwr` alone with entries always available and the DDR model always ready: **3.0
+  clocks per 16 pixels of picture** (one luma burst and, averaged, one chroma burst), where
+  a 1080p60 source delivers 16 pixels per 10.77 clocks: a factor 3.6 of margin at the line
+  rate (a factor 7 for 1080p30).
+- `fe_video`, 1920 × 24 (8 padding rows, as 1080 → 1088), DDR always ready: the FIFOs stay
+  nearly empty during the picture and peak at 143 (luma) and 154 (chroma) of 511 entries
+  while the last line's bursts are repeated; that backlog is gone long before the next
+  frame (the vertical blanking of 1080p is 45 lines; draining takes under 2).
+- The same with 12 padding rows, AWREADY / WREADY low 40 % of the time and B responses up
+  to 30 clocks late: peaks 213 / 216 entries, no overflow, same bytes.
+- Not measured: the real S_AXI_HP port. The design needs it to accept, in an active
+  1080p60 line, an address every ~4 clocks and a beat every ~3 clocks with up to 8 bursts
+  outstanding; whether the PS7's HP port and DDRC keep that up with 16- and 8-byte writes
+  384 B apart is a board question (see "Not verified").
+
+## Verification
+
+`sim/fe/run.py` (cocotb, Icarus), builds in `build/fe/cocotb/`. All DDR contents are
+compared byte for byte with the reference model `sim/fe/models/fe_model.py`.
+
+**Reference model** (`sim/fe/check_model.py`):
+- Matrix against float64 arithmetic written out from the standards' equations (not through
+  the generator's matrix composition): all 12 sets, 601,068 samples each (random, grey
+  ramp, range corners). Largest difference 1 LSB, in at most 761 samples of 601,068
+  (0.13 %), every one within 0.01 of a rounding tie of the real value; the identity sets
+  differ nowhere; grey gives Cb = Cr = 128 and black / white their codes for the RGB sets.
+- RGB full → YCbCr BT.709 4:4:4 against ffmpeg / swscale (`accurate_rnd`): largest
+  difference 1 LSB (236 of 49,152 samples for full-range output, 339 for limited; swscale
+  has 15-bit coefficients).
+- 4:2:0, padding and tiling against a plain per-pixel loop; 4:2:2 unpack on ramps.
+- No independent reference for: the BT.601 → BT.709 sets beyond the float check, and the
+  4:2:2 chroma interpolation beyond the ramp check (it is this document's definition).
+
+**Benches** (BENCHES_TOTAL tests in 8 benches, all pass):
+
+| bench | DUT | tests | covers |
+|---|---|---:|---|
+| `afifo` | `fe_afifo` (16 × 16) | 6 | order and loss-free transfer at 148.5 / 25 / 240 MHz against 100 MHz, writer pushing every clock, slow reader, `full` margin, flush on the write-side reset |
+| `csc` | `fe_csc` | 4 | all 12 coefficient sets on 4:4:4, the YCbCr sets on 4:2:2; line lengths from 1 pixel, odd lengths, back-to-back lines; range corner values; marker alignment, latency 10, abort mid-line |
+| `ds` | `fe_ds` | 4 | column padding and 4:2:0 for 12 sizes (odd widths / heights, 1 pixel, 1920 and 1912 wide), rounding points, markers, blanking shorter than the padding |
+| `frame` | `fe_frame` | 5 | rate rule with the real 90 kHz periods (3000, 3003, 3750, 2400, 9000 → every frame; 1500, 1501, 1800, 2399, 750 → every second; `cfg_every`; PTS wrap); AVI decode for 341 field combinations against the model's table; stability, unsupported modes (interlaced, 1921 wide, 1089 high, zero) and 1920 × 1088 accepted; markers, PTS at the first pixel; short / long line, early vsync, missing lines, `disc_set` |
+| `pack` | `fe_pack` | 5 | entries of whole frames in both FIFOs; FIFO full at the header, in the data, at the terminator; aborts at 8 points; frame start inside a frame; both FIFOs always carry the same frames |
+| `inwr` | `fe_inwr` + DDR model | 8 | tiled layout and row padding for 8 sizes (vpad 0 / 12 / 15, one MB, 120 MBs wide) under AXI stalls; three buffers, drop, release, release of a buffer not held; hand-off queue; abort terminators; 8 kinds of framing error; SLVERR / DECERR incl. on the last burst with late B; disable and video reset mid-frame; throughput |
+| `video` | `fe_video` + mode detector + PTS counter + DDR model + encoder model | 10 | see below |
+| `video_ovf` | the same with 32-entry FIFOs | 1 | WREADY low 97 %: overflow, `fe_err[1]`, no damaged frame handed over, recovery, flag cleared by `fe_enable` |
+
+End-to-end tests (`video`): every handed-over buffer must equal the model's bytes for
+exactly one source frame; size, PTS (that of the source frame's first pixel, ± 1 tick) and
+flags are checked; the encoder model fails the test if a beat lands in a buffer it holds.
+- `rgb_small`: 64 × 48 DVI RGB, every frame.
+- `formats_full`, `formats_limited`: ten input formats (RGB limited by Q and by CE default,
+  RGB full, YCbCr 4:4:4 / 4:2:2 × BT.709 / BT.601 × limited / full, HDMI without InfoFrame)
+  for each output range, sizes 64 × 32, 40 × 27, 48 × 33, 50 × 30, 38 × 21, changing on
+  the fly.
+- `frame_rate`: fast source halved, slow source and `fe_cfg[1]` every frame, switched on
+  the fly.
+- `wide_1080_timing`, `wide_backpressure`: 1920 × 24 and 1920 × 20 with the 1080p line
+  timing, YCbCr 4:2:2 input (above).
+- `buffers_drop_release`: encoder holding all buffers, drops, release, slow encoder.
+- `mode_change_and_loss`: early vsync, short line, long first line, resolution switch
+  mid-frame and back, video reset mid-frame and right after the last pixel.
+- `axi_error_and_disable`: DECERR on one burst; `fe_enable` low / high between and inside
+  frames.
+- `unsupported`: AVI Y = 3 and a 1936-pixel-wide mode.
+
+One whole frame at 1920 × 1080 was not simulated (2.5 M pixel clocks per frame, several
+frames needed for the mode detector); 1920-wide frames of 20 to 30 lines and whole small
+frames were.
+
+**Found by the benches while building:** the row counter of `fe_frame` was not restarted
+at a frame's first pixel (second and later frames never ended); `fe_inwr` accepted a frame
+whose row count disagreed with its header; the model padded chroma rows from the padded
+4:4:4 picture while the writer repeats the last chroma row (the model was changed: that
+is now the definition); `fe_pack` counted an abort in the frame-start clock as an
+overflow. Found by the end-to-end runs: after a disturbed raster `rx_mode_detect` can
+report `interlaced` with otherwise equal values at two frames in a row (its vsync-position
+test fires once for the disturbance and once for the return), which set `fe_err[2]`;
+`fe_frame` now reports an unsupported mode only when it sees it at two judged frames in a
+row (three equal modes).
