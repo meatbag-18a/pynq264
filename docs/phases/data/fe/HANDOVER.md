@@ -65,40 +65,36 @@ Behaviour changes inside the boundary's rules (DDR contents and `frm_*` unchange
 
 ## Continuation log (second agent, 2026-12-13; newest first)
 
-Verified on the final area-pass RTL (`9e5d020`, unchanged in `rtl/fe`):
-- Block benches `afifo` 6/6, `csc` 5/5, `ds` 4/4, `frame` 5/5, `pack` 5/5, `inwr` 8/8 (from
-  `build/fe/all2.out`). `video` / `video_ovf`: the full run `sim/fe/run.py` (started 08:46)
-  was still in `video` at 09:40; so far `wide_1080_timing` and `wide_backpressure` logged
-  passing lines. Result lines go to `build/fe/all2.out` (ends with `done` and
-  `all benches passed` / `FAILED:`). If it is gone without `done`, re-run `video`, `video_ovf`.
-- Broken variants (`build/fe/bugs1.out`): 1 2 3 5 6 8 9 12 13 14 17 18 caught.
-  **BUG 7 (fe_pack: a data entry lost to a full FIFO does not abort the frame) is NOT
-  caught by `video_ovf`** on the final RTL: open, to investigate (the `fe_pack` rewrite
-  changed what BUG 7 does, or `video_ovf` no longer hits it). Not yet run: 4, 10, 11, 15,
-  16 (block and `video` variants).
-
-Work in progress, NOT in `rtl/fe` yet (scratch copy `build/fe/wip2/`, lint-clean, not
-simulated):
-- `fe_err[3]` restored as the coordinator asked: `fe_pack` puts a 2-bit frame tag (frames
-  opened mod 4) into bits 57:56 of both header entries; `fe_inwr` compares them in
-  F_IDLE; on a mismatch err_frame + pend_disc, nothing written, the header of the stream
-  that is behind is dropped with its frame (self-resync). BUG 19 = compare disabled.
-- FCLK0 depth: the 12-level path was `h_mbw` -> `h_mbw - 1` (carry) -> `l_eol` compare ->
-  `l_step` mux -> 23-bit `la` adder. wip2 counts MB columns / rows down and registers
-  `l_eol` / `c_eol`; `h_mbh` register removed.
-- Synthesis of wip2 queued under the lock: `build/fe/heavy.sh` (snapshot
-  `build/fe/snapA` -> `build/fe/synA/`, log `build/fe/synA.out`, ends with `done`).
-  `build/fe/syn_any.sh` = `rtl/fe/syn.sh` with `SYN_SRC` / `SYN_OUT`.
-- Uncommitted sim changes (need the wip2 RTL, do not commit alone): `sim/fe/test_inwr.py`
-  (`fifo_desync`), `sim/fe/test_pack.py` (tag check), `sim/fe/run.py` (BUG 19, bench
-  `drain`), new `sim/fe/test_drain.py` (drain after the last active line vs vertical
-  blanking for 1080p60/50, 720p60, 576p50, 480p60 at 40 % stalls; log `build/fe/drain.log`,
-  run on the current RTL).
-- Note: frm_* path = 1 LUT-RAM level from registered `q_r` (syn.sh deletes RAM32M so ltp
-  does not show it); the "LUT" column excludes the 9 RAM32M (36 LUT sites) of the queue.
-
-Next: wait for `all2.out`, `drain.log`, `synA.out`; copy wip2 into `rtl/fe`; run `pack`,
-`inwr`, `drain`, then all benches and `--bugs`; investigate BUG 7; then area ideas.
+**State at `a39581c`** (+ uncommitted `rtl/fe/fe_afifo.v`, see below):
+- Area-pass RTL `9e5d020`: all 44 tests passed (`build/fe/all2.out`, video 10/10).
+- `a39581c`: `fe_err[3]` restored as a header-tag check (`fe_pack` 2-bit frame tag in
+  bits 57:56 of both headers; `fe_inwr` compares in F_IDLE, mismatch -> err_frame,
+  pend_disc, nothing written, the stream that is behind drops its frame = self-resync;
+  bench `inwr.fifo_desync`, BUG 19). FCLK0 depth 12 -> 10 (MB counters count down,
+  `l_eol` / `c_eol` registered; the 12-path was `h_mbw - 1` -> eol compare -> `l_step`
+  -> 23-bit adder). `fe_inwr` 405 -> 408 LUT, 220 -> 214 FF (`build/fe/synA/`).
+  Benches on it: pack 5/5, inwr 9/9, video 10/10, video_ovf 1/1, drain 1/1.
+- BUG 7 had stopped being caught: with the fault the damaged frames were still cut by
+  the next frame start (stall lasted past the frame end). `video_ovf` now has a phase with
+  short stalls (15 of 40 us) and checks `fe_err == 2` (no bit 3): BUG 7 -> fe_err 10, caught.
+- Drain bench `sim/fe/run.py drain` (table in the log, `build/fe/drain2.out`): 40 %
+  AW/W stalls, B 0-30: 1080p60 drain 107 us vs 669 us blanking (7.2 of 45 lines),
+  1080p50 106 vs 805, 720p60 / 576p50 / 480p60 < 1 us (no row padding: 720, 576, 480 are
+  multiples of 16). Stress B 30-60 (logged only): 1080p60 is latency bound already on
+  ordinary rows (8 outstanding / ~45 clocks), FIFO fill grows to 951 before the last row:
+  a steady-state throughput limit of MAXO = 8, not the drain.
+- frm_* = one LUT-RAM read (RAM32M) from the registered `q_r`: depth 1 to the port
+  (syn.sh deletes RAM32M so ltp does not show it); not registered again.
+- Uncommitted: `rtl/fe/fe_afifo.v` read side compares Gray pointers (`more = wg2 !=
+  rgray`, no `wptr_r`, flush loads `g2b(wg2)`): afifo 6/6, BUG 8 / 9 caught.
+- Running: `build/fe/fullC.sh` (all benches -> `build/fe/fullC.out`, then all
+  `--bugs` -> `build/fe/bugsC.out`; each ends with `done`). Synthesis of the tree with
+  the afifo change queued under the lock: `build/fe/synB.out` (-> `build/fe/synB/`,
+  blocks fe_afifo fe_dom_ps fe_dom_px fe_video; ends with `done`).
+- Next: if fullC and bugsC pass, commit `fe_afifo.v`; update `video-half.md` with synB
+  numbers, the drain table, tests (46: + inwr.fifo_desync, + drain), 24 broken-variant runs.
+  Scripts: `build/fe/syn_any.sh` (= syn.sh with SYN_SRC / SYN_OUT), `build/fe/heavy.sh
+  SRC OUT blocks` (waits for lock and memory).
 
 ## Benches re-run
 
