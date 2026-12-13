@@ -208,6 +208,7 @@ async def start(dut, cfg=1, enable=1, hp_kw=None, seed=1):
     dut.rel_valid.value = 0
     dut.rel_buf.value = 0
     hp = HpSlave(dut, dut.ps_clk, rng=random.Random(seed), **(hp_kw or {}))
+
     await ClockCycles(dut.vid_clk, 8)
     dut.vid_rst.value = 0
     await ClockCycles(dut.ps_clk, 60)

@@ -146,7 +146,7 @@ async def avi_decode(dut):
         dut.cfg_full.value = full
         m = mode_word(8, v)
         k0 = len(src.sofs)
-        for _ in range(3):
+        for _ in range(4):
             await src.frame(8, v, mode=m, hdmi=hdmi, lines=1)     # cut after one line: aborts
         in_type, is422, ycc, lim, uns = M.decode_avi(avi, hdmi, v)
         key = (in_type, is422, full, v)
@@ -179,7 +179,7 @@ async def stability_and_unsupported(dut):
                     (mode_word(1280, 720, interlaced=1), False), (mode_word(0, 0), False),
                     (mode_word(1920, 1080), True), (mode_word(1366, 768), True), (mode_word(1680, 1050), True)):
         k0 = len(src.sofs)
-        for _ in range(3):
+        for _ in range(4):
             await src.frame(8, 1, mode=m, lines=1)
         assert (len(src.sofs) > k0) == ok, hex(m)
         assert int(dut.unsup.value) == int(not ok), hex(m)

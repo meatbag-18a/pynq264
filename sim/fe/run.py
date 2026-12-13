@@ -43,8 +43,33 @@ BENCHES = {
     # small FIFOs: overflow and recovery
     "video_ovf": ("fe_video_tb", TB, "test_video_ovf", {"FIFO_AW": 5}),
 }
-# broken variants: BUG value -> (bench that must fail, what is broken)
-BUGS = {}
+# broken variants (parameter BUG of the RTL): (BUG, bench that must fail, test filter, what is broken)
+BUGS = [
+    (1, "csc", None, "fe_csc: no clamp at 255"),
+    (2, "csc", None, "fe_csc: 4:2:2 odd pixels take the pair's chroma (no interpolation)"),
+    (3, "csc", None, "fe_csc: second matrix input one clock early"),
+    (4, "ds", None, "fe_ds: 2 x 2 mean rounds with + 1"),
+    (5, "ds", None, "fe_ds: no chroma row for an even last row"),
+    (6, "pack", None, "fe_pack: bytes of a luma beat reversed"),
+    (7, "video_ovf", None, "fe_pack: a data entry lost to a full FIFO does not abort the frame"),
+    (8, "afifo", None, "fe_afifo: full without margin (overwrites)"),
+    (9, "afifo", None, "fe_afifo: no flush on the write-side reset"),
+    (10, "inwr", None, "fe_inwr: last row not repeated"),
+    (11, "inwr", None, "fe_inwr: Cr at the wrong offset"),
+    (12, "inwr", None, "fe_inwr: hand-off without waiting for the B responses"),
+    (13, "inwr", None, "fe_inwr: buffer of an abandoned frame not freed"),
+    (14, "inwr", None, "fe_inwr: no frm_flags[0] after a drop"),
+    (15, "frame", None, "fe_frame: every frame of a 60 fps source"),
+    (16, "frame", None, "fe_frame: line length not checked"),
+    (17, "frame", None, "fe_frame: PTS taken at vsync"),
+    (18, "frame", None, "fe_frame: RGB default range ignores the VIC"),
+    # the same faults seen from fe_video end to end
+    (4, "video", "rgb_small", "fe_ds rounding, end to end"),
+    (11, "video", "rgb_small", "fe_inwr Cr offset, end to end"),
+    (15, "video", "frame_rate", "fe_frame rate rule, end to end"),
+    (16, "video", "mode_change_and_loss", "fe_frame line length, end to end"),
+    (10, "video", "wide_backpressure", "fe_inwr row padding, end to end"),
+]
 
 
 def run(name, params=None, tests=None, tag=None):
@@ -68,18 +93,21 @@ def run(name, params=None, tests=None, tag=None):
 
 def main(args):
     if args and args[0] == "--bugs":
-        wanted = [int(a) for a in args[1:]] or sorted(BUGS)
-        missed = []
-        for bug in wanted:
-            bench, tests, what = BUGS[bug]
-            _, n_fail = run(bench, {"BUG": bug}, tests=tests, tag=f"bug{bug}")
-            print(f"BUG {bug} ({what}): {'caught' if n_fail else 'NOT CAUGHT'} by {bench}")
+        only = [int(a) for a in args[1:]]
+        missed, n = [], 0
+        for bug, bench, tests, what in BUGS:
+            if only and bug not in only:
+                continue
+            n += 1
+            _, n_fail = run(bench, {"BUG": bug}, tests=tests, tag=f"bug{bug}_{bench}")
+            print(f"BUG {bug} ({what}): {'caught' if n_fail else 'NOT CAUGHT'} by {bench}"
+                  f"{' ' + tests if tests else ''} ({n_fail} failing)", flush=True)
             if not n_fail:
-                missed.append(bug)
+                missed.append((bug, bench))
         if missed:
             print("NOT CAUGHT:", missed)
             return 1
-        print(f"all {len(wanted)} broken variants caught")
+        print(f"all {n} broken variants caught")
         return 0
     names = args or list(BENCHES)
     failed, total = [], 0

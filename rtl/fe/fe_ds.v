@@ -24,10 +24,13 @@ module fe_ds #(
 	input  wire       i_sof, i_eol, i_lastrow, i_abort,
 	output reg        y_v = 1'b0,
 	output reg  [7:0] y,
-	output reg        y_sof = 1'b0, y_eol = 1'b0, y_lastrow = 1'b0,
+	output reg        y_sof = 1'b0,
+	output reg        y_eol = 1'b0,
+	output reg        y_lastrow = 1'b0,
 	output reg        c_v = 1'b0,
 	output reg  [7:0] c_cb, c_cr,
-	output reg        c_eol = 1'b0, c_lastrow = 1'b0,
+	output reg        c_eol = 1'b0,
+	output reg        c_lastrow = 1'b0,
 	output reg        o_abort = 1'b0
 );
 	// ---------------- column padding

@@ -125,6 +125,7 @@ module fe_frame #(
 	reg         cap = 1'b0;           // capturing
 	reg         disc = 1'b1;
 	reg         phase = 1'b1;
+	reg         bad_d = 1'b0;
 	reg  [12:0] hcnt = 13'd0, h_l = 13'd0;
 	reg  [11:0] row = 12'd0, v_l = 12'd0;
 	wire        ok   = m_ok && m_same && f_same && !f_unsup;
@@ -148,7 +149,7 @@ module fe_frame #(
 		s_d     <= d_d;
 		if (rst) begin
 			first <= 1'b0; cap <= 1'b0; disc <= 1'b1; phase <= 1'b1;
-			mode_prev <= 53'd0; unsup <= 1'b0;
+			mode_prev <= 53'd0; unsup <= 1'b0; bad_d <= 1'b0;
 		end else begin
 			if (disc_set)
 				disc <= 1'b1;
@@ -157,7 +158,10 @@ module fe_frame #(
 				row       <= 12'd0;
 				mode_prev <= mode;
 				fmt_prev  <= fmt;
-				unsup     <= m_same && (!m_ok || f_unsup);
+				// reported only when seen at two frames in a row (three equal modes): a
+				// disturbed raster can make the mode detector repeat a wrong value once
+				bad_d     <= m_same && (!m_ok || f_unsup);
+				unsup     <= m_same && (!m_ok || f_unsup) && bad_d;
 				phase     <= (ok && halve && !cfg_every) ? ~phase : 1'b1;
 				if (!ok)
 					disc <= 1'b1;
