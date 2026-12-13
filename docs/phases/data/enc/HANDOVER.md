@@ -39,12 +39,14 @@ Verified:
 - enc_nalwr alloc_w / f_start / f_len likewise (4e871c9): blk_syn enc_top 1,513 LUT / 1,929 FF
   (regs 468, seq 278, nalwr 371, feeder 218, axird 91, axiwr 102). Fast 32/32 after it.
   Depth after: aclk 10, clk 9 LUT levels (no pipelining needed).
-Running (09:2x): pl p2 with PS delay 25000 (build/enc/pl6.log); broken variants
-(build/enc/broken2.log, last line rc=); whole-top synth waiting on the flock
-(build/enc/topsyn.log -> build/mode_a_top/synth.stat; FE_ROOT=build/enc/fe_head snapshot,
-because rtl/fe in the working tree is mid-edit by the video-half agent).
-Next: verdicts; enc_core + core_ref + pl p1 under the area change; fill TBD-PL and the
-synthesis table in encoder-half.md; final report.
+Done since: pl 2/2 with the area changes (build/enc/pl9.log; p2 now holds the PS until two
+drops, liveness reports subtracted, 05ce617); broken 19/19 (build/enc/broken2.log);
+whole-top synth done (build/mode_a_top/synth.stat: 34,725 LUT, 30,489 FF; in
+encoder-half.md, 532573b); make pump-test passes; TBD-PL filled.
+Running: enc_core + core_ref with the area changes under the flock
+(build/enc/core2.log; last line rc=0 = pass).
+Next: that verdict (encoder-half.md says enc_core passed after the area change: confirm or
+correct), final report.
 
 ## Running when this was written
 Whole-PL bench `pl` (real fe_video from a HEAD snapshot + enc_top), started in the background:
