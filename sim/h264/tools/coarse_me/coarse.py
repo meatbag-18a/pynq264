@@ -82,6 +82,11 @@ CFGS = {
     "gmv_psad12": dict(gmv=True, psad=12),
     "gmv_dec4": dict(gmv=True, dec4=True),
     "gmv_probe1_dec4": dict(gmv=True, probe=1, dec4=True),
+    # with odd MVs and the 16-point refinement (task Q2's mode); the probes stay on the even grid
+    "odd": dict(even_only=False, refine_pts=16),
+    "odd_vote_probe1l": dict(even_only=False, refine_pts=16, gmv="vote", probe=1, late=True),
+    "odd_vote_probe1": dict(even_only=False, refine_pts=16, gmv="vote", probe=1),
+    "odd_vote_probe1la": dict(even_only=False, refine_pts=16, gmv="vote", probe=1, late=True, probe_all=True),
 }
 
 
@@ -167,6 +172,7 @@ PANS = [    # name, kind, kw
     ("pan_10_6_noise2", "xpan", {"segs": [(0, 0, (10, 6))], "noise": 2}),
     ("pan_m24_12", "pan", {"v": (-24, 12)}),
     ("pan_odd_7_3", "pan", {"v": (7, 3)}),
+    ("pan_odd_m5_3", "pan", {"v": (-5, 3)}),
     ("pan_36_0", "pan", {"v": (36, 0)}),            # beyond the +-32 range
     ("pan_0_18", "pan", {"v": (0, 18)}),            # beyond the +-16 range
     ("cut_pan", "xpan", {"segs": [(0, 0, (10, 6)), (5, 1, (-12, 4))]}),      # scene cut at P picture 5
@@ -175,14 +181,32 @@ PANS = [    # name, kind, kw
 ]
 
 
+def clip_pan(clip, v, n, mbw, mbh):
+    """A real texture panned: crops of frame 0 of a clip, the content moving by v per picture."""
+    pics = []
+    x0, y0 = 640, 320
+    for i in range(n):
+        pics += load(clip, 1, x0 - i * v[0], y0 - i * v[1], mbw, mbh)
+    return pics
+
+
 def cmd_pans(a):
     bad = 0
     Wp, Hp = [int(v) for v in a.size.split("x")]
     mbw, mbh = Wp // 16, Hp // 16
-    for name, kind, kw in PANS:
+    pans = list(PANS)
+    if a.clip_pan:      # e.g. crowd_run:10,6
+        clip, v = a.clip_pan.split(":")
+        v = tuple(int(x) for x in v.split(","))
+        pans = [(f"{clip}_pan_{v[0]}_{v[1]}".replace("-", "m"), "clip", dict(clip=clip, v=v))]
+        a.only = None
+    for name, kind, kw in pans:
         if a.only and name not in a.only.split(","):
             continue
-        pics = list(cp.content(kind, random.Random(a.seed), mbw, mbh, a.frames, **kw))
+        if kind == "clip":
+            pics = clip_pan(kw["clip"], kw["v"], a.frames, mbw, mbh)
+        else:
+            pics = list(cp.content(kind, random.Random(a.seed), mbw, mbh, a.frames, **kw))
         for cfg in a.cfg.split(","):
             for qp in [int(q) for q in a.qp.split(",")]:
                 fr, stream, want = encode(pics, qp, params(cfg))
@@ -363,6 +387,7 @@ def main():
     s.add_argument("--qp", default="26")
     s.add_argument("--only", help="comma-separated case names")
     s.add_argument("--seed", type=int, default=7)
+    s.add_argument("--clip-pan", help="CLIP:vx,vy: frame 0 of a clip panned by v per picture, instead of the synthetic cases")
     s = sub.add_parser("clips")
     s.add_argument("--cfg", default="base")
     s.add_argument("--clips", default="crowd_run,old_town,minecraft")

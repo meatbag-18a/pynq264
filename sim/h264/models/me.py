@@ -94,6 +94,7 @@ class MeParams:
     ring: tuple = ()                # fixed offsets (integer pel) around ring_centre (1 candidate each)
     ring_centre: str = "mvp"        # "mvp" or "zero"
     probe: int = 0                  # rotating full-range probes per MB (1 candidate each)
+    probe_all: bool = False         # probes on every integer MV (65 x 33, for odd-MV mode) instead of the even ones
     late: bool = False              # probe / psad candidates are evaluated after the refinement (they
                                     # can win, but the ring is never centred on one)
     psad: int = 0                   # rotating probes with a partial SAD (4 rows per read); best -> 1 candidate
@@ -216,7 +217,12 @@ class CoarseState:
     def end_p(self, p):
         self.gmv = self.vote if p.gmv == "vote" else self.run_best
 
-    def next_probe(self):
+    def next_probe(self, every=False):
+        if every:                   # all integer MVs: counters mod 65 and 33 (coprime), steps 23 and 5
+            mv = (self.px - 32, self.py - 16)
+            self.px = (self.px + 23) % 65
+            self.py = (self.py + 5) % 33
+            return mv
         mv = (2 * self.px - 32, 2 * self.py - 16)
         self.px = (self.px + PROBE_AX) % PROBE_NX
         self.py = (self.py + PROBE_AY) % PROBE_NY
@@ -255,7 +261,7 @@ def coarse_candidates(st, src, mbx, mby, mvp, area, p, dec):
         cx, cy = (mvp[0] >> 2, mvp[1] >> 2) if p.ring_centre == "mvp" else (0, 0)
         out += [(cx + dx, cy + dy) for dx, dy in p.ring]
     for _ in range(p.probe):
-        (late if p.late else out).append(st.next_probe())
+        (late if p.late else out).append(st.next_probe(p.probe_all))
     if p.psad:
         best = None
         for _ in range(p.psad):

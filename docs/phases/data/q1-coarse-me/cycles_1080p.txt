@@ -1,0 +1,29 @@
+== minecraft vl_core_q1
+FRAME n=0 bytes=271683 cycles=1088758 clk2=1088758 qp=26 idr=1 p=0
+STAT n=0 bits=2173464 mbs=8160 intra=8160 skip=0 core_cycles=1088757 max_mb_cycles=286
+FRAME n=1 bytes=229499 cycles=1023673 clk2=1023673 qp=26 idr=0 p=1
+STAT n=1 bits=1835992 mbs=8160 intra=3472 skip=1924 core_cycles=1023672 max_mb_cycles=288
+FRAME n=2 bytes=232425 cycles=1030116 clk2=1030116 qp=26 idr=0 p=1
+STAT n=2 bits=1859400 mbs=8160 intra=3834 skip=1781 core_cycles=1030115 max_mb_cycles=287
+== minecraft vl_core_q1_on
+FRAME n=0 bytes=271683 cycles=1088758 clk2=1088758 qp=26 idr=1 p=0
+STAT n=0 bits=2173464 mbs=8160 intra=8160 skip=0 core_cycles=1088757 max_mb_cycles=286
+FRAME n=1 bytes=229409 cycles=1041491 clk2=1041491 qp=26 idr=0 p=1
+STAT n=1 bits=1835272 mbs=8160 intra=3463 skip=1928 core_cycles=1041490 max_mb_cycles=288
+FRAME n=2 bytes=231951 cycles=1062840 clk2=1062840 qp=26 idr=0 p=1
+STAT n=2 bits=1855608 mbs=8160 intra=3798 skip=1791 core_cycles=1062839 max_mb_cycles=289
+== crowd_run vl_core_q1
+FRAME n=0 bytes=406600 cycles=1043152 clk2=1043152 qp=26 idr=1 p=0
+STAT n=0 bits=3252800 mbs=8160 intra=8160 skip=0 core_cycles=1043151 max_mb_cycles=286
+FRAME n=1 bytes=311040 cycles=1023269 clk2=1023269 qp=26 idr=0 p=1
+STAT n=1 bits=2488320 mbs=8160 intra=1871 skip=424 core_cycles=1023268 max_mb_cycles=287
+FRAME n=2 bytes=291805 cycles=1027347 clk2=1027347 qp=26 idr=0 p=1
+STAT n=2 bits=2334440 mbs=8160 intra=1762 skip=507 core_cycles=1027346 max_mb_cycles=287
+== crowd_run vl_core_q1_on
+FRAME n=0 bytes=406600 cycles=1043152 clk2=1043152 qp=26 idr=1 p=0
+STAT n=0 bits=3252800 mbs=8160 intra=8160 skip=0 core_cycles=1043151 max_mb_cycles=286
+FRAME n=1 bytes=310950 cycles=1050028 clk2=1050028 qp=26 idr=0 p=1
+STAT n=1 bits=2487600 mbs=8160 intra=1868 skip=424 core_cycles=1050027 max_mb_cycles=287
+FRAME n=2 bytes=291857 cycles=1083677 clk2=1083677 qp=26 idr=0 p=1
+STAT n=2 bits=2334856 mbs=8160 intra=1764 skip=508 core_cycles=1083676 max_mb_cycles=291
+== done

@@ -12,6 +12,8 @@ and on 1080p crops of the corpus clips.
   - `pans --cfg A,B`: synthetic pans and a scene cut (`PANS` in the
     script), 480×272, 10 pictures (I + 9 P), QP 26. Prints the P mix, P
     bits/MB and the intra share of each P picture.
+    `--clip-pan crowd_run:10,6` pans frame 0 of a clip instead;
+    `--size 960x544` changes the picture size.
   - `clips --cfg A,B`: a crop of the 1080p frames (default 40×24 MBs at MB
     (16, 16)), QP 20/26/32/38, 10 frames, IDR every 10.
   - `bd BASE`: BD-rate (PSNR-Y, `eval_6b.bd_rate`) of each cfg against
