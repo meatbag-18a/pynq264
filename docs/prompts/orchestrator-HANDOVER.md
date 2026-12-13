@@ -40,6 +40,27 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0c. Update, 2026-12-13 12:45: the video half is finished
+
+The Opus video-half agent reported and stopped (final RTL `506c105`, docs
+`ffd800d`; its figures): 46/46 tests and 24/24 broken-variant runs on the
+final RTL; `fe_err[3]` restored as a 2-bit frame-tag check between the
+two FIFOs (bench `inwr.fifo_desync`, BUG 19); drain after the last row fits
+every mode's vertical blanking (1080p60 84 % margin, 1080p50 87 %; 720p,
+576p, 480p need no padding rows); FCLK0 depth 10 flat; `fe_video` flat
+1,116 LUT, 1,438 FF, 3.0 RAMB36 eq., 9 DSP (+67 LUT-RAM/SRL not in the LUT
+column). **No video-half agent needs relaunching.**
+- **Board risk it found:** with B responses 30–60 clocks late, 1080p60 is
+  limited by `MAXO = 8` outstanding bursts already on ordinary rows (FIFO
+  fill would reach 951 of 511). If the real HP port's write-response
+  latency is that long, `MAXO` must go up, if the port accepts more
+  outstanding writes. Put it on the board test list with the HP port's
+  acceptance rate.
+- Area ideas left (medium risk): sharing the address adder, the
+  `fe_pack` header mux, `fe_csc` DSP register absorption / pre-adder.
+- Both front-end results drafts now wait to be merged into
+  07-results.md (§5.1).
+
 ## 0b. Update, 2026-12-13 10:00: the motion default failed its cycle gate
 
 The motion agent (branch tip `083ae4b`) did **not** make the default
