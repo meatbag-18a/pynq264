@@ -77,6 +77,7 @@ async def t1_random(dut):
             await ReadOnly()
             got = (s8(d.prb_x.value), s8(d.prb_y.value))
             assert got == want, "picture %d: probe %s, model %s" % (pic, got, want)
+            assert int(d.prb_alt.value) == n_probe % 2, "picture %d: prb_alt" % pic
             seen.add(got)
             n_probe += 1
             await FallingEdge(d.clk)

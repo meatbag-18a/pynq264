@@ -204,6 +204,7 @@ class CoarseState:
         self.vote_n = 0
         self.vote_sat = 0
         self.px = self.py = 0
+        self.mbn = 0                        # P MBs so far (zc: alternating slots)
         self.ref_y = self.src_y = None      # numpy luma of the current P picture (pre-search options)
         self.ref_d = self.src_d = None      # 4x4 means (dec4)
 
@@ -360,10 +361,22 @@ PATTERNS = {
 }
 
 
-# zc (slot sharing): the ring points given up, as indices into the pattern:
-# (the probe's slot, the point dropped when gmv is evaluated). Default: the
-# last and the first point. The crosses keep their +-2 points (the reach).
+# zc (slot sharing): the two ring points given up, as indices into the
+# pattern: (the probe's slot, the point dropped when gmv is evaluated) in
+# even P MBs, swapped in odd ones. Default: the last and the first point.
+# The crosses give up +-1 points and keep their +-2 points (the reach):
+# c1c2 (0, 1) and (0, -1), r1c2 (1, 1) and (-1, -1).
 ZC_SLOTS = {"c1c2": (6, 1), "r1c2": (10, 1)}
+
+
+def zc_slots(p, n, mbn):
+    """(probe slot, slot dropped for gmv) of the mbn-th P MB: the two slots
+    swap from MB to MB, so no ring point is missing in every MB. A 4-tuple
+    in p.zc_slots gives the even and the odd MBs' pairs (study)."""
+    sl = p.zc_slots or ZC_SLOTS.get(p.pattern, (n - 1, 0))
+    if len(sl) == 4:
+        return sl[2:] if mbn % 2 else sl[:2]
+    return (sl[1], sl[0]) if mbn % 2 else sl
 
 
 def refine_passes(p):
@@ -412,6 +425,7 @@ class PDecision:
     pre_dec: int = 0                # coarse pre-search: decimated positions (dec4)
     xc_early: tuple = ()            # coarse candidates after the co-located one (integer pel, raw)
     xc_late: tuple = ()             # ... evaluated after the refinement
+    xc_alt: int = 0                 # zc: the probe / gmv slots are swapped in this MB
 
     @property
     def mvd(self):
@@ -473,7 +487,9 @@ def decide_p_mb(src, rec, win, mbx, mby, qp, nbs, col, left_dec, top_dec, p=MePa
         centre = best[0]
         pts = [(centre[0] + dx, centre[1] + dy) for dx, dy in pattern]
         if p.zc and k == 0:     # the probe in a ring slot; one more point is dropped if gmv was evaluated
-            ps, gs = p.zc_slots or ZC_SLOTS.get(p.pattern, (len(pts) - 1, 0))
+            dec.xc_alt = coarse.mbn % 2
+            ps, gs = zc_slots(p, len(pts), coarse.mbn)
+            coarse.mbn += 1
             pts[ps] = late[0]
             if gmv_used:
                 del pts[gs]

@@ -146,18 +146,20 @@ module p_s1 #(
     reg         mc_ph;              // luma port owned by the MC
     wire        gmv_valid;
     wire signed [7:0] gmv_x, gmv_y, prb_x, prb_y;
+    wire        prb_alt;
     generate
         if (COARSE) begin : co
             p_coarse #(.MVW(MVW), .ALL(ODD), .BUG(CO_BUG)) u_co (
                 .clk(clk), .rst(rst), .frm_start(frm_start), .frm_p(frm_p),
                 .mv_valid(res_v && d_inter && fp), .mvx(d_mvx), .mvy(d_mvy), .adv(me_done),
-                .gmv_valid(gmv_valid), .gmv_x(gmv_x), .gmv_y(gmv_y), .prb_x(prb_x), .prb_y(prb_y));
+                .gmv_valid(gmv_valid), .gmv_x(gmv_x), .gmv_y(gmv_y), .prb_x(prb_x), .prb_y(prb_y), .prb_alt(prb_alt));
         end else begin : no_co
             assign gmv_valid = 1'b0;
             assign gmv_x = 8'sd0;
             assign gmv_y = 8'sd0;
             assign prb_x = 8'sd0;
             assign prb_y = 8'sd0;
+            assign prb_alt = 1'b0;
         end
     endgenerate
     p_me #(.MVW(MVW), .ODD(ODD), .RING(RING), .COARSE(COARSE), .BUG(ME_BUG)) u_me (
@@ -167,7 +169,7 @@ module p_s1 #(
         .go(me_go), .busy(), .mb_x(cx), .mb_y(cy), .mvp_x(mvp_x), .mvp_y(mvp_y), .skip_x(skip_x),
         .skip_y(skip_y), .nb_inter(nb_inter), .nb_mvx(nb_mvx), .nb_mvy(nb_mvy),
         .col_inter(col_inter), .col_mvx(col_mvx), .col_mvy(col_mvy),
-        .gmv_valid(gmv_valid), .gmv_x(gmv_x), .gmv_y(gmv_y), .prb_x(prb_x), .prb_y(prb_y),
+        .gmv_valid(gmv_valid), .gmv_x(gmv_x), .gmv_y(gmv_y), .prb_x(prb_x), .prb_y(prb_y), .prb_alt(prb_alt),
         .ly_req(me_ly_req), .ly_x(me_ly_x), .ly_y(me_ly_y), .ly_tag(me_ly_tag),
         .ly_valid(ly_valid && !mc_ph), .ly_data(ly_data), .ly_tag_out(ly_tag_out), .ly_tag_rep(ly_tag_rep),
         .ly_rot_rep(ly_rot_rep),

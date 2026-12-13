@@ -122,7 +122,7 @@ class Bench:
         cocotb.start_soon(Clock(d.clk, 10, unit="ns").start())
         for x in (d.cur_we, d.cur_row, d.cur_data, d.go, d.mb_x, d.mb_y, d.mvp_x, d.mvp_y, d.skip_x, d.skip_y,
                   d.nb_inter, d.nb_mvx, d.nb_mvy, d.col_inter, d.col_mvx, d.col_mvy, d.qp, d.mb_width,
-                  d.mb_height, d.ly_data, d.ly_tag_out, d.ly_rot, d.gmv_valid, d.gmv_x, d.gmv_y, d.prb_x, d.prb_y):
+                  d.mb_height, d.ly_data, d.ly_tag_out, d.ly_rot, d.gmv_valid, d.gmv_x, d.gmv_y, d.prb_x, d.prb_y, d.prb_alt):
             x.value = 0
         d.rst.value = 1
         self.win = Window(d, self)
@@ -158,6 +158,7 @@ class Bench:
                 gx, gy = dec.xc_early[0] if dec.xc_early else (self.r.randrange(-32, 33), self.r.randrange(-16, 17))
                 d.gmv_x.value, d.gmv_y.value = gx & 255, gy & 255
                 d.prb_x.value, d.prb_y.value = dec.xc_late[0][0] & 255, dec.xc_late[0][1] & 255
+                d.prb_alt.value = dec.xc_alt
             d.go.value = 1
             await FallingEdge(d.clk)
             d.go.value = 0
@@ -250,7 +251,7 @@ async def t2_qcif(dut):
     b.report("qcif")
 
 
-def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None, early=(), late=()):
+def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None, early=(), late=(), alt=0):
     """me.decide_p_mb's search (candidates, ring, cost) for arbitrary
     inputs: evals [(mv, sad, cost)] in SAD-unit order. early / late: the
     coarse candidates (integer pel)."""
@@ -281,7 +282,7 @@ def search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, col, p=None, early=(), 
         c = best[0]
         pts = [(c[0] + dx, c[1] + dy) for dx, dy in pattern]
         if p.zc:
-            ps, gs = p.zc_slots or me.ZC_SLOTS.get(p.pattern, (len(pts) - 1, 0))
+            ps, gs = me.zc_slots(p, len(pts), alt)
             pts[ps] = late[0]
             if gmv_used:
                 del pts[gs]
@@ -328,10 +329,11 @@ async def t3_ties(dut):
             # point); the probe is outside the area (0: dropped) or inside and ties
             early = ((rnd(a_mv[0] // 4) + 4 * (k == 2), rnd(a_mv[1] // 4)),) if b.cst and k != 1 else ()
             late = (((-30, 14), (6, -8), (-12, 14))[k],) if b.cst else ()
-            evals = search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, None, b.p, early, late)
+            alt = (mbx + k) % 2
+            evals = search_model(src, ref, mbx, mby, qp, mvp, skip, nbs, None, b.p, early, late, alt)
             dec = type("D", (), {})()
             dec.evals, dec.skip_mv = evals, skip
-            dec.xc_early, dec.xc_late = early, late
+            dec.xc_early, dec.xc_late, dec.xc_alt = early, late, alt
             dec.cost_p = pseq.best_of(evals)[1]
             pic = dict(ref=ref, src=src, mbw=mbw, mbh=mbh, qp=qp,
                        mbs=[dict(mbx=mbx, mby=mby, nbs=(A, mvpred.NA, mvpred.NA, mvpred.NA), col=(False, (0, 0)),

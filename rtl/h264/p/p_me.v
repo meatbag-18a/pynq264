@@ -51,7 +51,8 @@
 //   prb_*  the rotating full-range probe (held by p_coarse until done):
 //          it takes the place of one ring point (slot PS), so it can win
 //          but the ring is never centred on it; outside the area it is
-//          dropped.
+//          dropped. prb_alt (every second P MB) swaps PS and GS, so no
+//          ring point is missing in every MB.
 // COARSE = 0 (default): the ports are unused and the logic is as before.
 //
 // Monitor outputs ev_* (one pulse per evaluated MV, in evaluation order)
@@ -99,6 +100,7 @@ module p_me #(
     input signed [7:0] gmv_y,
     input signed [7:0] prb_x,
     input signed [7:0] prb_y,
+    input              prb_alt,
     // window cache luma read port
     output reg         ly_req,
     output reg [10:0]  ly_x,
@@ -241,6 +243,8 @@ module p_me #(
     localparam NE = 1 << IW;
     reg  [NC-1:0] present;
     reg         gfl, gsv;           // COARSE: slot 6 holds gmv; ... and it survived the de-duplication
+    reg         prb_in;             // the probe is inside the area (combinational)
+    always @(*) prb_in = prb_x >= xmin && prb_x <= xmax && prb_y >= ymin && prb_y <= ymax;
     reg         c3d;                // the cycle after P_C3: todo is the de-duplicated set
     reg  signed [9:0] ex [0:NC-1], ey [0:NC-1];
     reg  signed [7:0] cx [0:NC-1], cy [0:NC-1];
@@ -368,9 +372,16 @@ module p_me #(
                 end
             end
             if (COARSE) begin
-                if (gsv && BUG != 7) todo_r[GS] <= 1'b0;
-                rx[PS] <= prb_x; ry[PS] <= prb_y;           // the probe in a ring slot
-                todo_r[PS] <= in_area(prb_x, prb_y);
+                // the probe in one of two ring slots; the other is dropped if gmv was evaluated
+                if (!prb_alt) begin
+                    rx[PS] <= prb_x; ry[PS] <= prb_y;
+                    todo_r[PS] <= prb_in;
+                    if (gsv && BUG != 7) todo_r[GS] <= 1'b0;
+                end else begin
+                    rx[GS] <= prb_x; ry[GS] <= prb_y;
+                    todo_r[GS] <= prb_in;
+                    if (gsv && BUG != 7) todo_r[PS] <= 1'b0;
+                end
             end
             ph <= P_RING;
         end

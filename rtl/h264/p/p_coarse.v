@@ -36,7 +36,8 @@ module p_coarse #(
     output signed [7:0] gmv_x,
     output signed [7:0] gmv_y,
     output signed [7:0] prb_x,
-    output signed [7:0] prb_y
+    output signed [7:0] prb_y,
+    output reg         prb_alt          // toggles per P MB: p_me swaps the two ring slots it gives up
 );
     reg         was_p;                  // the picture in progress (or the last one) is a P picture
     reg         v_valid;
@@ -63,6 +64,7 @@ module p_coarse #(
             vn <= 6'd0;
             qx <= -7'sd32;
             qy <= -6'sd16;
+            prb_alt <= 1'b0;
         end else begin
             if (frm_start) begin
                 was_p <= frm_p;
@@ -83,6 +85,7 @@ module p_coarse #(
                     vn <= vn + 6'd1;
             end
             if (adv) begin
+                prb_alt <= !prb_alt;
                 qx <= (qx == 7'sd32) ? -7'sd32 : qx + STX;
                 qy <= (qy == YLAST) ? -6'sd16 : qy + STY;
             end
