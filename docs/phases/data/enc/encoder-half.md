@@ -66,22 +66,63 @@ against the simulated registers.
 into the DDR model and hands them over as the video half does; the PS model reads the index
 and the ring. FCLK0 10 ns, core clock 13.954 ns, random stalls and latency on all four AXI
 channels. Reference: the model encoder of the core benches (`sim/h264/models`), which the
-stand-alone core is checked against in `sim/h264`.
+stand-alone core is checked against in `sim/h264`. The model's motion search follows the
+core instance's parameters (`ODD_MV`, `ME_RING`, `ME_COARSE`, read from `dut.core` /
+`dut.enc.core` with `pseq.odd_of` / `pseq.coarse_of`, as `sim/h264/test_core.py` does;
+`test_enc_core.me_of`), with one coarse-search state per `Seq`, i.e. per core reset. A
+frame the core drops (e3) resets that state too (the one-cycle pipeline reset `prst` of
+h264_core.v resets p_s1 and its p_coarse.v: gmv, vote, probe counters): the model starts a
+new state there, and `core_ref` resets the stand-alone core before the frame after a drop
+(the dump marks it, `after_drop`).
 
 | Test | Frames | Result |
 |---|---|---|
-| `e1_ip_64x48` | 4 × 3 MBs, 9 frames, IDR every 6 (IDR, 5 P, IDR, 2 P), pan, QP 20–38 changing every frame through NEXT | every NAL from the ring == the model's, byte for byte (387–1,122 bytes; 143–183 cycles/MB); index fields right; reconstruction in the DDR reference frame == the model's; **ffmpeg decodes SPS/PPS + the 9 NALs (6,352 bytes) silently to the reconstruction read from DDR** |
+| `e1_ip_64x48` | 4 × 3 MBs, 9 frames, IDR every 6 (IDR, 5 P, IDR, 2 P), pan, QP 20–38 changing every frame through NEXT | every NAL from the ring == the model's, byte for byte (537–1,283 bytes; 143–181 cycles/MB); index fields right; reconstruction in the DDR reference frame == the model's; **ffmpeg decodes SPS/PPS + the 9 NALs (7,337 bytes) silently to the reconstruction read from DDR** |
 | `e2_qcif` | 176 × 144 (11 × 9 MBs), IDR + 2 P, moving object, QP 27, PTS above 2^32 | as above: 10,203 / 394 / 483 bytes, 86 and 89 of 99 MBs P_Skip, 123–130 cycles/MB; ffmpeg decode (11,105 bytes) == reconstruction |
-| `e3_stall_abort` | 4 × 3 MBs, WD_LIMIT 3000: IDR, P, P, then a P picture whose reference reads are held back | the core's watchdog drops the frame after 3,242 cycles; no entry while reads are outstanding; then an error entry (4 NAL bytes, IDX_INFO[2]), ABORTS = 1, the next frame an IDR, then P; six buffers released in order; ffmpeg decodes the 5 good frames to the reconstruction |
+| `e3_stall_abort` | 4 × 3 MBs, WD_LIMIT 3000: IDR, P, P, then a P picture whose reference reads are held back | the core's watchdog drops the frame after 3,254 cycles; no entry while reads are outstanding; then an error entry (4 NAL bytes, IDX_INFO[2]), ABORTS = 1, the next frame an IDR, then P; six buffers released in order; ffmpeg decodes the 5 good frames to the reconstruction |
 | `e4_reset_queue` | 3 × 2 MBs: IDR, P; soft reset in the middle of the next P picture; Start; three frames queued at once, one more | AXI idle after the reset; after it IDR (idr_pic_id 0), P, P, P exact, back to back; both parts decode to the reconstruction |
 
 `core_ref`: `h264_core` alone (the `sim/h264/test_core.py` harness: pixel beats from the
-picture, `refmem.py` on the 4.2 channels) on the same 23 frames: **every slice NAL is
+picture, `refmem.py` on the 4.2 channels; a reset before every sequence) on the same 23 frames
+(35 with `pl`'s): **every slice NAL is
 byte-identical to the one read from `enc_top`'s NAL ring.**
 
 Runs: `enc_core` 4/4 (two runs: e1 + e2, then e3 + e4 after a bench fix in e3: the bench
 held the reference reads for ever, so the entry, which waits for the open reads, never
 came; the RTL was not changed), `core_ref` 1/1.
+
+After the motion-search defaults (`ODD_MV = 1`, `ME_RING = 2`, `ME_COARSE = 1`, merge
+f73c389) the benches still compared against the model with the even search (`enc_core` 1/4,
+`core_ref` 0/1, `pl` p2 failing); with the model following the core's parameters (a8fa4b3,
+e104572):
+`enc_core` 4/4 (build/enc/fix4_enc_core.log), `pl` 2/2 (fix2_pl.log), `core_ref` 1/1 on
+both benches' 35 frames (fix4_core_ref.log), fast 32/32 (fix1_fast.log), broken 19/19
+(fix1_broken.log; fast and broken use none of the changed files). `pl` ran at a8fa4b3; e104572
+changes only the dropped-frame path, which `pl` does not use. The sizes above are from that run.
+
+**Frame size with the new defaults (e1 f1: 669 → 1,127 bytes at QP 26).** A property of the
+search pattern on this content, not a bug. The model encoder on e1's frames (bytes per
+frame; ffmpeg decodes each model stream to the model's reconstruction):
+
+| search | f0 (I) | f1 | f2 | f3 | f4–f6 | f7 | f8 | total |
+|---|---:|---:|---:|---:|---|---:|---:|---:|
+| even (old) | 866 | 669 | 387 | 1,122 | 552, 559, 578 | 1,058 | 537 | 6,328 |
+| odd c1c2 | 866 | 1,127 | 754 | 1,283 | 552, 558, 578 | 1,252 | 537 | 7,507 |
+| odd c1c2 + coarse (default, = RTL) | 866 | 1,127 | 754 | 1,283 | 552, 558, 578 | 1,058 | 537 | 7,313 |
+
+e1 pans by (2, −2) per frame, a pure diagonal of length 2. The even ring (step 2) contains
+(−2, 2); c1c2 (one pass over the four ±1 and four ±2 points on the axes) has no diagonal.
+In the first P picture after an IDR every candidate is (0, 0), so the true MV is out of
+reach: in f1 all 12 MBs go intra (MB (1, 1): best inter (−2, 0) at cost 181,742,
+intra cheaper), and no neighbour MV can carry it on. Coarse search adds nothing in f1 (no
+gmv after an IDR, and 12 MBs see only 12 probe positions of 2,145) and repairs f7 (gmv
+from f5). The same model with other motion: pan (2, 0) 4 × 3: all three equal (4,454
+bytes); pan (1, −1) 4 × 3: even 10,193, odd 6,887, odd + coarse 7,063; pan (2, −2) at
+11 × 9 MBs: 29,360 / 29,460 / 29,460 (+0.3 %; the larger picture propagates the MV);
+moving object 11 × 9: 14,877 / 14,935 / 14,935. So the +68 % is limited to a tiny picture
+with a diagonal step-2 pan, the case that c1c2 cannot reach. The RTL gives the model's bytes
+for all of these frames (enc_core e1), and ffmpeg decodes its stream to the reconstruction
+in DDR. Scripts: build/enc/bits/bits.py, bits2.py.
 
 ### Whole PL (`pl`)
 `sim/enc/test_pl.py`, top `sim/enc/tb/pl_tb.v`: the real `fe_video` (rtl/fe from a `git
@@ -98,9 +139,10 @@ release per handed-over frame, the AXI ports idle.
 | test | source frames | coded (source index, IDR, dropped before) | dropped | ffmpeg |
 |---|---:|---|---:|---|
 | `p1_rgb_dvi` (slow source) | 6 | 3, IDR; 4, P; 5, P | 0 | 3 frames, 1,826 bytes == reconstruction |
-| `p2_fast_source` | 14 | 3 IDR, 4–8 P, 9 IDR (period 6), 10 P, 13 IDR (dropped before = 2) | 2 (11, 12) | 9 frames, 6,918 bytes == reconstruction |
+| `p2_fast_source` | 14 | 3 IDR, 4–8 P, 9 IDR (period 6), 10 P, 13 IDR (dropped before = 2) | 2 (11, 12) | 9 frames, 6,879 bytes == reconstruction |
 
-Run `build/enc/pl9.log`: 2/2 pass (341 s wall), with the area changes below.
+Run `build/enc/pl9.log`: 2/2 pass (341 s wall), with the area changes below. Again 2/2
+with the new motion-search defaults (build/enc/fix2_pl.log, model following the core).
 - Source frames 0–2 are not handed over in either test (the first frames arrive while the
   bench is still starting the encoder and the video half locks onto the timing); the bench
   requires every frame from the first handed-over one (p1). Not investigated further.

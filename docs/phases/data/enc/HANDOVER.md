@@ -14,7 +14,26 @@ Results draft: [encoder-half.md](encoder-half.md). Interface: docs/encoder-inter
   mode_a_draft_top, mode_a_top. sim/hdmi 17/17, sim/capture 6/6 after the hdmi_rx_board edit.
 - Per-block yosys numbers: in encoder-half.md (`enc_top` 1,805 LUT / 1,932 FF / 1.5 RAMB36).
 
-## Session 2 (2026-12-13, in progress) -- read this first
+## Session 3 (2026-12-13): new motion-search defaults (merge f73c389) -- read this first
+- h264_core now defaults to ODD_MV = 1, ME_RING = 2 (c1c2), ME_COARSE = 1. The sim/enc
+  model encoder used the even search, so enc_core / core_ref / pl failed on the NAL compare.
+  Fixed in the benches only (a8fa4b3, e104572): `Seq(mbw, mbh, idr, core)` takes the core instance
+  (`dut.core`, `dut.enc.core` in pl) and `test_enc_core.me_of` builds the model's MeParams
+  and CoarseState with `pseq.odd_of` / `pseq.coarse_of` from its parameters (ENC_ODD, if
+  set, must agree). New Seq = new coarse state = core reset. A dropped frame (e3) resets
+  the core's coarse state as well (prst resets p_s1 / p_coarse.v): Seq.encode(aborted) starts
+  a new model state, the dump marks the next frame `after_drop`, and core_ref resets the
+  core before every sequence and before such a frame.
+- Re-runs: enc_core 4/4 (build/enc/fix4_enc_core.log), pl 2/2 (fix2_pl.log,
+  ENC_FE_ROOT=build/enc/fe_head_m), core_ref 1/1 on 35 frames of both (fix4_core_ref.log),
+  fast 32/32 (fix1_fast.log), broken 19/19 (fix1_broken.log). Not run with all three
+  parameters at 0 (the code path is the old one: MeParams(), no coarse state).
+- e1 f1 669 -> 1,127 bytes: legitimate (c1c2 has no diagonal; a (2, -2) pan from zero
+  candidates is out of reach; numbers in encoder-half.md "Frame size with the new defaults").
+- Gotcha: ENC_DUMP must be absolute (the test runs in the bench's build dir; a relative
+  path lands in build/enc/cocotb/<bench>/...).
+
+## Session 2 (2026-12-13)
 Verified:
 - `pl` p1_rgb_dvi PASSES (build/enc/pl4.log: 6 source frames, 3 coded = source 3 IDR, 4 P,
   5 P, 0 dropped; ffmpeg decodes 3 frames 64x48 == reconstruction; 296 s wall). pl3.log had
