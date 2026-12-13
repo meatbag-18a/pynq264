@@ -116,7 +116,8 @@ must be (re)run**; the 05cfc80 results show what to expect.
 | regression ODD r1, coarse off, `--ab` the merge's build | PASSED 54/54 identical, 135.16 | NOT RUN |
 | regression 0/1 (even + coarse) | PASSED 54/54 conformant; 135.99 = −0.12 against 0/0 (per case −1.38 … +0.11) | NOT RUN |
 | regression ODD r1 + coarse | PASSED 54/54 conformant; 135.03 = −0.13 against ODD r1 (per case −0.46 … +0.05) | NOT RUN |
-| regression ODD c1c2, coarse off / on | NOT RUN | NOT RUN |
+| regression ODD c1c2, coarse off / on | NOT RUN | PASSED 54/54 conformant each. c0 (off) 135.09 = −1.02 vs all-off (per case −4.50 … +2.36, 3 cases slower); c1 (on) 134.99 = −1.12 vs all-off/master (per case −4.69 … +1.84, 1 case slower: 047_minecraft_208x120_qp16, +1.84); c1 vs c0 −0.09 (−0.53 … +0.09) |
+| regression 0/1 (even + coarse) at tip | | PASSED 54/54 conformant; 136.01 = −0.10 vs all-off (−0.85 … +0.23) |
 | 1080p P-frame cycles (minecraft, crowd_run, QP 26, I + 2 P) | NOT RUN with any slot-sharing build. Master: 125.45 / 126.24 and 125.40 / 125.90 cycles/MB for P frames 1 / 2 | NOT RUN |
 | yosys `p_me` LUT / FF / ltp, 0/0, 0/1, ODD r1 off, on | 1,099 / 1,831 / 12; 1,151 / 1,849 / 12; 891 / 1,835 / 12; 939 / 1,853 / 12 (merge: 1,086; 1,197; 868; 993) | NOT RUN |
 | yosys `p_coarse` ALL = 0 / 1 | 42 / 48 / 6 and 46 / 48 / 6 (merge: 62 / 59 / 8, 65 / 61 / 8) | NOT RUN (one more FF, `prb_alt`) |
