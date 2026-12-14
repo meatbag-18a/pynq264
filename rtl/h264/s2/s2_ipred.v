@@ -407,6 +407,10 @@ module s2_ipred #(
 
     // edge registers: right column (R) and bottom row (B) of each reconstructed block
     reg  [31:0] R [0:23];
+    // the eight words read at constant addresses (x = 3 luma column 5, 7, 13, 15; chroma x = 1:
+    // 17, 19, 21, 23) also as flip-flops: R then has one read port (m_vleft) and maps to one
+    // LUT-RAM instead of three copies for nine ports (area; same contents and timing)
+    reg  [31:0] Rc [0:7];
     reg  [31:0] B [0:15];
     reg  [1:0]  lgen [0:3];         // generation of the MB whose (3, y) block wrote R
     reg  [1:0]  cgen [0:3];         // {Cr, Cb} x {y0, y1}: chroma x = 1 blocks
@@ -449,6 +453,17 @@ module s2_ipred #(
         cxw_en <= 1'b0;
         if (cap) begin
             R[ro_blk] <= cap_rcol;
+            case (ro_blk)
+                5'd5:  Rc[0] <= cap_rcol;
+                5'd7:  Rc[1] <= cap_rcol;
+                5'd13: Rc[2] <= cap_rcol;
+                5'd15: Rc[3] <= cap_rcol;
+                5'd17: Rc[4] <= cap_rcol;
+                5'd19: Rc[5] <= cap_rcol;
+                5'd21: Rc[6] <= cap_rcol;
+                5'd23: Rc[7] <= cap_rcol;
+                default: ;
+            endcase
             if (cap_luma) begin
                 B[ro_blk[3:0]] <= cap_brow;
                 if (cap_x == 2'd3) lgen[cap_y] <= cap_own;
@@ -563,8 +578,8 @@ module s2_ipred #(
             cmul = m < 0 ? -p : p;
         end
     endfunction
-    wire [127:0] lcol = {R[X3_3], R[X3_2], R[X3_1], R[X3_0]};     // left column, sample y at [8y]
-    wire [63:0]  lcol_cb = {R[19], R[17]}, lcol_cr = {R[23], R[21]};
+    wire [127:0] lcol = {Rc[3], Rc[2], Rc[1], Rc[0]};   // left column (R[15, 13, 7, 5]), sample y at [8y]
+    wire [63:0]  lcol_cb = {Rc[5], Rc[4]}, lcol_cr = {Rc[7], Rc[6]};    // R[19, 17], R[23, 21]
 
     wire        lp_need_h = kv[h] && ki16[h] && !klpd[h];
     wire        lp_k = lp_need_h ? h : n;
