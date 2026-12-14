@@ -2008,7 +2008,7 @@ The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-pla
   `s_nw`/`s_w1`/`s_l1`, `a_sgn`), within the control's noise. LUT 2,619 → 2,659, FF 1,571 → 1,633.
 - **Benches.** `sim/h264/run.py cavlc` (20k blocks) 3/3; broken variants caught: `cavlc`
   BUG 1, 2, 5 (3,000 blocks) and `s3` `CAVLC_BUG` 3, 4, 5 (`streams`).
-  `run.py cavlc s3 core` at full size: running at this commit (pending).
+  `run.py cavlc s3 core` at full size (100k blocks): 3/3, 3/3, 9/9.
 - **Regression** (`--quick --profile new --ab` against cff81b9's model): NAL bytes and
   reconstruction identical in 54/54. Cycle counts differ in 11 cases (the A/B check flags
   them): cycles/MB mean 134.998 against 134.994 (+0.004), per case −0.196 … +0.199. 1080p:
