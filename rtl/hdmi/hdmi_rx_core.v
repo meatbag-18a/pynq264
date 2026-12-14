@@ -50,8 +50,13 @@ module hdmi_rx_core #(
 			.scans(scans[8*i +: 8]));
 	end endgenerate
 
+	// deskew reset: registered (one clock later than the lock flags; timing: lane_locked
+	// -> deskew resets was a long-distance clk_px path in cap_fe_top seed 2)
+	reg        dsk_rst = 1'b1;
+	always @(posedge clk)
+		dsk_rst <= rst | ~&lane_locked;
 	wire [2:0] sc;
-	rx_deskew dsk (.clk(clk), .rst(rst | ~&lane_locked), .w0(w[0]), .w1(w[1]), .w2(w[2]), .ctrl(wctrl),
+	rx_deskew dsk (.clk(clk), .rst(dsk_rst), .w0(w[0]), .w1(w[1]), .w2(w[2]), .ctrl(wctrl),
 		.s0(s0), .s1(s1), .s2(s2), .s_ctrl(sc), .locked(s_valid), .delays(delays), .relocks(relocks));
 
 	// tap-side copy of the deskewed symbols, one clock later: rx_decode's
