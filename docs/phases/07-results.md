@@ -1950,6 +1950,42 @@ wirelength 2.23M), SA 272 s; the user stopped the run before any router iteratio
 
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
 
+#### CAVLC ready chain: two-entry skid stage at V (7b55444, 2026-12-13)
+
+- **Change.** In `h264_cavlc` the V stage is now a two-entry skid. V is the head that S reads;
+  a second entry X catches U's token when S does not take V in the same clock. U sees
+  `v_rdy = !x_valid` (a register), so the ready of U/W/T/C is built from valid bits only, and
+  `s_rdy` drives only S, V, X and the FIFO pointers. The run-piece fit uses a registered
+  `s_ll`, not the `s_idx`-selected length. Throughput stays one token per clock and the
+  U → V → S latency is unchanged (X fills only on a stall). `BUG = 5`: X never captures.
+- **Depth is judged per endpoint** (user's decision). Block `ltp` went 10 → 12, but the
+  12 is abc9 area recovery: cones with unchanged logic moved too, and a control synth of master
+  with an equivalent rewrite moved 15 of 223 endpoints by up to 254 ps (LUT +24). Per-endpoint
+  delays with the cells' `specify` figures (`rtl/h264/eval/fanout/wsta.py`, no routing):
+
+  | endpoint | master | skid |
+  |---|---:|---:|
+  | block worst (`s_w0`, V → S grouping, in both) | 3,571 ps | 3,543 ps |
+  | `pst` / `cla` (C) | 3,104 / 3,115 | 2,020 / 2,091 |
+  | `c_nlv` / `a_full` | 2,820 / 2,709 | 1,767 / 1,614 |
+  | `t_valid` / `w_code` / `u_valid` | 2,473 / 2,709 / 2,455 | 922 / 904 / 650 |
+
+  In master all the ready endpoints start at `s_idx` (9 LUT levels to C's enables); in the
+  skid build they start at local registers (≤ 7 levels to C, 1–5 to U/W/T). Six
+  endpoints at ≥ 85 % of the worst moved +14 … +127 ps in unchanged logic (`w_lt*`,
+  `s_nw`/`s_w1`/`s_l1`, `a_sgn`), within the control's noise. LUT 2,619 → 2,659, FF 1,571 → 1,633.
+- **Benches.** `sim/h264/run.py cavlc` (20k blocks) 3/3; broken variants caught: `cavlc`
+  BUG 1, 2, 5 (3,000 blocks) and `s3` `CAVLC_BUG` 3, 4, 5 (`streams`).
+  `run.py cavlc s3 core` at full size: running at this commit (pending).
+- **Regression** (`--quick --profile new --ab` against cff81b9's model): NAL bytes and
+  reconstruction identical in 54/54. Cycle counts differ in 11 cases (the A/B check flags
+  them): cycles/MB mean 134.998 against 134.994 (+0.004), per case −0.196 … +0.199. 1080p:
+  minecraft QP 0 I 148.42 → 148.40 cycles/MB, fractal QP 51 identical.
+- **1080p60 requirement.** crowd_run 1080p, 1 I + 9 P, QP 26: FRAME lines (bytes and cycles)
+  identical to master, decode == recon. 128.71 cycles/MB × 489,600 MB/s = **63.02 MHz** in
+  this run for both (62.9 recorded in `docs/todo-me-combined.md`), against 71.67.
+- **Not yet known:** the placed and routed effect (next host package).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

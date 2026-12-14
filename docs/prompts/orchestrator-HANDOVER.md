@@ -215,6 +215,11 @@ that produces the same sequence:
   registered candidate set (40170b9; latency L 18 → 19); `s1_intra`
   decision registers (53199ae, 398d27e); `s2_ldc` 4-wide DC Hadamard
   (5122988).
+- `h264_cavlc` V stage is a two-entry skid (7b55444): the ready seen by U,
+  W, T and C is `!x_valid` (a register), not the S-stage `s_rdy` chain that
+  was cp18's worst `clk_core` path (13 hops). Removing it brings the
+  9-level combinational ready chain back. Cycle counts differ slightly from
+  the A/B reference before it (mean +0.004 cycles/MB; bytes identical).
 - `rx_lane_align`: the eye map is LUT-RAM (ad268cd) and the search reads
   it **one clock ahead** into a register `gbit` with a separate read address
   (0b166b8). Outputs are clock-identical; the passthrough depends on this
@@ -274,6 +279,13 @@ logic).
   not worse (`rtl/fe/syn.sh`, `rtl/enc/syn/depth.py`, per-block yosys `ltp`
   for the core); and none of §4.2 removed. Timing before area: spend LUTs
   and FFs on pipelining and copies when a path needs it (decision D9).
+- **Block `ltp` moves ±2 with no logic change** (abc9 maps for the block's
+  worst delay, then trades depth for area up to it everywhere else; a
+  LUT6+MUXF7+MUXF8 counts as 3). A control synth of master `h264_cavlc` with
+  an equivalent rewrite moved endpoints by up to 254 ps. Judge depth per
+  endpoint: `rtl/h264/eval/fanout/wsta.py CELLS_SIM JSON` (the cells' `specify`
+  delays, no routing; `DUMP=` writes all endpoints for a comparison).
+  The core's A/B reference for cycle counts is a model at or after 7b55444.
 
 ### 4.4 How to check a timing change quickly on the VM
 
