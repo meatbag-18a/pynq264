@@ -25,8 +25,8 @@ in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 after placement (below 71.67 before routing), worst paths the `h264_cavlc` ready chain
 (S-stage register → CE of earlier stages); `clk_px` 154.32, `clk_sys` 160.31, FCLK0 109.72;
 69.2 % LUT positions. cp19's E0 uses the same placement settings, so expect the same picture.
-Decision pending with the user: lower the core clock for the Phase 7 (1080p30) bitstream, and/or
-break the CAVLC ready chain (cycles allowed within margin) and fix `hdmi_pkt_parse`.
+**User's decision (19:10): keep the 71.67 MHz core clock and get 1080p60 working**; don't lower
+the core clock. The two RTL fixes are §6 items 2 and 3.
 
 **Section 4 (timing and area knowledge) is the part a future "make it
 smaller" or "make it faster" task must read before touching RTL.** Many
@@ -308,21 +308,45 @@ design's ~3,700 CARRY4 use about half of them.
    seed via `SEED`; `build/edidfix/syn/` for the netlist) with `clk_px` ≥ ~155
    on both and `clk_sys` / FCLK0 not worse. If cp19's E0 misses `clk_px`, do
    this first and build the next package from it.
-3. **Read cp19's results** when they come back: post-placement and routed
+3. **CAVLC ready chain on `clk_core` (TODO, run in parallel with item 2).**
+   In cp18's placement of the real top, `clk_core` was 68.91 MHz *after
+   placement* (target 71.67 routed; routing costs 9–16 %, so aim for
+   ≥ ~86 after placement). 94 of the 200 worst paths start at one
+   `h264_cavlc` S-stage register (`rtl/h264/h264_cavlc.v` ~674: `s_valid`,
+   `s_idx`, …) and end at clock enables of earlier stages (~365): the
+   combinational ready chain `s_rdy = !s_valid || s_done` (~656) back
+   through the pipeline (9 LUT levels by A4's count), 13 hops, 10–10.7 ns
+   routing of 15.3–16.1 ns, one 85-tile hop. Evidence:
+   `build/tmp_cp18/out/PR/place_metrics.txt` (the 200 worst paths) and
+   07-results "cp18". Fix: break the chain with a registered-ready / skid
+   stage (a two-entry buffer so throughput stays one token per clock) at the
+   S boundary and, if needed, one more stage further back. A4 left this out
+   only because it changes cycle counts; the user now accepts extra cycles
+   within the clock target's margin (1080p60 group-average requirement
+   62.9 MHz vs 71.67; recompute with the new cycles). Gates: `sim/h264/run.py
+   cavlc s3 core` (and its `BUG` variants), the 54-case regression
+   **conformant** (streams may differ only in timing, not bytes: the NAL
+   bytes and reconstruction must be identical, only cycle counts may move;
+   check with `--ab` and report the cycle delta), the 1080p P/I cycle cases,
+   per-block yosys `ltp` for `h264_cavlc` (and §4.2: none of its earlier
+   fixes 39a3716 undone). The next worst core paths after this are likely
+   the other starts in that list (`h264_slicehdr`, then the S1/S2 families
+   of §4.2): re-read the routed log of the next package.
+4. **Read cp19's results** when they come back: post-placement and routed
    clocks per job against §4.1, router convergence, region and density
    behaviour, LUT positions. Record in 07-results and the closure plan's
    status section. Decide the next step:
-   - routes and meets timing on every clock → step 4;
-   - misses by a little → fix the worst paths (step 2 for `clk_px`; §4.4 for the capture side;
+   - routes and meets timing on every clock → step 5;
+   - misses by a little → fix the worst paths (items 2 and 3; §4.4 for the capture side;
      the core's paths from the routed log) and/or B2 area candidates (§4.3),
      then a new package;
    - does not route → density: area candidates, region tuning (the
      rectangle has room: `b.` + `fe.` need ~8,200 of 13,600 positions and
      ~800 of 1,700 chain sites), placement options.
-4. **Bitstream:** from a routed job's `top.fasm` (in the results tarball):
+5. **Bitstream:** from a routed job's `top.fasm` (in the results tarball):
    `fasm2frames` and `xc7frames2bit` as `rtl/hdmi/build.sh` does. Tick
    Phase 6b's last exit item (timing closure) and the closure plan.
-5. **Board, with the user** (their board time):
+6. **Board, with the user** (their board time):
    - passthrough on the TV with this fork-built bitstream (one earlier fork
      build gave a bad picture; if so, compare with `-o carry-di-bypass=fit`);
      reload the known-good passthrough afterwards
@@ -335,10 +359,10 @@ design's ~3,700 CARRY4 use about half of them.
    - Phase 7 exit runs with `mirrorctl`: 1080p30 H.264 + audio with the
      passthrough running, CBR holding its rate, a 1-hour recording in A/V
      sync with no TS continuity errors.
-6. **Simulation gaps worth closing** (VM, while the host works): a whole
+7. **Simulation gaps worth closing** (VM, while the host works): a whole
    1080p frame through `enc_top` (only ≤ 176×144 so far); the pump's C code
    against the simulated encoder registers (it has a HAL).
-7. Lower priority, already listed elsewhere: F2 formal proofs, S stress
+8. Lower priority, already listed elsewhere: F2 formal proofs, S stress
    harness, R `repro.sh` (docs/todo-results.md); the fork-built passthrough
    picture investigation; motion-search notes (c1c2 has no diagonal ±2
    points; the non-default even + coarse build reads `p_s1` depth 15);

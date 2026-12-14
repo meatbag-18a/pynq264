@@ -27,9 +27,12 @@ may undo the fixes in section 4.2 of the hand-over.
    for its log first), `free -m`, plan usage, and whether new results have
    appeared under `build/handoff/` (`ls -t`; the user runs packages on a
    faster host and brings back `results-cpNN.tgz`).
-2. Check the item that was running at hand-over (the EDID proxy state
-   machine for `clk_sys`, hand-over §2.3): its commits, its logs under
-   `build/edidfix/`. Relaunch from that state if it is unfinished.
+2. Check what was running at hand-over (the update notes at the top of the
+   hand-over say what): commits, logs, and the user's host package (cp19).
+   The next RTL work is hand-over §6 items 2 (`hdmi_pkt_parse` on
+   `clk_px`) and 3 (the `h264_cavlc` ready chain on `clk_core`): two
+   independent sub-agents, each briefed from its item. The user wants
+   1080p60: keep the 71.67 MHz core clock.
 3. Tell the user in a short table what you found and what you will do next,
    then continue with section 6 of the hand-over.
 
