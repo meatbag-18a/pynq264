@@ -87,3 +87,23 @@ async def t4_throughput(dut):
                       kinds.count(intra.I16), (mbt[-1] - mbt[nmb // 3]) / (nmb - 1 - nmb // 3), nmb // 3, nmb - 1,
                       xs[-1] - xs[0], (xs[-1] - xs[0]) / nmb)
     b.report("throughput")
+
+
+@cocotb.test()
+async def t5_plane(dut):
+    """Smooth 2-D ramps (content "gradient"): I16 and chroma plane prediction win
+    in most MBs, so S1's plane lanes (both slopes nonzero, every lane step) are
+    checked through the costs and decisions; random gaps and back-pressure."""
+    r = random.Random(SEED + 4)
+    b = Bench(dut, r)
+    await b.reset()
+    jobs = [Job(r, mbw, mbh, r.choice((12, 20, 28, 36)), "model", "gradient")
+            for mbw, mbh in ((3, 3), (4, 3), (2, 2), (4, 3))[:max(2, n(4))]]
+    outs = [mo for job in jobs for mo in job.outs]
+    n16 = sum(mo.dec.i16mode == intra.PL_ for mo in outs)
+    nc = sum(mo.dec.cmode == 3 for mo in outs)
+    dut._log.info("plane pictures: %d MBs, I16 best plane in %d, chroma plane in %d", len(outs), n16, nc)
+    assert n16 >= len(outs) // 4 and nc >= len(outs) // 4, "the gradient content no longer favours plane"
+    await b.run(jobs, timeout=5000)
+    b.report("plane")
+    ffmpeg_check(dut, jobs)

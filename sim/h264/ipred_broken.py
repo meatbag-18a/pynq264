@@ -21,6 +21,12 @@ Variants (defines in the RTL, simulation self-test only):
   S1_BROKEN_WIN2=k s1_intra: fanout copy k of win[2] (block column k of the
                    left-sample select and the DC / H prediction) stays 0 in
                    the chroma windows (WIN2_0..WIN2_3; closure plan A4)
+  S1_BROKEN_PACC   s1_intra `PACC_DSP` (plane lanes in DSP48E1): lanes 0..7
+                   add in a jn = 3 step (run with H264_VFLAGS=-DPACC_DSP and
+                   H264_EXTRA_SRC=<DSP48E1 model>; without PACC_DSP it is a
+                   no-op and NOT CAUGHT is expected)
+H264_VFLAGS / H264_EXTRA_SRC (as for run.py) build every variant with those
+defines and extra sources, e.g. the DSP variants of s1_sad64 and s1_intra.
 Builds go to build/h264/cocotb/ipred_broken_<variant>/. Exit status 0 iff
 every variant fails at least one test.
 """
@@ -46,6 +52,7 @@ VARIANTS = {
     "WIN2_1": ("S1_BROKEN_WIN2=1", "intra", "t1_smoke|t2_pictures"),
     "WIN2_2": ("S1_BROKEN_WIN2=2", "intra", "t1_smoke|t2_pictures"),
     "WIN2_3": ("S1_BROKEN_WIN2=3", "intra", "t1_smoke|t2_pictures"),
+    "PACC": ("S1_BROKEN_PACC", "intra", "t5_plane"),
 }
 
 
@@ -58,9 +65,12 @@ def main(names):
         build = BUILD_ROOT / f"ipred_broken_{v}"
         build.mkdir(parents=True, exist_ok=True)
         runner = get_runner("icarus")
-        runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
+        extra = [Path(f) for f in os.environ.get("H264_EXTRA_SRC", "").split()]
+        if extra and RTL / "s1/s1_sad64.v" in srcs and RTL / "s1/s1_sad_dsp.v" not in srcs:
+            extra.append(RTL / "s1/s1_sad_dsp.v")
+        runner.build(sources=srcs + extra, hdl_toplevel=top, build_dir=build, always=True,
                      includes=[RTL, RTL / "sim"], parameters=params, timescale=("1ps", "1ps"),
-                     build_args=["-DSIM", "-g2012", f"-D{define}"])
+                     build_args=["-DSIM", "-g2012", f"-D{define}"] + os.environ.get("H264_VFLAGS", "").split())
         results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,
                               test_filter=tests,
                               extra_env={"PYTHONPATH": str(HERE), "IP_SCALE": os.environ.get("IP_SCALE", "0.4")})

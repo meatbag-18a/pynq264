@@ -444,7 +444,8 @@ def encode_frame(src, qp, chooser="model", rng=None, stats=None):
 
 def synth_picture(r, mbw, mbh, kind="mixed"):
     """Source content with structure (gradients, edges, flat areas, texture,
-    noise) so that every mode wins somewhere."""
+    noise) so that every mode wins somewhere; kind "gradient": smooth ramps
+    only (plane prediction wins)."""
     W, H = 16 * mbw, 16 * mbh
 
     def plane(w, h, s):
@@ -475,6 +476,15 @@ def synth_picture(r, mbw, mbh, kind="mixed"):
                     v += r.randint(-12, 12)
                 p[y * w + x] = clip1(int(v))
         return p
+    if kind == "gradient":
+        # smooth 2-D ramps (no texture or noise): I16 / chroma plane prediction wins
+        # (exercises the plane lanes with both slopes nonzero)
+        def ramp(w, h, s):
+            ax = r.choice((-1, 1)) * r.uniform(0.5, 3.5) / s
+            ay = r.choice((-1, 1)) * r.uniform(0.5, 3.5) / s
+            c0 = r.randint(60, 195) - ax * w / 2 - ay * h / 2
+            return [clip1(int(round(c0 + ax * x + ay * y))) for y in range(h) for x in range(w)]
+        return Pic(mbw, mbh, ramp(W, H, 1), ramp(W // 2, H // 2, 2), ramp(W // 2, H // 2, 2))
     if kind == "noise":
         return Pic(mbw, mbh, [r.randint(0, 255) for _ in range(W * H)],
                    [r.randint(0, 255) for _ in range(W * H // 4)], [r.randint(0, 255) for _ in range(W * H // 4)])

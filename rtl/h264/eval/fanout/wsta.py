@@ -2,6 +2,8 @@
 """wsta.py CELLS_SIM JSON [N] [regex...]: weighted static timing over a yosys synth_xilinx JSON,
 using the specify arcs of cells_sim.v (the delays abc9 maps with; no routing). Start: FF Q (clk->Q)
 and RAM outputs via their read-address arcs; end: FF D/CE/R/S + setup, RAM write pins + setup.
+DSP48E1 (no multiplier): registered P is a start, A/B/C/CE/RST endpoints (CE/RST setup assumed
+400 ps); an unregistered P is combinational from A/B/C.
 Prints the N worst endpoint groups (register name) with arrival (ps) and the start register;
 with regexes, the worst per regex, and the worst path in full."""
 import json, re, sys
@@ -45,6 +47,23 @@ def arc(t, ip, ib, op, ob):
     for k in ((ip, ib, op, ob), (ip, None, op, ob), (ip, ib, op, None), (ip, None, op, None)):
         if k in a: return a[k]
     return None
+def pint(c, k, dflt):
+    v = c.get("parameters", {}).get(k)
+    if v is None: return dflt
+    v = str(v)
+    try: return int(v, 2) if set(v) <= set("01") else int(v)
+    except ValueError: return dflt
+# DSP48E1 without the multiplier (USE_MULT NONE; the only kind in this design), from the
+# timing functions of cells_sim.v: registered-input setups, PREG clock-to-out, combinational
+# A/B/C -> P. CE/RST pins: no figure in the model; 400 ps assumed.
+DSP_SETUP_REG = {"A": 254, "B": 324, "C": 168}
+DSP_SETUP_PREG = {"A": 1441, "B": 1428, "C": 1244}
+DSP_COMB = {"A": 1523, "B": 1509, "C": 1325}
+DSP_REGARR = {"A": 1632, "B": 1616, "C": 1687}
+DSP_CTRL_SETUP = 400
+def dsp_regs(c):
+    return {"A": pint(c, "AREG", 1) != 0, "B": pint(c, "BREG", 1) != 0, "C": pint(c, "CREG", 1) != 0,
+            "P": pint(c, "PREG", 1) != 0}
 memo = {}
 def arr(b):
     if b in memo: return memo[b]
@@ -55,6 +74,20 @@ def arr(b):
         ex = os.environ.get("EXCL")
         v0 = -10**6 if ex and re.search(ex, names.get(b, "?")) else clkq.get(t, 303)
         memo[b] = (v0, None, names.get(b, "?")); return memo[b]
+    if t == "DSP48E1" and op in ("P", "PCOUT"):
+        rg = dsp_regs(c)
+        if rg["P"]:
+            memo[b] = (329, None, names.get(b, "?") + "(DSP P)"); return memo[b]
+        memo[b] = (0, None, "loop"); best = (0, None, "?")
+        for ip in ("A", "B", "C"):
+            if rg[ip]:
+                if DSP_REGARR[ip] > best[0]: best = (DSP_REGARR[ip], None, f"{ip}REG(DSP)")
+                continue
+            for x in c["connections"].get(ip, []):
+                if isinstance(x, int):
+                    a = arr(x)
+                    if a[0] + DSP_COMB[ip] > best[0]: best = (a[0] + DSP_COMB[ip], x, a[2])
+        memo[b] = best; return best
     memo[b] = (0, None, "loop")
     best = (0, None, names.get(b, "?"))
     for ip, bits in c["connections"].items():
@@ -69,6 +102,21 @@ def arr(b):
 grp = defaultdict(lambda: (0, None, "", ""))
 for cn, c in mod["cells"].items():
     t = c["type"]
+    if t == "DSP48E1":
+        rg = dsp_regs(c); g = "DSP:" + cn[-40:]
+        for p, bits in c["connections"].items():
+            if c["port_directions"].get(p) != "input" or p == "CLK": continue
+            if p in ("A", "B", "C"):
+                if rg[p]: su = DSP_SETUP_REG[p]
+                elif rg["P"]: su = DSP_SETUP_PREG[p]
+                else: continue            # combinational into P: timed through arr()
+            elif p.startswith("CE") or p.startswith("RST"): su = DSP_CTRL_SETUP
+            else: continue
+            for x in bits:
+                if isinstance(x, int):
+                    a = arr(x); v = a[0] + su
+                    if v > grp[g][0]: grp[g] = (v, x, a[2], p)
+        continue
     if not (t.startswith("FD") or t.startswith("RAM")): continue
     if t.startswith("FD"):
         q = c["connections"]["Q"][0]; g = names.get(q, "$anon")
