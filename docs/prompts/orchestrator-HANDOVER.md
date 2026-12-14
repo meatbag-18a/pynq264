@@ -7,6 +7,32 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-14 00:55 (supersedes everything below where it differs):**
+- **cp23 is on the host** (`build/handoff/cp23.tgz`, `make_cp22.sh` with TAG=cp23, netlist
+  `build/areafix/cp23_dsp` from **bb30642**, `CORE_DEFS='-DSAD_DSP -DPACC_DSP'`, 82 DSP, 33,648 LUT).
+  Jobs: P0 → E0 first and alone (region `b.`/`fe.` from **x 119**, `-o lut-density=0.72`), then P1/E1
+  (x 110, density 0.80), P2/E2 (x 110, no density), A0 (default router on P0); `--freq 90.91`.
+  The user collects after P0 and when a router ends. If a router reaches 0 overused wires: bitstream from
+  its `top.fasm` (`fasm2frames`, `xc7frames2bit` as `rtl/hdmi/build.sh`), check every clock, then board.
+- Results so far (07-results "cp19", "cp20", "cp21"): `clk_core` after placement 60.42 (cp19) → 83.06 /
+  83.85 (cp20/cp21, CAVLC skid + SAD_DSP); `clk_px` 152.79 (region x 128) → 143.66 / 142.73 (x 110);
+  router iteration 1 ~90k overused wires in cp19, cp20 and cp21 alike: LUT/carry reductions did not
+  change congestion (core bins at 70–100 %); hence the density target in cp22/cp23.
+- Landed tonight (all on master): hdmi_pkt_parse 6458d20 + ACR 969544f; pts_sync ec8d015; FCLK0 90.91
+  fdd2c12; fe_frame b554511; fe_video vrst_p df10882; fe_pack 84b7d5c; fe_ds 413d9f3; fe_csc 406bf3f;
+  hdmi_rx_board rescan 8480785; hdmi_rx_core dsk_rst 7105949; rx_deskew dcb9852 → **bb30642** (dcb9852's
+  extra state shifted lock timing and exposed a stale audio sample; bb30642 is cycle-identical to
+  before); cap_audio dfifo BRAM 14d3c69 + aclk e5b22ed (+ tests fadbd29); h264_cavlc skid 7b55444;
+  SAD_DSP 12c0b93; mbwriter BRAM 5d4392e; s2_ipred R split e933704; PACC_DSP ec9691c (+ tests c926a4a).
+- Open: (1) agent A is reproducing the **latent stale audio sample** at a discontinuity with a lock-delay
+  bench parameter (the bb30642 timing avoids it; real lock timing varies) — fix for the next package;
+  (2) DSP48E1 SIMD / accumulate has never run on the board; (3) background full suites on bb30642
+  (sim/hdmi, sim/fe, sim/capture) still to run when the VM is quiet; (4) DSP survey #1 (s2_inv
+  butterflies) held: it would not help congestion.
+- Rules added tonight (memory `feedback-area-vs-timing`): no logic-depth regression in timing fixes,
+  judged per endpoint with `rtl/h264/eval/fanout/wsta.py` (block ltp moves ±2 under abc9); area work:
+  critical/near-critical paths no slower, others only mildly.
+
 **Update 2026-12-13 20:20 (new orchestrator session; supersedes §2.3, §6 items 2–3 where they differ):**
 - Three Opus 5.5 medium agents running:
   - **A**: clk_px depth. `hdmi_pkt_parse` is done (6458d20). Next, `pts_sync`: a 33-bit
