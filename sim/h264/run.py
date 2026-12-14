@@ -64,9 +64,14 @@ def main(names):
         build = BUILD_ROOT / name
         build.mkdir(parents=True, exist_ok=True)
         runner = get_runner("icarus")
-        runner.build(sources=srcs, hdl_toplevel=top, build_dir=build, always=True,
+        # H264_VFLAGS (e.g. -DSAD_DSP) / H264_EXTRA_SRC (e.g. the DSP48E1 model of yosys's
+        # share/xilinx/cells_sim.v): a build variant of every bench
+        extra = [Path(f) for f in os.environ.get("H264_EXTRA_SRC", "").split()]
+        if extra and RTL / "s1/s1_sad64.v" in srcs and RTL / "s1/s1_sad_dsp.v" not in srcs:
+            extra.append(RTL / "s1/s1_sad_dsp.v")
+        runner.build(sources=srcs + extra, hdl_toplevel=top, build_dir=build, always=True,
                      includes=[RTL, RTL / "sim"], parameters=params, timescale=("1ps", "1ps"),
-                     build_args=["-DSIM", "-g2012"])
+                     build_args=["-DSIM", "-g2012"] + os.environ.get("H264_VFLAGS", "").split())
         module = os.environ.get("BENCH_MODULE", module)
         results = runner.test(test_module=module, hdl_toplevel=top, test_dir=build, build_dir=build,
                               extra_env={"PYTHONPATH": str(HERE)})
