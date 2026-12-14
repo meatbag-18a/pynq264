@@ -1936,9 +1936,19 @@ carries this fix.
 | b554511, region 110, seed 2, 90.91 | 148.81 | 132.31 | 97.07 | `lane_locked` → deskew reset |
 | b554511, region 110, seed 1, 90.91 | **157.26** | 142.19 | 109.34 | `fe.ds.lbq` (BRAM out) |
 
-Region 110 (`b.` and `fe.` at 110,0,183,103, cp20's): HeAP legal / spread 1.30–1.73 and 18–24
-router iterations, against 1.6–1.8 and 38–45 on the 128 region's bad seeds. FCLK0
-limiters on both 110 routes are in `cap_audio`, with long hops towards x = 110.
+b554511 at region 110 and FCLK0 90.91 is the first netlist to pass all clocks on two seeds.
+Placer / router per route (HeAP legal / spread at the last iteration; router iterations,
+the last ones' overuse):
+- ec8d015 + 6458d20, seed 2: 440.1k / 337.5k (1.30), 22 iterations, 7 at overuse 2;
+- b554511, seed 2: 450.9k / 261.0k (1.73), 24 iterations, 3 → 1 → 0 over the last 8;
+  `clk_sys` limiter `b.ep.px.rd[4]`, FCLK0 `cap.pc.cap.pq_r[2]` (2.22 / 8.08 ns);
+- b554511, seed 1: 426.3k / 260.5k (1.64), 18 iterations, 7 → 0 over the last 8;
+  `clk_sys` `b.ep.px.j[2]`, FCLK0 `cap.pc.cap.alloc_b[4]` (4.15 / 4.99 ns).
+
+The 128 region's bad seeds ran 1.6–1.8 and 38–45 router iterations (about 30 on the last
+1–2 overused wires). FCLK0's limiters on the 110 routes are in `cap_audio`, with long hops
+towards x = 110. Follow-ups: 7105949 (registered deskew reset, the seed-2 `clk_px` path
+from `lane_locked`) and df10882 (`vrst_p` for `fe_pack`, cp19's largest `clk_px` group).
 
 ### cp18: first placement of the real top (host, 2026-12-13)
 
