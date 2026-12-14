@@ -21,6 +21,13 @@ in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
   PN/EN last. The user collects as soon as E0 ends: make the bitstream from
   E0's `top.fasm` first.
 
+**Update 2026-12-13 19:00: cp18's one placement** (07-results "cp18"): `clk_core` 68.91 MHz
+after placement (below 71.67 before routing), worst paths the `h264_cavlc` ready chain
+(S-stage register → CE of earlier stages); `clk_px` 154.32, `clk_sys` 160.31, FCLK0 109.72;
+69.2 % LUT positions. cp19's E0 uses the same placement settings, so expect the same picture.
+Decision pending with the user: lower the core clock for the Phase 7 (1080p30) bitstream, and/or
+break the CAVLC ready chain (cycles allowed within margin) and fix `hdmi_pkt_parse`.
+
 **Section 4 (timing and area knowledge) is the part a future "make it
 smaller" or "make it faster" task must read before touching RTL.** Many
 structures in this design look redundant and are not.

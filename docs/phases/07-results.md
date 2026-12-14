@@ -1918,4 +1918,34 @@ clock enables). b1329ab makes it one-hot (24 bits), same transitions in the same
 logic, 5.88 ns routing): placement-dependent. Package cp19 (5b32de4, `build/mode_a_top_m5`)
 carries this fix.
 
+### cp18: first placement of the real top (host, 2026-12-13)
+
+`build/handoff/results-cp18.tgz` (not in git); netlist `build/mode_a_top_m4` (6db156f), fork
+4af8fe5 host build, `--freq 100`, carry-trim, patience 15. Only job PR finished (capture region
+on `b.` and `fe.`, beta 0.5): HeAP 5,278 s (best legal placement at iteration 17 of 32,
+wirelength 2.23M), SA 272 s; the user stopped the run before any router iteration.
+
+| after placement | PR | gate | target (routed) |
+|---|---:|---:|---:|
+| `clk_core` | **68.91** | 86 | 71.67 |
+| `clk_px` | 154.32 | 155 | 148.5 |
+| `clk_sys` | 160.31 | 130 | 125 |
+| FCLK0 (`aclk`) | 109.72 | 100 | 100 |
+| `tclk_g` | 309.98 | | 148.5 |
+
+- **LUT positions 36,798 of 53,200 (69.2 %).** The capture rectangle holds `b.` (5,707
+  positions) and `fe.` (1,212) and is 78 % full (10,566 of 13,600): ~3,650 core positions sit
+  inside it, since the region is soft.
+- **`clk_core` is already below its target after placement** (routing costs another 9–16 %).
+  94 of the 200 worst paths start at one `h264_cavlc` S-stage register (`h264_cavlc.v` ~674:
+  `s_valid` / `s_idx` …) and end at clock enables of earlier stages (~365): the combinational
+  ready chain from S back through the pipeline (`s_rdy = !s_valid || s_done`, 9 LUT levels by
+  A4's count), 13 hops, 10–10.7 ns of 15.3–16.1 ns routing, one 85-tile hop: the CAVLC is spread
+  over the die. Other start points: `fe_pack`, `cap_audio`, `rx_deskew`, `h264_slicehdr`.
+  A4 left the CAVLC V→S register out because it changes cycle counts; the user has since
+  accepted extra cycles within the clock target's margin, so breaking this ready chain (a skid
+  / registered-ready stage) is now allowed if the margin holds.
+- `clk_px` 154.32 after placement is ~4 % over spec before routing; expect it at or just under
+  148.5 routed.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
