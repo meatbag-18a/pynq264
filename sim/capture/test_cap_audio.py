@@ -131,6 +131,42 @@ async def stream_exact(dut):
                   f"{sum(1 for a, n in hp.bursts if n == 16)} of 16 beats")
 
 
+async def _full_block_flush(dut, seed, lengths):
+    rng, gp, hp, drv = await setup(dut, seed, aw_stall=0.0, w_stall=0.0, b_delay=(0, 4), gap=0.7)
+    await configure(gp)
+    blocks = make_blocks(rng, len(lengths), first_pts=7000 + seed, lengths=lengths)
+    cons = Consumer(gp, hp, BASE)
+    stop = [False]
+    t = cocotb.start_soon(cons.run(lambda: stop[0]))
+    for b in blocks:
+        drv.push(b)
+    await wait_until(dut, lambda: drv.sent == sum(len(b) for b in blocks), what="stream sent")
+    # the full (last) block closes by itself: its entry must arrive with the input idle
+    await wait_until(dut, lambda: len(cons.entries) == len(blocks), limit=20000,
+                     what="entry of the full block with the input idle")
+    stop[0] = True
+    await t
+    assert check_entries(cons.entries, blocks) == list(range(len(blocks)))
+    assert await gp.read(WR_PTR) == 8 * sum(len(b) for b in blocks)
+    assert all((a % 128) + 8 * n <= 128 for a, n in hp.bursts)
+
+
+@cocotb.test()
+async def full_block_flush(dut):
+    """A full block (BLK samples, 193 words = 12 * 16 + 1) at ring offset 0, then no more
+    input: its last word is the only one not covered by a burst when the block closes, and
+    the close must flush it by itself (no following header, no disable). Ring data, entry,
+    WR_PTR exact. Guards cap_audio's flush count fl at a full block's close (e5b22ed)."""
+    await _full_block_flush(dut, 40, [192])
+
+
+@cocotb.test()
+async def full_block_flush_after(dut):
+    """As full_block_flush, the full block after a 16-word block (it starts on a 128-byte
+    line, so it again ends one word past one)."""
+    await _full_block_flush(dut, 41, [15, 192])
+
+
 @cocotb.test()
 async def back_to_back(dut):
     """Stream at one word per clock (s_ready back-pressure from the data FIFO under HP0
