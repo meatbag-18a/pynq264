@@ -21,6 +21,10 @@ case $VARIANT in
 	dsp)  N=${NETLIST:-build/areafix/cp22_dsp};  TAG=${TAG:-cp22} ;;
 	*) echo "cp22 has only VARIANT=dsp" >&2; exit 1 ;;
 esac
+# cp22 must be the all-DSP build: refuse a netlist without both defines.
+for d in SAD_DSP PACC_DSP; do
+	grep -q -- "-D$d" "$N/synth.rev" || { echo "make_cp22: $N/synth.rev lacks -D$d (CORE_DEFS='-DSAD_DSP -DPACC_DSP')" >&2; exit 1; }
+done
 T=$(mktemp -d); trap 'rm -rf "${T:?}"' EXIT
 PL='--placer-heap-beta 0.5 -o heap-patience=15'
 RG='-o region=b.:110,0,183,103 -o region=fe.:110,0,183,103'
