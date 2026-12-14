@@ -145,7 +145,7 @@ module cap_audio #(
     reg  [63:0] d_din;
     wire [DAT_AW+1:0] d_level;
     reg         d_full_m = 1'b0;                 // FIFO (nearly) full: stop taking words
-    cap_fifo #(.W(64), .AW(DAT_AW)) dfifo (.clk(aclk), .clr(clr), .push(d_push), .din(d_din), .full(d_full),
+    cap_fifo #(.W(64), .AW(DAT_AW), .BRAM(1)) dfifo (.clk(aclk), .clr(clr), .push(d_push), .din(d_din), .full(d_full),
         .pop(d_pop), .dout(d_dout), .valid(d_valid), .level(d_level));
     // s_ready comes from a registered level and the push is registered (timing): up to three
     // words are on their way into the FIFO when it reacts, so it stops 4 words early
