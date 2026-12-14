@@ -1918,6 +1918,28 @@ clock enables). b1329ab makes it one-hot (24 bits), same transitions in the same
 logic, 5.88 ns routing): placement-dependent. Package cp19 (5b32de4, `build/mode_a_top_m5`)
 carries this fix.
 
+### Capture clocks: packet parser, PTS decode, fe_frame; wider region (2026-12-13)
+
+- 6458d20 `hdmi_pkt_parse`: InfoFrame checksum without a `step` compare or adder in front of
+  the decision (registered length flag, verdict at step 28 from the registered sum, copies
+  a clock later), registered `st3`, `pbs` shifts without a busy enable, ACR `rs` one-hot,
+  `ref_khz * 125` in a register. Parser alone: LUT 1132 → 1067, FF 2336 → 2396.
+- ec8d015 `pts_sync`: Gray → binary in two registered stages (the single stage had become
+  a ~9-LUT prefix chain; abc still chains up to 5 LUT2 in the flattened netlist). Lag 4–5.
+- b554511 `fe_frame`: `take` registered, position counters off `capn`, registered line-end
+  test (the `cfg_every` → `hcnt` reset path).
+
+| `cap_fe_top` route | `clk_px` | `clk_sys` | FCLK0 | limiter `clk_px` |
+|---|---:|---:|---:|---|
+| 6458d20, region 128, seed 1, 100 MHz | 132.07 | 124.07 | 103.19 | `fe.spts` (pts_sync) |
+| ec8d015 + 6458d20, region 110, seed 2, 90.91 | 137.91 | 145.14 | 106.51 | `fe.cfg_v` → `hcnt` reset |
+| b554511, region 110, seed 2, 90.91 | 148.81 | 132.31 | 97.07 | `lane_locked` → deskew reset |
+| b554511, region 110, seed 1, 90.91 | **157.26** | 142.19 | 109.34 | `fe.ds.lbq` (BRAM out) |
+
+Region 110 (`b.` and `fe.` at 110,0,183,103, cp20's): HeAP legal / spread 1.30–1.73 and 18–24
+router iterations, against 1.6–1.8 and 38–45 on the 128 region's bad seeds. FCLK0
+limiters on both 110 routes are in `cap_audio`, with long hops towards x = 110.
+
 ### cp18: first placement of the real top (host, 2026-12-13)
 
 `build/handoff/results-cp18.tgz` (not in git); netlist `build/mode_a_top_m4` (6db156f), fork
