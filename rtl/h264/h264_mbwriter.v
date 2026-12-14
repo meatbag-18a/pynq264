@@ -162,7 +162,12 @@ module h264_mbwriter (
     reg  [4:0]  l_ctc [0:3];        // Cb y0, y1, Cr y0, y1
     reg  [3:0]  l_md [0:3];
     // top context memory: {modes x3..x0 (16), Cr x1,x0 Cb x1,x0 (20), luma x3..x0 (20)}
-    reg  [55:0] topmem [0:127];
+    // Block RAM (area: it was 65 RAM128X1S + 16 RAM256X1S). Read one state ahead: in S_REC,
+    // where mbx is already this MB's and topmem is not written (only S_PREP writes it), so the
+    // RAM's output register holds topmem[mbx] in S_CTX and t_ctx takes it there as before
+    // (same contents, same clock; t_ctx stays a flip-flop for the nC logic behind it).
+    (* ram_style = "block" *) reg [55:0] topmem [0:127];
+    reg  [55:0] tm_q;
     reg  [55:0] t_ctx;
     wire        av_l = (mbx != 7'd0);
     wire        av_t = (mby != 7'd0);
@@ -341,6 +346,18 @@ module h264_mbwriter (
     wire   start_go = (st == S_IDLE) && start;
     wire   prep_go = (st == S_PREP) && prev_out && (pf_used <= 7'd36);
     wire   end_go = (st == S_END) && prev_out && (pf_used <= 7'd62);
+    // top context memory (see topmem above): written at prep_go, read in S_REC
+    wire   tm_we = !rst && prep_go;
+    wire [55:0] tm_d = {(k_kind == MB_I4 && !is_skip) ? {k_modes[63:60], k_modes[59:56],
+                                                         k_modes[47:44], k_modes[43:40]} : 16'h2222,
+                        etc[23], etc[22], etc[19], etc[18],
+                        etc[15], etc[14], etc[11], etc[10]};
+    always @(posedge clk) begin
+        if (tm_we)
+            topmem[mbx] <= tm_d;
+        if (st == S_REC)
+            tm_q <= topmem[mbx];
+    end
     integer q;
     always @(posedge clk) begin
         if (rst) begin
@@ -394,7 +411,7 @@ module h264_mbwriter (
                         st <= S_CTX;
                     end
                 S_CTX: begin
-                    t_ctx <= topmem[mbx];
+                    t_ctx <= tm_q;
                     st <= S_PREP;
                 end
                 S_PREP:
@@ -423,11 +440,7 @@ module h264_mbwriter (
                             pf[pf_wp[5:0]] <= 2'd1;
                             pf_wp <= pf_wp + 7'd1;
                         end
-                        // context of this MB for its neighbours
-                        topmem[mbx] <= {(k_kind == MB_I4 && !is_skip) ? {k_modes[63:60], k_modes[59:56],
-                                                                          k_modes[47:44], k_modes[43:40]} : 16'h2222,
-                                        etc[23], etc[22], etc[19], etc[18],
-                                        etc[15], etc[14], etc[11], etc[10]};
+                        // context of this MB for its neighbours: topmem (tm_we) below
                         l_tc[0] <= etc[5];  l_tc[1] <= etc[7];  l_tc[2] <= etc[13]; l_tc[3] <= etc[15];
                         l_ctc[0] <= etc[17]; l_ctc[1] <= etc[19]; l_ctc[2] <= etc[21]; l_ctc[3] <= etc[23];
                         if (k_kind == MB_I4 && !is_skip) begin
