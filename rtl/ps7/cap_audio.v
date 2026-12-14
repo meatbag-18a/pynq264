@@ -286,14 +286,35 @@ module cap_audio #(
     // ------------------------------------------------------------------ AW
     reg  [4:0]  bq [0:7];                        // burst lengths (beats), AW -> W -> B
     reg  [3:0]  aw_p = 0, w_p = 0, b_p = 0;
-    wire [31:3] avail = alloc_b[31:3] - sent_w;
+    // avail = alloc_b[31:3] - sent_w and fl = close_w - sent_w kept as registers, updated with
+    // the same events as alloc_b / close_w / sent_w (timing: the two subtractors in front of
+    // big / flush / issue were the FCLK0 limiters of the wide-region routes). Same values in
+    // every clock (checked in simulation below).
+    reg  [31:3] avail_r = 0, fl_r = 0;
+    wire        alloc_inc = !clr && active && acc && (is_hdr ? can_accept : st == S_IN);
+    wire        close_inc = st == S_IN && active && acc && !is_hdr && blk_words == MAXW - 1;
+    wire [31:3] avail = avail_r;
     wire [4:0]  room  = 5'd16 - {1'b0, sent_w[6:3]};
-    wire [31:3] fl    = close_w - sent_w;
+    wire [31:3] fl    = fl_r;
     wire        flush = fl != 0 && !fl[31];
     wire        big   = avail >= room;
     wire [4:0]  blen  = big ? room : avail[7:3];
     wire        outst_ok = (aw_p - b_p) < 4'd8;
     wire        issue = !hp_awvalid && !clr && !rst_busy && outst_ok && (big || (flush && avail != 0));
+    wire [31:3] sent_inc = issue ? {24'd0, blen} : 29'd0;
+    always @(posedge aclk)
+        if (clr) begin
+            avail_r <= 0;
+            fl_r    <= 0;
+        end else begin
+            avail_r <= avail_r + {28'd0, alloc_inc} - sent_inc;
+            fl_r    <= (close ? avail_r + {28'd0, close_inc} : fl_r) - sent_inc;
+        end
+`ifdef SIM
+    always @(posedge aclk)
+        if (avail_r !== alloc_b[31:3] - sent_w || fl_r !== close_w - sent_w)
+            $fatal(1, "cap_audio: avail_r / fl_r out of step");
+`endif
     always @(posedge aclk) begin
         if (clr) begin
             hp_awvalid <= 1'b0;
