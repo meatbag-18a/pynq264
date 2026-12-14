@@ -1,7 +1,8 @@
 // TX core -> serialisers -> skewed, jittery lanes -> RX PHY (IDELAY +
 // ISERDES models) -> lane aligners -> deskew -> decoder.
 module rx_chain_tb #(
-	parameter integer SKEW0 = 300, SKEW1 = 1500, SKEW2 = 4200, FUZZ = 200
+	parameter integer SKEW0 = 300, SKEW1 = 1500, SKEW2 = 4200, FUZZ = 200,
+	parameter integer BUG = 0        // rx_deskew broken variant
 ) (
 	input  wire        clk_x1,
 	input  wire        clk_x5,
@@ -45,7 +46,7 @@ module rx_chain_tb #(
 			.locked(lane_locked[i]), .eye_start(), .eye_len(eye_len[5*i +: 5]), .offset(offsets[4*i +: 4]), .scans());
 	end endgenerate
 	wire [2:0] sc;
-	rx_deskew dsk (.clk(clk_x1), .rst(rst | ~&lane_locked), .w0(w[0]), .w1(w[1]), .w2(w[2]), .ctrl(wctrl),
+	rx_deskew #(.BUG(BUG)) dsk (.clk(clk_x1), .rst(rst | ~&lane_locked), .w0(w[0]), .w1(w[1]), .w2(w[2]), .ctrl(wctrl),
 		.s0(s0), .s1(s1), .s2(s2), .s_ctrl(sc), .locked(deskew_locked), .delays(delays), .relocks());
 	rx_decode dec (.clk(clk_x1), .en(deskew_locked), .s0(s0), .s1(s1), .s2(s2), .de(de), .hsync(hsync),
 		.vsync(vsync), .rgb(rgb), .isl(isl), .isl_nib(isl_nib), .isl_start(isl_start), .hdmi_mode(),

@@ -5,7 +5,11 @@
 // times give the delays. Locks after 8 consistent measurements; while
 // locked, 4 misaligned transitions in a row (without an aligned one in
 // between) unlock and re-measure.
-module rx_deskew (
+// BUG (bench self-test, rx_chain: BENCH_PARAMS='{"BUG": 1}' sim/hdmi/run.py rx_chain):
+// 1 the measured delays in reversed lane order.
+module rx_deskew #(
+	parameter integer BUG = 0
+) (
 	input  wire       clk,
 	input  wire       rst,       // also held while any lane is unlocked
 	input  wire [9:0] w0, w1, w2,
@@ -82,7 +86,7 @@ module rx_deskew (
 				mst  <= M_DIF;
 			end
 			M_DIF: begin     // the delays registered before the compare (timing)
-				dnew <= {tmax - t2, tmax - t1, tmax - t0};
+				dnew <= BUG == 1 ? {tmax - t0, tmax - t1, tmax - t2} : {tmax - t2, tmax - t1, tmax - t0};
 				mst  <= M_CMP;
 			end
 			default: begin   // M_CMP
