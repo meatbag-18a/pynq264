@@ -239,6 +239,12 @@ average (d2a1c6b). Background: carry chains use only the first slice of a
 CLB tile, so the device has 6,650 chain sites (not 13,300); the combined
 design's ~3,700 CARRY4 use about half of them.
 
+**Area structures (agent C):** `s1_sad64` under `SAD_DSP` (12c0b93): stage 3 as two `keep`
+row-pair sums (the single 8-operand sum maps one LUT level deeper behind the DSP outputs);
+`h264_mbwriter` topmem (5d4392e) is read in S_REC into the block RAM's latch and copied to the
+`t_ctx` flip-flop in S_CTX: don't read it in S_CTX directly (BRAM clock-to-out in front of the nC
+logic).
+
 **Clocking:** one sysclk MMCM generates 200 MHz and the core clock (70fe0fa).
 
 ### 4.3 Area: where it stands and what was already tried
