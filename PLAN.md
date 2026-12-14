@@ -710,5 +710,19 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   fabric the core needs. This is compressed data only: the ARM still never
   touches pixels. Re-sends stay zero-copy from the slots. Measure the cost
   with the UART `copybw` command at bring-up.
+- FCLK0 at 90.91 MHz (2026-12-13, user): the PS fabric clock FCLK0
+  (`aclk`: GP0 registers, cap_audio, HP writes of the video half) drops
+  from 100 MHz to 90.91 MHz (IO PLL 1000 MHz / 11) for timing slack and to
+  allow cap_audio's FIFOs in BRAM. The pump sets the divider at boot; the
+  vendored ps7_init stays unmodified. Bandwidth is ample (1080p60 input
+  ~188 MB/s vs 727 MB/s peak on a 64-bit HP port). Routes are judged with
+  `--freq 90.91`.
+- Mode A timing/area rules (2026-12-13, user): a timing fix never deepens
+  logic (no LUT-level regression against master). Area work lowers LUTs
+  with no delay increase on critical and near-critical paths and only a
+  mild increase elsewhere. The SAD adders of `s1_sad64` move into DSP48E1
+  SIMD (FOUR12) as an option (`SAD_DSP`), first as a host-routed
+  experiment. The capture placement region (`b.`, `fe.`) is widened from
+  cp20 on.
 
 No open questions at the moment.

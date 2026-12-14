@@ -7,6 +7,25 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-13 20:20 (new orchestrator session; supersedes §2.3, §6 items 2–3 where they differ):**
+- Three Opus 5.5 medium agents running:
+  - **A**: clk_px depth. `hdmi_pkt_parse` is done (6458d20). Next, `pts_sync`: a 33-bit
+    Gray→binary XOR chain, the new clk_px limiter on seed 1 at 132.07 MHz. Then a
+    wider-region route of the capture test top. Then the FCLK0 → 90.91 MHz change: the
+    pump writes FPGA0_CLK_CTRL, and FCLK0-cycle constants are audited.
+  - **B**: the `h264_cavlc` ready chain. Several skid variants were 12–13 LUT levels
+    against master's 10; the user rejects any depth regression.
+  - **C**: area. Lane-align counters; mbwriter and p_mc LUT-RAM → BRAM; cap_audio
+    FIFOs → BRAM. Then the top priority: `SAD_DSP`, s1_sad64 subtractors and stage-2
+    adders in DSP48E1 FOUR12, est. −1,200..−1,400 LUT, −~350 CARRY4, +40 DSP, no cycle
+    change; behind a define, with baseline and DSP netlists from one commit.
+- User decisions (PLAN §13): FCLK0 target 90.91 MHz (`FREQ=90.91` in packages); no
+  logic-depth regression in timing fixes; area rules; the capture region gets widened in
+  **cp20** (A recommends the rectangle; fallback `110,0,183,103` for `b.` and `fe.`).
+- cp20 plan: netlists from one commit with A/B/C's banked work, baseline + `SAD_DSP`,
+  widened region, `FREQ=90.91`; most-likely job first and alone. cp19's results are not
+  back; ask the user to run `./collect.sh` once E0 has placed.
+
 **Update 2026-12-13 18:35 (supersedes §2.2/§2.3/§6.1 where they differ):**
 - EDID proxy fixed: one-hot main state machine (b1329ab); test top `clk_sys`
   143.23 / 142.09 MHz on seeds 1 / 2 (was 123.47 / 100.89); full HDMI and
