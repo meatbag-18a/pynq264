@@ -1996,8 +1996,10 @@ x 128–183, `--freq 100`. Collected after router iteration 2 of E0 (`results-cp
   `clk_sys` 178.86, `aclk` 99.40, `tclk_g` 667.
 - `clk_core`: 101 of the 200 worst paths start in `enc.core.u_cavlc` (the run FIFO `rf_m` LUT-RAM →
   clock enables of earlier stages: the S ready chain, cut by 7b55444 in cp20); worst 18.19 ns with
-  427 tiles of wire, 11.8 ns routing, longest hop 167 tiles (fanout 272). 57 more start at one
-  anonymous register (not yet identified), 6 in `fe.ds.lb`, 3 in `ps.cap.pq_end`.
+  427 tiles of wire, 11.8 ns routing, longest hop 167 tiles (fanout 272). The list mixes clocks
+  (as in cp18): the other starts are `clk_px` registers (agent C, by src attribute): `fe_video`
+  `vrst` (57: → fe_pack `sof` → FIFO WE), `fe_csc` `ld_q` (13), `pts_sync` `s2[32]` (8, fixed in
+  ec8d015), `hdmi_rx_board` `btn_rx_d[0]` → `rescan` (7); 6 in `fe.ds.lb`, 3 in `ps.cap.pq_end`.
 - `aclk` 99.40 after placement is only 9 % above the new 90.91 MHz target; routing has cost 9–16 %
   elsewhere, so watch FCLK0 in cp20 (83.33 MHz, IO PLL / 12, is the next step down).
 - E0 (box-budget router): overused wires 89,787 → 58,587 at iteration 2 (CP14 V5 on the draft:
