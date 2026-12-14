@@ -94,6 +94,15 @@ module fe_video #(
 			vrst_f <= 1'b1;
 		else
 			vrst_f <= vrst_cnt != 5'd31;
+	// a third copy for fe_pack (its sof / kill / ovf terms and registers were the
+	// largest group of cp19's worst clk_px paths from vrst). The same sequence again
+	// (vrst is high whenever vrst_cnt != 31), with yet another D function.
+	reg       vrst_p = 1'b1;
+	always @(posedge vid_clk or posedge vid_rst)
+		if (vid_rst)
+			vrst_p <= 1'b1;
+		else
+			vrst_p <= vrst && vrst_cnt != 5'd31;
 
 	wire [1:0]  cfg_v;
 	sync_bits #(2) scfg (.clk(vid_clk), .d(fe_cfg[1:0]), .q(cfg_v));
@@ -132,7 +141,7 @@ module fe_video #(
 	wire        l_push, c_push, l_full, c_full;
 	wire [66:0] l_din, c_din;
 	wire [63:0] hdr = {8'd0, hdr_lim, hdr_ycc, hdr_disc, hdr_vpad, hdr_mbh, hdr_mbw, hdr_pts};
-	fe_pack #(.BUG(BUG)) pack (.clk(vid_clk), .rst(vrst), .hdr(hdr), .y_v(y_v), .y(y), .y_sof(y_sof), .y_eol(y_eol),
+	fe_pack #(.BUG(BUG)) pack (.clk(vid_clk), .rst(vrst_p), .hdr(hdr), .y_v(y_v), .y(y), .y_sof(y_sof), .y_eol(y_eol),
 		.y_lastrow(y_lastrow), .c_v(c_v), .c_cb(c_cb), .c_cr(c_cr), .c_eol(c_eol), .c_lastrow(c_lastrow),
 		.i_abort(d_abort), .l_push(l_push), .l_din(l_din), .l_full(l_full), .c_push(c_push),
 		.c_din(c_din), .c_full(c_full), .ovf(ovf));
