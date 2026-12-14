@@ -60,7 +60,7 @@ async def settle(dut, timeout_cycles=3_000_000):
     """Wait for an acquisition to start and finish, then for the source HPD."""
     for _ in range(timeout_cycles // 100):
         await ClockCycles(dut.clk, 100)
-        if int(dut.dut.mst.value) == 0 and not int(dut.hold.value) and int(dut.src_hpd.value):
+        if int(dut.dut.mst.value) == 1 and not int(dut.hold.value) and int(dut.src_hpd.value):  # mst one-hot: M_IDLE
             return
     raise AssertionError(f"proxy did not settle: {status(dut)}")
 

@@ -160,7 +160,11 @@ module edid_proxy #(
 	localparam [2:0] K_AUD = 0, K_SVD = 1, K_SPK = 2, K_VS = 3, K_VC = 4;
 	localparam [2:0] SM_COPY = 0, SM_MOVE = 1, SM_BUILTIN = 2, SM_DUMMY = 3, SM_RANGE = 4;
 
-	reg [4:0]  mst = M_IDLE;
+	// one-hot state (timing: the binary mst decode, several LUT levels deep, fed the
+	// clock enables and next state of most registers here and led sysclk); mst[M_x] is
+	// state M_x, the case below is parallel, an all-zero state goes to M_IDLE
+	reg [23:0] mst = 24'd1 << M_IDLE;
+	function [23:0] oh(input [4:0] st); oh = 24'd1 << st; endfunction
 	reg        trig = 1'b0;
 	reg [1:0]  ph = 0;
 	reg [3:0]  pc = 0;
@@ -350,23 +354,23 @@ module edid_proxy #(
 		if (!i2c_busy || i2c_addr != i2c_addr_d) bz <= 0;       // idle, or a read making progress
 		else if (bz != BSY_W && tk) bz <= bz + 10'd1;
 		if (rst) begin
-			mst <= M_IDLE; trig <= 1'b0; ext_en <= 1'b0; opp <= 1'b0; err <= E_NONE; rp_t <= 0;
+			mst <= oh(M_IDLE); trig <= 1'b0; ext_en <= 1'b0; opp <= 1'b0; err <= E_NONE; rp_t <= 0;
 		end else begin
 			rwait <= 1'b0;
-			if (!rwait) case (mst)
-			M_IDLE: if (trig) begin
-				trig <= 1'b0; att <= 0; blk <= 0; pc <= 0; opp <= 1'b0; mst <= M_BLK;
+			if (!rwait) (* parallel_case *) case (1'b1)
+			mst[M_IDLE]: if (trig) begin
+				trig <= 1'b0; att <= 0; blk <= 0; pc <= 0; opp <= 1'b0; mst <= oh(M_BLK);
 				acq_cnt <= acq_cnt + 8'd1;
 			end
-			M_GAP: if (tmr == 0) begin blk <= 0; pc <= 0; opp <= 1'b0; mst <= M_BLK; end
+			mst[M_GAP]: if (tmr == 0) begin blk <= 0; pc <= 0; opp <= 1'b0; mst <= oh(M_BLK); end
 			       else if (tk) tmr <= tmr - 10'd1;
 			// ---- one block: [bus clear] [segment] offset, read 128 bytes into raw
-			M_BLK: if (!opp) begin
+			mst[M_BLK]: if (!opp) begin
 				m_go <= 1'b1; opp <= 1'b1;
 				m_cmd <= pc_cmd; m_wd <= pc_wd; m_ack <= (pc == 10) && (bc != 7'd127);
 			end else if (m_done) begin
 				opp <= 1'b0;
-				if (m_tmo) begin err <= E_TMO; mst <= M_FAIL; end
+				if (m_tmo) begin err <= E_TMO; mst <= oh(M_FAIL); end
 				else case (pc)
 				4'd0: pc <= 4'd1;
 				4'd1: pc <= 4'd5;
@@ -395,40 +399,40 @@ module edid_proxy #(
 					bc <= bc + 7'd1;
 					if (bc == 7'd127) pc <= 4'd11;
 				end
-				4'd11: mst <= M_CHK;
-				default: mst <= M_FAIL;      // STOP after a NAK
+				4'd11: mst <= oh(M_CHK);
+				default: mst <= oh(M_FAIL);      // STOP after a NAK
 				endcase
 			end
-			M_CHK: begin
+			mst[M_CHK]: begin
 				cnd <= 0; ca <= 8'd54; j <= 0; ph <= 0; best_valid <= 1'b0; sup_c <= 0; ncea <= 0;
 				if (blk == 0) begin
-					if (sum != 0) begin err <= E_CSUM; mst <= M_FAIL; end
-					else if (!hdr_ok) begin err <= E_HDR; mst <= M_FAIL; end
-					else if (nexts == 0) begin has_cea <= 1'b0; mst <= M_P0; end
-					else begin blk <= 2'd1; pc <= 4'd5; mst <= M_BLK; end
+					if (sum != 0) begin err <= E_CSUM; mst <= oh(M_FAIL); end
+					else if (!hdr_ok) begin err <= E_HDR; mst <= oh(M_FAIL); end
+					else if (nexts == 0) begin has_cea <= 1'b0; mst <= oh(M_P0); end
+					else begin blk <= 2'd1; pc <= 4'd5; mst <= oh(M_BLK); end
 				end else begin
-					if (sum != 0) begin err <= E_XSUM; mst <= M_FAIL; end
+					if (sum != 0) begin err <= E_XSUM; mst <= oh(M_FAIL); end
 					else if (xtag == 8'h02) begin
 						has_cea <= 1'b1;
-						mst <= (d_in != 0 && (d_in < 8'd4 || d_in > 8'd127)) ? M_UNP : M_P0;
-					end else if (blk == 2'd3 || {6'd0, blk} == nexts) begin has_cea <= 1'b0; mst <= M_P0; end
-					else begin blk <= blk + 2'd1; pc <= 4'd2; mst <= M_BLK; end
+						mst <= (d_in != 0 && (d_in < 8'd4 || d_in > 8'd127)) ? oh(M_UNP) : oh(M_P0);
+					end else if (blk == 2'd3 || {6'd0, blk} == nexts) begin has_cea <= 1'b0; mst <= oh(M_P0); end
+					else begin blk <= blk + 2'd1; pc <= 4'd2; mst <= oh(M_BLK); end
 				end
 			end
-			M_FAIL: if (att == ATT_W) begin res_ok <= 1'b0; mst <= M_DEC; end
-			        else begin att <= att + 2'd1; tmr <= GAP_W; mst <= M_GAP; end
-			M_UNP: begin err <= E_UNP; res_ok <= 1'b0; mst <= M_DEC; end
+			mst[M_FAIL]: if (att == ATT_W) begin res_ok <= 1'b0; mst <= oh(M_DEC); end
+			        else begin att <= att + 2'd1; tmr <= GAP_W; mst <= oh(M_GAP); end
+			mst[M_UNP]: begin err <= E_UNP; res_ok <= 1'b0; mst <= oh(M_DEC); end
 			// ---- pass 0: descriptor bytes 0,1,2,3,4,5,7,10,17 of each candidate
-			M_P0: if (ph == 0) begin ra <= ca + off_j; rwait <= 1'b1; ph <= 2'd1; end
+			mst[M_P0]: if (ph == 0) begin ra <= ca + off_j; rwait <= 1'b1; ph <= 2'd1; end
 			else begin
 				case (j)
 				5'd0: dr0 <= rd;  5'd1: dr1 <= rd;  5'd2: dr2 <= rd; 5'd3: dr3 <= rd; 5'd4: dr4 <= rd;
 				5'd5: dr5 <= rd;  5'd6: dr7 <= rd;  5'd7: dr10 <= rd; default: dr17 <= rd;
 				endcase
 				ph <= 0;
-				if (j == 5'd8) mst <= M_P0E; else j <= j + 5'd1;
+				if (j == 5'd8) mst <= oh(M_P0E); else j <= j + 5'd1;
 			end
-			M_P0E: begin
+			mst[M_P0E]: begin
 				j <= 0;
 				if (e_better) begin best_valid <= 1'b1; best_key <= e_key; best_addr <= ca; end
 				if (cnd < 4) begin
@@ -436,15 +440,15 @@ module edid_proxy #(
 					sup_b[cnd[1:0]]   <= e_sup;
 					rng_b[cnd[1:0]]   <= !e_isdtd && dr3 == 8'hfd;
 					cvt_b[cnd[1:0]]   <= dr10 == 8'd2 || dr10 == 8'd4;
-					if (cnd != 3) begin cnd <= cnd + 4'd1; ca <= ca + 8'd18; mst <= M_P0; end
-					else if (has_cea && dd <= 8'd109) begin cnd <= 4'd4; ca <= 8'd128 + dd; mst <= M_P0; end
-					else mst <= M_CH;
-				end else if (!e_isdtd) mst <= M_CH;
+					if (cnd != 3) begin cnd <= cnd + 4'd1; ca <= ca + 8'd18; mst <= oh(M_P0); end
+					else if (has_cea && dd <= 8'd109) begin cnd <= 4'd4; ca <= 8'd128 + dd; mst <= oh(M_P0); end
+					else mst <= oh(M_CH);
+				end else if (!e_isdtd) mst <= oh(M_CH);
 				else begin
 					sup_c[cnd - 4'd4] <= e_sup;
 					ncea <= cnd[2:0] - 3'd3;
-					if (ca >= 8'd220) mst <= M_CH;       // ca + 36 > 255
-					else begin cnd <= cnd + 4'd1; ca <= ca + 8'd18; mst <= M_P0; end
+					if (ca >= 8'd220) mst <= oh(M_CH);       // ca + 36 > 255
+					else begin cnd <= cnd + 4'd1; ca <= ca + 8'd18; mst <= oh(M_P0); end
 				end
 				// set up the CEA pass (M_CH goes straight to the base pass without a CEA block)
 				r <= 8'd132; w <= 8'd132; endr <= has_cea ? 8'd128 + ((rev >= 8'd3) ? dd : 8'd4) : 8'd132;
@@ -452,41 +456,41 @@ module edid_proxy #(
 				o <= 0; s <= 0; kk <= 0; std1080 <= 1'b0; std720 <= 1'b0;
 			end
 			// ---- CEA pass: data block headers
-			M_CH: if (!has_cea) begin ph <= 0; mst <= M_B; end
-			else if (r == endr) begin j <= 0; mst <= M_CAUD; end
+			mst[M_CH]: if (!has_cea) begin ph <= 0; mst <= oh(M_B); end
+			else if (r == endr) begin j <= 0; mst <= oh(M_CAUD); end
 			else if (ph == 0) begin ra <= r; rwait <= 1'b1; ph <= 2'd1; end
 			else if (ph == 1) ph <= 2'd2;      // hq / beq / be_over load
 			else begin
 				ph <= 0;
 				tag <= hq[7:5]; len <= hq[4:0]; bel <= beq; pi <= 5'd1; sadpos <= 0; lim <= 5'd31; j <= 0;
-				if (be_over) mst <= M_UNP;
+				if (be_over) mst <= oh(M_UNP);
 				else if (hq[4:0] == 0) r <= beq;
 				else case (hq[7:5])
-				3'd1: begin kind <= K_AUD; mst <= M_CPL; end
-				3'd2: begin kind <= K_SVD; hw <= w; w <= w + 8'd1; mst <= M_CPL; end
-				3'd4: begin kind <= K_SPK; hw <= w; w <= w + 8'd1; mst <= M_CPL; end
-				3'd3: if (hq[4:0] >= 5) begin kind <= K_VS; ouiok <= 1'b1; mst <= M_CPRE; end
+				3'd1: begin kind <= K_AUD; mst <= oh(M_CPL); end
+				3'd2: begin kind <= K_SVD; hw <= w; w <= w + 8'd1; mst <= oh(M_CPL); end
+				3'd4: begin kind <= K_SPK; hw <= w; w <= w + 8'd1; mst <= oh(M_CPL); end
+				3'd3: if (hq[4:0] >= 5) begin kind <= K_VS; ouiok <= 1'b1; mst <= oh(M_CPRE); end
 				      else r <= beq;
-				3'd7: if (hq[4:0] >= 2) begin kind <= K_VC; mst <= M_CPRE; end
+				3'd7: if (hq[4:0] >= 2) begin kind <= K_VC; mst <= oh(M_CPRE); end
 				      else r <= beq;
 				default: r <= beq;
 				endcase
 			end
 			// OUI (HDMI VSDB) / extended tag (VCDB) before deciding to keep a block
-			M_CPRE: if (ph == 0) begin ra <= r + 8'd1 + {3'd0, j}; rwait <= 1'b1; ph <= 2'd1; end
+			mst[M_CPRE]: if (ph == 0) begin ra <= r + 8'd1 + {3'd0, j}; rwait <= 1'b1; ph <= 2'd1; end
 			else begin
 				ph <= 0;
 				if (kind == K_VC || j == 2) begin
 					if ((kind == K_VC) ? (rd == 8'h00) : (ouiok && rd == 8'h00)) begin
-						hw <= w; w <= w + 8'd1; mst <= M_CPL;
-					end else begin r <= bel; mst <= M_CH; end
+						hw <= w; w <= w + 8'd1; mst <= oh(M_CPL);
+					end else begin r <= bel; mst <= oh(M_CH); end
 				end else begin
 					if (rd != ((j == 0) ? 8'h03 : 8'h0c)) ouiok <= 1'b0;
 					j <= j + 5'd1;
 				end
 			end
 			// payload bytes
-			M_CPL: if (ph == 0) begin ra <= r + {3'd0, pi}; rwait <= 1'b1; ph <= 2'd1; end
+			mst[M_CPL]: if (ph == 0) begin ra <= r + {3'd0, pi}; rwait <= 1'b1; ph <= 2'd1; end
 			else begin
 				ph <= 0;
 				if (kind == K_AUD) begin
@@ -500,33 +504,33 @@ module edid_proxy #(
 				if (kind == K_VC) has_vcdb <= 1'b1;
 				if (kind == K_VS && pi == 8) lim <= 5'd8 + (rd[7] ? 5'd2 : 5'd0) + ((rd[7] && rd[6]) ? 5'd2 : 5'd0);
 				if (p_keep) begin owe <= 1'b1; oa <= w; owd <= p_val; w <= w + 8'd1; end
-				if (pi == len) mst <= M_CEND; else pi <= pi + 5'd1;
+				if (pi == len) mst <= oh(M_CEND); else pi <= pi + 5'd1;
 			end
-			M_CEND: begin
+			mst[M_CEND]: begin
 				if (kind != K_AUD) begin
 					if (w == hw + 8'd1) w <= hw;
 					else begin owe <= 1'b1; oa <= hw; owd <= {tag, w[4:0] - hw[4:0] - 5'd1}; end
 				end
-				r <= bel; mst <= M_CH;
+				r <= bel; mst <= oh(M_CH);
 			end
 			// merged LPCM SAD, then the VCDB if missing ("fits" tests are constant compares on w,
 			// not 9-bit adds: timing, the add + compare carry chains led the sysclk critical path)
-			M_CAUD: if (j == 0 && !((lpcm || basic) && a_rates != 0 && w <= 8'd251)) mst <= M_CVC;  // w + 4 <= 255
+			mst[M_CAUD]: if (j == 0 && !((lpcm || basic) && a_rates != 0 && w <= 8'd251)) mst <= oh(M_CVC);  // w + 4 <= 255
 			else begin
 				owe <= 1'b1; oa <= w; w <= w + 8'd1;
 				owd <= (j == 0) ? 8'h23 : (j == 1) ? 8'h09 : (j == 2) ? {5'd0, a_rates} : {5'd0, a_dep};
-				if (j == 3) begin j <= 0; mst <= M_CVC; end else j <= j + 5'd1;
+				if (j == 3) begin j <= 0; mst <= oh(M_CVC); end else j <= j + 5'd1;
 			end
-			M_CVC: if (j == 0 && !(!has_vcdb && w <= 8'd252)) begin   // w + 3 <= 255
-				dstart <= w; kept <= 0; k <= 0; ca <= 8'd128 + dd; ph <= 0; mst <= M_CDTD;
+			mst[M_CVC]: if (j == 0 && !(!has_vcdb && w <= 8'd252)) begin   // w + 3 <= 255
+				dstart <= w; kept <= 0; k <= 0; ca <= 8'd128 + dd; ph <= 0; mst <= oh(M_CDTD);
 			end else begin
 				owe <= 1'b1; oa <= w; w <= w + 8'd1;
 				owd <= (j == 0) ? 8'he2 : (j == 1) ? 8'h00 : 8'h40;
-				if (j == 2) begin j <= 0; dstart <= w + 8'd1; kept <= 0; k <= 0; ca <= 8'd128 + dd; ph <= 0; mst <= M_CDTD; end
+				if (j == 2) begin j <= 0; dstart <= w + 8'd1; kept <= 0; k <= 0; ca <= 8'd128 + dd; ph <= 0; mst <= oh(M_CDTD); end
 				else j <= j + 5'd1;
 			end
 			// supported CEA DTDs, while they fit
-			M_CDTD: if (j == 0 && ph == 0 && k == ncea) mst <= M_CFILL;
+			mst[M_CDTD]: if (j == 0 && ph == 0 && k == ncea) mst <= oh(M_CFILL);
 			else if (j == 0 && ph == 0 && !(sup_c[k] && w <= 8'd237)) begin   // w + 18 <= 255
 				k <= k + 3'd1; ca <= ca + 8'd18;
 			end else if (ph == 0) begin ra <= ca + {3'd0, j}; rwait <= 1'b1; ph <= 2'd1; end
@@ -536,16 +540,16 @@ module edid_proxy #(
 				if (j == 17) begin j <= 0; k <= k + 3'd1; ca <= ca + 8'd18; kept <= kept + 3'd1; end
 				else j <= j + 5'd1;
 			end
-			M_CFILL: if (w == 8'd255) begin j <= 0; mst <= M_CFIN; end
+			mst[M_CFILL]: if (w == 8'd255) begin j <= 0; mst <= oh(M_CFIN); end
 			         else begin owe <= 1'b1; oa <= w; owd <= 8'd0; w <= w + 8'd1; end
-			M_CFIN: begin
+			mst[M_CFIN]: begin
 				owe <= 1'b1; oa <= 8'd128 + {3'd0, j};
 				owd <= (j == 0) ? 8'h02 : (j == 1) ? 8'h03 : (j == 2) ? dstart - 8'd128 : {f3[7:6], 3'd0, nat};
-				if (j == 3) begin ph <= 0; mst <= M_B; end else j <= j + 5'd1;
+				if (j == 3) begin ph <= 0; mst <= oh(M_B); end else j <= j + 5'd1;
 			end
 			// ---- base block
-			M_B: if (o == 7'd126) begin
-				owe <= 1'b1; oa <= 8'd126; owd <= {7'd0, has_cea}; mst <= M_CM0;
+			mst[M_B]: if (o == 7'd126) begin
+				owe <= 1'b1; oa <= 8'd126; owd <= {7'd0, has_cea}; mst <= oh(M_CM0);
 			end else if (o < 7'd38) begin
 				if (ph == 0) begin ra <= {1'b0, o}; rwait <= 1'b1; ph <= 2'd1; end
 				else begin
@@ -578,44 +582,44 @@ module edid_proxy #(
 				end
 			end
 			// ---- commit into the inactive bank, checksums, Fletcher-32
-			M_CM0: begin oa <= 0; ci <= 0; csum <= 0; h1 <= 0; h2 <= 0; mst <= M_CM1; end
-			M_CM1: begin oa <= 8'd1; mst <= M_CM; end            // od = outm[0] from the next clock
-			M_CM: begin
+			mst[M_CM0]: begin oa <= 0; ci <= 0; csum <= 0; h1 <= 0; h2 <= 0; mst <= oh(M_CM1); end
+			mst[M_CM1]: begin oa <= 8'd1; mst <= oh(M_CM); end            // od = outm[0] from the next clock
+			mst[M_CM]: begin
 				swe <= 1'b1; swa <= {~bank, ci[7:0]}; swd <= cm_v;
 				csum <= (ci[6:0] == 7'd127) ? 8'd0 : csum + cm_v;
 				cm_q <= cm_v; hv <= 1'b1;
 				oa <= ci[7:0] + 8'd2; ci <= ci + 9'd1;               // registered read: one ahead
-				if (ci == 9'd255) mst <= M_CMH;
+				if (ci == 9'd255) mst <= oh(M_CMH);
 			end
 			// the hash pipeline drains (2 clocks), then the pair is final
-			M_CMH: if (!hv && !hv2) begin
-				newhash <= {h2, h1}; res_ok <= 1'b1; mst <= M_DEC;
+			mst[M_CMH]: if (!hv && !hv2) begin
+				newhash <= {h2, h1}; res_ok <= 1'b1; mst <= oh(M_DEC);
 			end
-			M_DEC: begin
+			mst[M_DEC]: begin
 				moved_f <= res_ok && moved;
 				builtin_f <= res_ok && isdtd_b[0] && !sup_b[0] && !best_valid;
 				if (res_ok) begin
 					err <= E_OK;
-					if (ext_en && newhash == cur_hash) mst <= M_IDLE;
-					else begin pend_ext <= 1'b1; mst <= M_PEND; end
-				end else if (!ext_en) mst <= M_IDLE;
-				else begin pend_ext <= 1'b0; mst <= M_PEND; end
+					if (ext_en && newhash == cur_hash) mst <= oh(M_IDLE);
+					else begin pend_ext <= 1'b1; mst <= oh(M_PEND); end
+				end else if (!ext_en) mst <= oh(M_IDLE);
+				else begin pend_ext <= 1'b0; mst <= oh(M_PEND); end
 			end
 			// ---- switch the served EDID while the source HPD is low and the DDC slave idle
-			M_PEND: if (!src_hpd && (!i2c_busy || bz == BSY_W)) begin
+			mst[M_PEND]: if (!src_hpd && (!i2c_busy || bz == BSY_W)) begin
 				ext_en <= pend_ext;
 				if (pend_ext) begin bank <= ~bank; cur_hash <= newhash; end
-				changed <= 1'b1; chg_cnt <= chg_cnt + 8'd1; mst <= M_IDLE;
+				changed <= 1'b1; chg_cnt <= chg_cnt + 8'd1; mst <= oh(M_IDLE);
 			end else if (src_hpd && rp_t == 0) begin
 				replug <= 1'b1; rp_t <= RPL_W;
 			end
-			default: mst <= M_IDLE;
+			default: mst <= oh(M_IDLE);
 			endcase
 			if (db_evt || rescan) trig <= 1'b1;
 		end
 	end
 
-	assign hold = (mst != M_IDLE) || trig;
+	assign hold = !mst[M_IDLE] || trig;
 	wire [2:0] nx = (nexts > 8'd7) ? 3'd7 : nexts[2:0];
 	assign status = {chg_cnt, acq_cnt, att, nx, has_cea, builtin_f, moved_f, hpd_db, hold, bank, ext_en, err};
 endmodule
