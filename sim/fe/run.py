@@ -66,6 +66,7 @@ BUGS = [
     (17, "frame", None, "fe_frame: PTS taken at vsync"),
     (18, "frame", None, "fe_frame: RGB default range ignores the VIC"),
     (19, "inwr", None, "fe_inwr: header tags of the two FIFOs not compared (fe_err[3])"),
+    (20, "frame", "rate_rule_tight", "fe_frame: registered take from halve's current value"),
     # the same faults seen from fe_video end to end
     (4, "video", "rgb_small", "fe_ds rounding, end to end"),
     (11, "video", "rgb_small", "fe_inwr Cr offset, end to end"),

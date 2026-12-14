@@ -99,9 +99,9 @@ module fe_frame #(
 	reg  [4:0]  fmt_prev = 5'd0;
 	reg  [11:0] pcnt = 12'd0;                   // PTS ticks since the last vsync edge
 	reg         pts0_d = 1'b0;
-	reg  [12:0] h_m1 = 13'd0;
+	reg  [12:0] h_m1 = 13'd0, h_m2 = 13'd0;
 	reg  [11:0] v_m1 = 12'd0;
-	reg         w1 = 1'b0, v1 = 1'b0, v2 = 1'b0;
+	reg         w1 = 1'b0, w2 = 1'b0, v1 = 1'b0, v2 = 1'b0;
 	wire        rgb_lim = a_q == 2'd1 || (a_q != 2'd2 && a_vic >= 8'd2 && BUG != 18);
 	wire        is601 = a_c == 2'd1 || (a_c == 2'd3 && (a_ec == 3'd0 || a_ec == 3'd2 || a_ec == 3'd3)) ||
 	                    (a_c == 2'd0 && sd);
@@ -141,6 +141,8 @@ module fe_frame #(
 		end else if (pts[0] != pts0_d && pcnt != 12'hfff)
 			pcnt <= pcnt + 12'd1;
 		h_m1 <= h_active - 13'd1;
+		h_m2 <= h_active - 13'd2;
+		w2   <= h_active == 13'd2;
 		v_m1 <= v_active - 12'd1;
 		w1   <= h_active == 13'd1;
 		v1   <= v_active == 12'd1;
@@ -151,7 +153,9 @@ module fe_frame #(
 	reg         disc = 1'b1;
 	reg         phase = 1'b1;
 	reg         bad_d = 1'b0;
-	reg  [12:0] hcnt = 13'd0, hl_m1 = 13'd0;    // index of the pixel, last index of a line
+	reg  [12:0] hcnt = 13'd0, hl_m2 = 13'd0;    // index of the pixel, last index of a line - 1
+	reg         hl_z = 1'b0;                    // last index of a line is 0 (1-pixel lines)
+	reg         at_end = 1'b0;                  // hcnt == last index of a line (registered)
 	reg  [11:0] rowp = 12'd1, vl_m1 = 12'd0;    // index of the next row, last row index
 	reg         lastrow = 1'b0;                 // the current row is the last
 	assign sel_req = {f_type, full_r};
@@ -160,14 +164,43 @@ module fe_frame #(
 	always @(posedge clk)
 		ok_r <= m_ok && m_same && f_same && !f_unsup && csc_sel == sel_req;
 	wire        ok   = ok_r && csc_ready;
-	wire        take = cfg_every || !halve || phase || BUG == 15;
+	// take (this frame is not dropped by the rate rule) registered every clock, from the
+	// values the first pixel will see: halve's next value (it changes at vs_rise, which
+	// can be the clock before the first pixel), phase (changes only at the first pixel)
+	// and cfg_every (quasi-static). Timing: cfg_every / halve / phase are off the path
+	// into capn and cap (the clk_px limiter started at cfg_every, cap_fe_top seed 2).
+	// BUG 20: take_r from halve's current value (one frame late after a rate change).
+	reg         take_r = 1'b1;
+	wire        halve_nx = (vs_rise && BUG != 20) ? pcnt < HALVE_BELOW : halve;
+	always @(posedge clk)
+		take_r <= cfg_every || !halve_nx || phase || BUG == 15;
+	wire        take = take_r;
 	wire        go   = ok && take;
 	wire        px_first = de_d && first;
 	wire        px_last  = de_d && !de_i;
 	wire        capn = px_first ? go : cap;
-	wire        len_ok    = px_first ? w1 : hcnt == hl_m1;        // this pixel ends a full line
+	wire        len_ok    = px_first ? w1 : at_end;               // this pixel ends a full line
 	wire        lastrow_n = px_first ? v1 : lastrow;
 	wire        nextlast  = px_first ? v2 : rowp == vl_m1;        // the next row is the last
+	// Pixel and row position, counted on every line whether or not the frame is captured
+	// (reloaded at the first pixel, read only while capturing), so neither the capture
+	// decision (capn) nor rst is on their enables / resets (timing: capn -> hcnt reset
+	// was the clk_px limiter, cap_fe_top seed 2 with the wide region).
+	always @(posedge clk)
+		if (de_d) begin
+			hcnt <= px_last ? 13'd0 : px_first ? 13'd1 : hcnt + 13'd1;
+			// at_end for the next pixel, from the line length this frame is captured with
+			// (loaded with go at the first pixel: h_m1 / w1 / w2 then)
+			at_end <= px_last ? (px_first ? w1 : hl_z) : px_first ? w2 : hcnt == hl_m2;
+			if (px_first) begin
+				rowp    <= 12'd1;
+				lastrow <= v1;
+			end
+			if (px_last) begin
+				rowp    <= px_first ? 12'd2 : rowp + 12'd1;
+				lastrow <= nextlast;
+			end
+		end
 	wire [12:0] w16 = h_active + 13'd15;
 	wire [11:0] h16 = v_active + 12'd15;
 	always @(posedge clk) begin
@@ -184,9 +217,6 @@ module fe_frame #(
 				disc <= 1'b1;
 			if (px_first) begin
 				first     <= 1'b0;
-				rowp      <= 12'd1;
-				hcnt      <= 13'd0;
-				lastrow   <= v1;
 				mode_prev <= mode;
 				fmt_prev  <= fmt;
 				// reported only when seen at two frames in a row (three equal modes): a
@@ -197,7 +227,8 @@ module fe_frame #(
 				if (!ok)
 					disc <= 1'b1;
 				if (go) begin
-					hl_m1 <= h_m1;
+					hl_m2 <= h_m2;
+					hl_z  <= w1;
 					vl_m1 <= v_m1;
 					is422    <= f_422;
 					hdr_pts  <= BUG == 17 ? pts - 33'd1 : pts;
@@ -216,11 +247,7 @@ module fe_frame #(
 				s_sof     <= px_first;
 				s_eol     <= px_last;
 				s_lastrow <= lastrow_n;
-				hcnt      <= px_first ? 13'd1 : hcnt + 13'd1;
 				if (px_last) begin
-					hcnt    <= 13'd0;
-					rowp    <= px_first ? 12'd2 : rowp + 12'd1;
-					lastrow <= nextlast;
 					if (!len_ok && BUG != 16) begin      // wrong line length
 						s_abort <= 1'b1;
 						cap     <= 1'b0;

@@ -56,30 +56,34 @@ class Src:
     nframe = 0
 
     async def frame(self, w, h, period=20, mode=None, hdmi=1, data=None, lines=None, widths=None,
-                    hblank=4, early_vsync_at=None):
-        """vsync, then `lines` (default h) lines of `w` pixels; mode defaults to (w, h)."""
+                    hblank=4, early_vsync_at=None, tight=False):
+        """vsync, then `lines` (default h) lines of `w` pixels; mode defaults to (w, h).
+        tight: vsync rises with the first pixel (vsync and DE in the same tap word, one
+        clock), the corner where the frame decision sees vsync's updates at once."""
         dut = self.dut
         self.nframe += 1
         dut.mode.value = mode if mode is not None else mode_word(w, h)
-        for _ in range(period - 7):                      # the PTS ticks one by one
+        for _ in range(period if tight else period - 7):  # the PTS ticks one by one
             self.pts = (self.pts + 1) & ((1 << 33) - 1)
             dut.pts.value = self.pts
             await RisingEdge(self.clk)
         base = hdmi << 24
-        dut.tap.value = base | (1 << 25)                 # vsync (v_pol = 1: active high)
-        await ClockCycles(self.clk, 3)
-        dut.tap.value = base
-        for _ in range(7):                               # the PTS moves on before the first pixel
-            self.pts = (self.pts + 1) & ((1 << 33) - 1)
-            dut.pts.value = self.pts
-            await RisingEdge(self.clk)
+        if not tight:
+            dut.tap.value = base | (1 << 25)             # vsync (v_pol = 1: active high)
+            await ClockCycles(self.clk, 3)
+            dut.tap.value = base
+            for _ in range(7):                           # the PTS moves on before the first pixel
+                self.pts = (self.pts + 1) & ((1 << 33) - 1)
+                dut.pts.value = self.pts
+                await RisingEdge(self.clk)
         self.first_pts = self.pts
         n = h if lines is None else lines
         for r in range(n):
             lw = widths.get(r, w) if widths else w
             for x in range(lw):
                 d = int(data[r, x]) if data is not None else ((r << 12) | x)
-                dut.tap.value = base | (1 << 27) | d
+                vs = (1 << 25) if tight and r == 0 and x == 0 else 0
+                dut.tap.value = base | (1 << 27) | vs | d
                 await RisingEdge(self.clk)
                 if early_vsync_at == (r, x):
                     dut.tap.value = base
@@ -139,6 +143,20 @@ async def rate_rule(dut):
     await captured(src, 2, period=1500)
     got = await captured(src, 8, period=1500)
     assert got in ([1, 3, 5, 7], [2, 4, 6, 8]), got
+
+
+@cocotb.test()
+async def rate_rule_tight(dut):
+    """Rate rule with vsync rising together with the first pixel: after a run of 60 fps
+    frames (every second one taken, so the drop phase varies with the run length), the
+    first 30 fps frame is taken: the decision uses the period measured at this vsync."""
+    src = await init(dut, cfg_every=0)
+    await captured(src, 3, period=3000, tight=True)
+    for n in (3, 4, 5, 6):
+        got = await captured(src, n, period=1500, tight=True)
+        assert len(got) in (n // 2, (n + 1) // 2), (n, got)
+        got = await captured(src, 1, period=3000, tight=True)
+        assert got == [1], (n, got)
 
 
 @cocotb.test()
