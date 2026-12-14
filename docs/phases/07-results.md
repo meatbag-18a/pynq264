@@ -1949,3 +1949,35 @@ wirelength 2.23M), SA 272 s; the user stopped the run before any router iteratio
   148.5 routed.
 
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
+
+### Area pass (agent C), 2026-12-13
+
+Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
+cells: `build/areafix/attr.py`): s1_intra 3,558, s2_ipred 3,433, p_refwin 2,862, s1_sad64 2,825
+(two instances), h264_cavlc 2,365, s2_inv 1,751, rx_lane_align 1,560, h264_packer 1,412, mbwriter
+1,361. LUT-RAM 2,035 positions. Measured with block synth (`build/areafix/blk.sh`, synth_xilinx
+-abc9 as `area.sh`); depth per register group in LUT levels / cells (`build/areafix/lvl.py`) and
+B's `build/cavlcfix/wsta.py`.
+
+| commit | change | block delta | gates |
+|---|---|---|---|
+| 14d3c69 | cap_audio dfifo -> block RAM (`cap_fifo` `BRAM` parameter, default 0) | LUT-RAM positions 196 -> 108, LUT 801 -> 802, FF 1240 -> 1176, RAMB36 +1; LUT levels per group equal or lower (max 10 -> 9) | sim/capture 6/6; broken variant (read address ^ 1) fails cap_audio 7/8 |
+| 12c0b93 | s1_sad64 `SAD_DSP` (define, default off): subtractors in 16 DSP48E1 SIMD FOUR12 lanes (combinational), stage 2 in 4 DSP48E1 (A/B/C regs = d1/c1, PREG = q2), `rtl/h264/s1/s1_sad_dsp.v` | per instance LUT 1,427 -> 729, CARRY4 352 -> 136, FF 610 -> 146, DSP +20 (two instances: -1,396 LUT, -432 CARRY4, -928 FF, +40 DSP); default netlist unchanged | RTL with the cells_sim DSP48E1 model and the post-synthesis netlist vs HEAD's s1_sad64 (Verilator, ~1.03M results per seed + corners): 0 mismatches; wrong ALUMODE / ONE48 caught; cocotb p_me, intra with SAD_DSP pass; regress --ab 54/54 |
+| 5d4392e | h264_mbwriter topmem -> block RAM, read in S_REC into the RAM latch, t_ctx loaded in S_CTX as before | LUT-RAM positions 116 -> 4, LUT 1231 -> 1215, RAMB36 +1; d_rem -> prep_go cone 9 -> 10 LUT levels, modelled 2.47 -> 2.63 ns (mbx), module worst 3.36 -> 3.23 ns | regress --quick --profile new --ab (with SAD_DSP) 54/54 identical incl. cycles |
+
+SAD_DSP depth (LUT levels / cells): stage 1 2/8 -> 1/4 plus one combinational DSP hop; stage 2
+inside the DSP; stage 3 3/6 -> 3/7 (written as two kept row-pair sums under SAD_DSP: the plain
+8-operand sum mapped to 4 levels behind the DSP outputs). Toolchain: prjxray zynq7
+`segbits_dsp_l.db` has `USE_SIMD_FOUR12` and `USE_SIMD_FOUR12_TWO24`; the fork's `fasm.cc`
+(pin 4af8fe5, upstream d68cee19) writes both for FOUR12; OPMODE/ALUMODE are tied pins
+(`ZIS_*_INVERTED` vectors); there is no USE_MULT bit in the database. SIMD and ALUMODE 0011
+have not run on the board through this flow before: the host route and a board test decide.
+`area.sh` takes `CORE_DEFS=-DSAD_DSP` (977af69).
+
+Measured and dropped: rx_lane_align token counters counting to MIN_TOK (7 bits): LUT 457 -> 460..468
+per lane (FF -10); yosys already maps the 8-bit saturating counter cheaply. Not done, by the
+rules: p_mc mcb/mcr (the read register is the memory's read latch and feeds the pb_data mux),
+cap_audio pq_* (asynchronous reads feed the commit subtractors), s2_fifo FWFT FIFOs (need
+bypass muxes), p_me cb banks (§4.2), coefbuf f_* (< 48 positions, next to the §4.2 ir copies).
+A scan for FFs fed by a gating LUT on a shared control net (`build/areafix/gate_scan.py`) found
+only real data muxes: no two-clear waste left on enc_top's scale.
