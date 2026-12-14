@@ -3,7 +3,7 @@
 For the orchestrator (or any agent) that continues mode A without the
 context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 §13 and the auto-memory index; it does not repeat them. Facts are as of
-2026-12-13 ~17:45: check `git log`, `git status`, running processes and
+2026-12-13 ~19:15: check `git log`, `git status`, running processes and
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
@@ -78,39 +78,37 @@ board.
 
 ### 2.2 Place and route
 
-- **cp18 is running on the user's host** (started ~17:10): netlist
-  `build/mode_a_top_m4` (master 6db156f), package `build/handoff/cp18.tgz`
-  (`rtl/h264/eval/handoff/make_cp16.sh` with `TAG=cp18
-  NETLIST=build/mode_a_top_m4`). Jobs: placements PR and PR65 (capture
-  region on `b.` and `fe.`; PR65 adds `-o lut-density=0.65`), routers ER,
-  ER65 (box budget), AR (default), then the control PN / EN last. Patience
-  15, carry-trim, `--timing-allow-fail`. The user brings back
-  `results-cp18.tgz` (somewhere under `build/handoff/`: look with `ls -t`).
-  Expect placements of 2–4 h.
-- cp16 and cp17 were stopped before a placement finished; their result
-  tarballs hold nothing useful.
+- **cp19 is running on the user's host** (started ~18:35): netlist
+  `build/mode_a_top_m5` (master 5b32de4: everything through the EDID fix),
+  package `build/handoff/cp19.tgz` (`rtl/h264/eval/handoff/make_cp19.sh`).
+  The first attempt P0 → E0 (capture region on `b.` and `fe.`, beta 0.5,
+  patience 15, box-budget router) runs alone; then P1/E1
+  (`-o lut-density=0.65`), P2/E2 (beta 0.45), A0 (default router on P0),
+  4 at a time; the control PN / EN last. Carry-trim, `--timing-allow-fail`.
+  The user collects as soon as E0 ends and brings back `results-cp19.tgz`
+  (somewhere under `build/handoff/`: look with `ls -t`). Expect E0's
+  placement in ~1.5 h (cp18's identical one took 93 min) and routing after
+  it; **expect `clk_core` short of 71.67** (cp18's placement: 68.91 before
+  routing) until §6 item 3 lands.
+- cp18 (stopped after one placement; 07-results "cp18") is the first data
+  on the real top; cp16 and cp17 were stopped before a placement finished.
 - Best routed result so far: **cp15a E50** (the *draft* top, no front end,
   fork 95024cd): routed to 0 overused wires; `clk_core` 81.72 MHz (target
   71.67). Its capture clocks failed, partly because the old reload flow
   timed every clock at 100 MHz (fixed since).
 - Small test top for the capture side: `build/capfix/fe/cap_fe_top.v`
   (capture logic + `fe_video`, ports on LFSRs). Route recipe:
-  `build/fefix/route2.sh`, `build/fefix/syn2/script.ys`. Latest on master
-  6db156f, region on `b.` and `fe.`, seed 1: `clk_px` 152.56, `clk_sys`
-  123.47, FCLK0 114.86 MHz. Variance between routes is ±5–10 MHz on
-  `clk_sys` and FCLK0.
+  `build/edidfix/route.sh` (seed via `SEED`; netlist `build/edidfix/syn/`;
+  re-synthesise as `build/fefix/syn2/script.ys` does). Latest, master
+  b1329ab, region on `b.` and `fe.`: seed 1 `clk_px` 153.70 / `clk_sys`
+  143.23 / FCLK0 114.03; seed 2 130.51 / 142.09 / 100.68 MHz. Variance between
+  seeds is large on `clk_px` and FCLK0: judge changes on both seeds.
 
 ### 2.3 Running at hand-over
 
-- **EDID proxy agent** (Opus, started ~17:35): restructuring the main state
-  machine of `rtl/hdmi/edid_proxy.v` for `clk_sys` (target ≥ ~131 MHz
-  routed on the test top, two seeds), targeted bench `sim/hdmi/run.py
-  edid_proxy`, then full HDMI and capture suites in the background. It
-  commits on master and reports with before/after clocks. If it is gone
-  when you start, check `git log -- rtl/hdmi/edid_proxy.v` and
-  `build/edidfix/`; relaunch from that state if needed (its brief is the
-  "EDID proxy" item of §6).
-- The 5-minute status timer of the previous session dies with it.
+- Nothing. No sub-agents, no jobs on the VM. The EDID proxy work is done
+  (b1329ab). The two next RTL items (§6 items 2 and 3) are not started: the
+  user leaves them to the next orchestrator.
 
 ### 2.4 Tools on the VM and for the host
 
@@ -205,10 +203,14 @@ that produces the same sequence:
   (`build/hdmi/lane_align_eq`, seeds 1–8).
 - `edid_proxy`: the "fits" compares are constant compares; the
   standard-timing threshold and two `b1s` tests are registered in an
-  existing wait clock (0b166b8, a66e016); the main state machine is being
-  restructured now (§2.3).
+  existing wait clock (0b166b8, a66e016); the main state machine is one-hot
+  (below).
 - `fe_frame`: the frame decision is `ok_r && csc_ready`, `ok_r` registered
   one clock before the first pixel (c04eb81).
+- `edid_proxy`: the main state machine `mst` is **one-hot** (24 bits,
+  b1329ab). yosys does not recode a state register that has an init value,
+  so a binary `mst` costs 4–5 LUT levels on every state test (`clk_sys`
+  101–123 → 142–143 MHz). Keep it one-hot.
 - Audio/island decoder: one extra tap pipeline stage (1466527).
 
 **Carry-chain cuts (area, timing-neutral or better):** `s1_sad64` pair sums
