@@ -1,7 +1,9 @@
 // pts90k + pts_sync: two counters (from 0 and from just below the 33-bit
 // wrap), each crossed into a fast (148.5 MHz) and a slow (15 MHz) pixel
 // clock. Checkers count CDC violations; the test reads them at the end.
-module pts_tb (
+module pts_tb #(
+	parameter integer BUG = 0       // pts_sync broken variant
+) (
 	input  wire        clk_sys,
 	input  wire        clk_a,          // ~148.5 MHz
 	input  wire        clk_b,          // ~15 MHz
@@ -18,10 +20,10 @@ module pts_tb (
 	wire        t0, t1;
 	pts90k #(.INIT(33'd0))     c0 (.clk(clk_sys), .pts(pts0), .pts_gray(g0), .tick(t0));
 	pts90k #(.INIT(NEAR_WRAP)) c1 (.clk(clk_sys), .pts(pts1), .pts_gray(g1), .tick(t1));
-	pts_sync sa0 (.clk(clk_a), .gray(g0), .pts(pa0));
-	pts_sync sb0 (.clk(clk_b), .gray(g0), .pts(pb0));
-	pts_sync sa1 (.clk(clk_a), .gray(g1), .pts(pa1));
-	pts_sync sb1 (.clk(clk_b), .gray(g1), .pts(pb1));
+	pts_sync #(.BUG(BUG)) sa0 (.clk(clk_a), .gray(g0), .pts(pa0));
+	pts_sync #(.BUG(BUG)) sb0 (.clk(clk_b), .gray(g0), .pts(pb0));
+	pts_sync #(.BUG(BUG)) sa1 (.clk(clk_a), .gray(g1), .pts(pa1));
+	pts_sync #(.BUG(BUG)) sb1 (.clk(clk_b), .gray(g1), .pts(pb1));
 
 	function integer pop33(input [32:0] x);
 		integer k;

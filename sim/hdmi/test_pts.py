@@ -35,8 +35,8 @@ async def pts_rate_and_cdc(dut):
     assert v(dut.wraps) == 1
     assert v(dut.err_gray) == 0, f"Gray register changed >1 bit {v(dut.err_gray)} times"
     assert v(dut.err_a) == 0 and v(dut.err_b) == 0, (v(dut.err_a), v(dut.err_b))
-    # lag: 2 sync flops + Gray->binary register = 3 destination clocks (+1 for sampling phase)
-    assert v(dut.lag_a) <= 4 and v(dut.lag_b) <= 4, (v(dut.lag_a), v(dut.lag_b))
+    # lag: 2 sync flops + two Gray->binary registers = 4 destination clocks (+1 for sampling phase)
+    assert v(dut.lag_a) <= 5 and v(dut.lag_b) <= 5, (v(dut.lag_a), v(dut.lag_b))
     dut._log.info("CDC: no violations; longest lag %d clocks at 148.5 MHz, %d at 15 MHz", v(dut.lag_a), v(dut.lag_b))
 
 
