@@ -181,8 +181,14 @@ module hdmi_rx_board #(
 	reg [3:0] btn_rx_d = 0, btn_sys_d = 0;
 	always @(posedge rx1) btn_rx_d <= btn_rx;
 	always @(posedge sysclk) btn_sys_d <= btn_sys;
-	wire rescan = (btn_rx[0] & ~btn_rx_d[0]) | (jupd_rx & jctrl[0]);
-	wire clr    = (btn_rx[1] & ~btn_rx_d[1]) | (jupd_rx & jctrl[1]);
+	// rescan / clr pulses registered once (timing: the button edge went straight into the three
+	// lane aligners' and the counters' enables; cp19 P0). One rx1 clock later on a button or
+	// JTAG event; nothing else changes.
+	reg rescan = 1'b0, clr = 1'b0;
+	always @(posedge rx1) begin
+		rescan <= (btn_rx[0] & ~btn_rx_d[0]) | (jupd_rx & jctrl[0]);
+		clr    <= (btn_rx[1] & ~btn_rx_d[1]) | (jupd_rx & jctrl[1]);
+	end
 	wire hpd_kick = (btn_sys[2] & ~btn_sys_d[2]) | (jupd_sys & jctrl[2]);
 	wire edid_rescan = jupd_sys & jctrl[3];
 
