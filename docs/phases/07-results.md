@@ -2054,3 +2054,15 @@ identical streams, reconstructions and FRAME lines including cycles
 
 Future host experiment, not done: the SAD pair adders and stage 3 stay in fabric; a DSP version
 of stage 3 needs 8 operands per group (4 q + 4 borrow bits) and a lane adds 3 at most.
+
+**cp19 P0 start registers** (m5 netlist, by cell src and Q net; all clk_px, although the
+place_metrics header names clk_core): `slice$270007` (57 of 200) = fe_video `vrst` (fe_video.v
+78–87) -> fe_pack sof/hdr_w -> l_push/c_push -> fe_afifo wr -> FIFO BRAM WE, plus fe_pack
+registers; `slice$331856` (13) = fe_csc `ld_q` (CE of o/k, 258 FF, with the `ld_nq < 3` select);
+`slice$332262` (8) = pts_sync `s2/b[32]` (Gray decode, agent A); `slice$324883` (7) = hdmi_rx_board
+`btn_rx_d[0]` -> `rescan` -> rx_lane_align S_LOCK. None is touched by skid2, SAD_DSP or mbwriter.
+Proposed (not done): a fe_pack-local video-reset copy; registered ld_o/ld_k strobes in fe_csc;
+`rescan`/`clr` registered once in hdmi_rx_board. s2_ipred R: BRAM not recommended (9 read
+ports, 8 at constant addresses; the variable one is the P0 picker's, which cannot read a clock
+ahead); instead, constant-address words in flip-flops, the variable port as one SDP LUT-RAM
+(est. -150..-170 positions, +256 FF).
