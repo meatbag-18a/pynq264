@@ -23,6 +23,8 @@
 #                                    instead of the draft; FE_STANDIN / STATUS_GP0 do not apply; default
 #                                    OUT=build/mode_a_top. Default TOP=mode_a_draft_top
 #   FE_ROOT=<dir>                    rtl/fe from <dir>/rtl/fe (default: the working tree)
+#   CORE_DEFS="-DSAD_DSP"            defines for rtl/h264 (SAD_DSP: s1_sad64's DSP48E1 variant); recorded
+#                                    in synth.rev. Default none
 # Needs `source pynq/env.sh` and build/chipdb/chipdb-xc7z020clg400-1.bin (rtl/h264/eval/pnr.sh).
 # Everything runs under nice -n 19; one nextpnr at a time; each heavy step waits for 1.5 GB of
 # MemAvailable (yosys peaks at ~1.3 GB, nextpnr pack ~1 GB, lut_sites.py ~1.5 GB).
@@ -58,6 +60,7 @@ if [[ ${STAGE:-all} != pack ]]; then
 		p/p_mvpred.v p/p_me.v p/p_coarse.v p/p_pdec.v p/p_mc.v p/p_s1.v p/p_refwin.v p/p_recwr.v \
 		h264_coefbuf.v h264_slicehdr.v h264_mbwriter.v h264_coef_feed.v h264_cavlc.v \
 		h264_pack_arb.v h264_packer.v h264_core.v; do HF="$HF $H/$f"; done
+	[[ -f $H/s1/s1_sad_dsp.v ]] && HF="$HF $H/s1/s1_sad_dsp.v"	# (revisions before SAD_DSP lack it)
 	CF=""
 	for f in rtl/hdmi/*.v rtl/hdmi/xil/*.v rtl/ps7/*.v rtl/hdmi/top/hdmi_rx_board.v; do CF="$CF $R/$f"; done
 	cp rtl/hdmi/*.hex "$B/"	# $readmemh paths are relative to yosys' cwd
@@ -76,7 +79,7 @@ if [[ ${STAGE:-all} != pack ]]; then
 	fi
 	cat >"$B/synth.ys" <<EOT
 read_verilog -sv -I$R/rtl/hdmi $CF
-read_verilog -I$H $HF
+read_verilog ${CORE_DEFS:-} -I$H $HF
 read_verilog -sv -I$FER/rtl/fe $TF
 $HIER
 delete t:\$assert
@@ -85,7 +88,7 @@ check
 tee -o synth.stat stat
 write_json top.json
 EOT
-	echo "$TOP, rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG" >"$B/synth.rev"
+	echo "$TOP, rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG, CORE_DEFS='${CORE_DEFS:-}'" >"$B/synth.rev"
 	wait_mem
 	t0=$(date +%s)
 	(cd "$B" && nice -n 19 yosys -q -l synth.log -s synth.ys)
