@@ -27,8 +27,8 @@ in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 - The "stale audio sample" was a **bench bug** (a02547e): the tests located the tone phase with
   `TONE.index()`, which picks the rising half; a stream starting on the falling half failed (~half of all
   lock timings). `tone_phase()` fixes it; audio_e2e passes 2/2 in order on dcb9852 too. No RTL issue.
-- Open: (1) —; (2) DSP48E1 SIMD / accumulate has never run on the board; (3) background full suites on bb30642
-  (sim/hdmi, sim/fe, sim/capture) still to run when the VM is quiet; (4) DSP survey #1 (s2_inv
+- Open: (1) —; (2) DSP48E1 SIMD / accumulate has never run on the board; (3) overnight full suites on bb30642 + a02547e all
+  PASS (a5a82f9: sim/hdmi 37/37, sim/fe 11/11 + 28 variants, sim/capture 28/28, lane_align_eq 8/8); (4) DSP survey #1 (s2_inv
   butterflies) held: it would not help congestion.
 - Rules added tonight (memory `feedback-area-vs-timing`): no logic-depth regression in timing fixes,
   judged per endpoint with `rtl/h264/eval/fanout/wsta.py` (block ltp moves ±2 under abc9); area work:
