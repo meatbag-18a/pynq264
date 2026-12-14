@@ -463,12 +463,25 @@ module s1_intra #(
         for (k4 = 0; k4 < 16; k4 = k4 + 1)
             prw[8*k4 +: 8] = clip5({pacc[k4][15], pacc[k4]});
     end
+`ifdef PACC_DSP
+    // `PACC_DSP` (define; default off = the fabric accumulators below): the
+    // 16 lanes in 8 DSP48E1 (TWO24 accumulate, P = pacc), s1_pacc below
+    wire [255:0] pacc_q;
+    s1_pacc u_pacc (
+        .clk(clk), .ps_r(ps_r), .ps_b(ps_b), .ps_j(ps_j), .ps_c(ps_c), .ps_jn(ps_jn),
+        .pop0(pop[0]), .pop1(pop[1]), .pacc_q(pacc_q));
+    always @*
+        for (k4 = 0; k4 < 16; k4 = k4 + 1)
+            pacc[k4] = pacc_q[16*k4 +: 16];
+    always @(posedge clk) begin
+`else
     always @(posedge clk) begin
         for (k4 = 0; k4 < 16; k4 = k4 + 1)
             if (ps_r)
                 pacc[k4] <= 16'sd0;
             else if (ps_b || ps_c || (ps_j && k4[ps_jn]))
                 pacc[k4] <= pacc[k4] + pop[k4 / 8];
+`endif
         if (ps_c)
             case (prow)
                 2'd0: pl[127:0] <= prw;
@@ -769,4 +782,79 @@ module s1_intra #(
         .data({mb_x, mb_y, mb_i16, mb_i4modes, mb_i16mode, mb_cmode, mb_qp}), .error(), .n_err(e_mb), .n_xfer());
     wire [31:0] sim_n_err = e_frm + e_sp + e_mb;
 `endif
+endmodule
+
+// s1_pacc: s1_intra's 16 plane-lane accumulators in DSP48E1 (`PACC_DSP`), cycle for
+// cycle the fabric version in s1_intra:
+//   ps_r:                          pacc <= 0           (RSTP: priority over CEP and the add)
+//   ps_b || ps_c || ps_j && k[jn]: pacc <= pacc + pop  (lanes 0..7: pop0, 8..15: pop1)
+//   else                           pacc <= pacc
+// DSP d (TWO24, 24-bit lanes, the 16-bit operand sign-extended) holds lane d (low,
+// pop0) and lane d + 8 (high, pop1). Their enables differ only in a j step with
+// jn = 3 (bit 3 of the lane index), where lane d + 8 adds and lane d must not: the
+// DSP's CEP is the OR of the two, and lane d adds 0 in that step (one shared gate on
+// pop0, not one per lane). A lane's low 16 bits are pacc modulo 2^16.
+// Bench self-test: `S1_BROKEN_PACC` drops the zero gate on pop0 (lanes 0..7 add in
+// a jn = 3 step).
+module s1_pacc (
+    input              clk,
+    input              ps_r, ps_b, ps_j, ps_c,
+    input       [1:0]  ps_jn,
+    input       [15:0] pop0, pop1,
+    output     [255:0] pacc_q
+);
+    wire        j3 = ps_j && ps_jn == 2'd3 && !ps_b && !ps_c;     // lanes 0..7 hold, 8..15 add
+`ifdef S1_BROKEN_PACC
+    wire [15:0] op0 = pop0;
+`else
+    wire [15:0] op0 = j3 ? 16'd0 : pop0;
+`endif
+    genvar d;
+    generate
+        for (d = 0; d < 8; d = d + 1) begin : g_dsp
+            localparam [3:0] K = d;     // K[3] = 0
+            wire        cep = ps_b || ps_c || (ps_j && (ps_jn == 2'd3 || K[ps_jn]));
+            wire [47:0] p;
+            s1_pacc_dsp u_dsp (
+                .clk(clk), .rstp(ps_r), .cep(cep),
+                .ab({{8{pop1[15]}}, pop1, {8{op0[15]}}, op0}), .p(p));
+            assign pacc_q[16*d +: 16] = p[15:0];
+            assign pacc_q[16*(d + 8) +: 16] = p[39:24];
+        end
+    endgenerate
+endmodule
+
+// s1_pacc_dsp: thin wrapper of one DSP48E1 as two independent 24-bit accumulators
+// (USE_SIMD TWO24, no multiplier): P <= RSTP ? 0 : CEP ? P + A:B : P, lane k at
+// [24k +: 24], no carry between lanes. OPMODE Z = P, Y = 0, X = A:B; ALUMODE 0000.
+// Only P is registered (PREG = 1), A/B combinational; RSTP the synchronous clear
+// (DSP48E1: RSTP has priority over CEP).
+module s1_pacc_dsp (
+    input         clk,
+    input         rstp,
+    input         cep,
+    input  [47:0] ab,
+    output [47:0] p
+);
+    DSP48E1 #(
+        .USE_SIMD("TWO24"), .USE_MULT("NONE"), .USE_DPORT("FALSE"),
+        .AREG(0), .ACASCREG(0), .BREG(0), .BCASCREG(0), .CREG(0), .PREG(1),
+        .MREG(0), .ADREG(0), .DREG(0),
+        .OPMODEREG(0), .ALUMODEREG(0), .INMODEREG(0), .CARRYINREG(0), .CARRYINSELREG(0),
+        .A_INPUT("DIRECT"), .B_INPUT("DIRECT"), .USE_PATTERN_DETECT("NO_PATDET")
+    ) u_dsp (
+        .CLK(clk),
+        .A(ab[47:18]), .B(ab[17:0]), .C(48'd0), .D(25'd0),
+        .OPMODE(7'b0100011),                    // Z = P, Y = 0, X = A:B
+        .ALUMODE(4'b0000),
+        .INMODE(5'b00000), .CARRYIN(1'b0), .CARRYINSEL(3'b000),
+        .CEA1(1'b0), .CEA2(1'b0), .CEB1(1'b0), .CEB2(1'b0), .CEC(1'b0), .CEP(cep),
+        .CEM(1'b0), .CEAD(1'b0), .CED(1'b0), .CEALUMODE(1'b0), .CECTRL(1'b0),
+        .CECARRYIN(1'b0), .CEINMODE(1'b0),
+        .RSTA(1'b0), .RSTB(1'b0), .RSTC(1'b0), .RSTM(1'b0), .RSTP(rstp), .RSTD(1'b0),
+        .RSTCTRL(1'b0), .RSTALLCARRYIN(1'b0), .RSTALUMODE(1'b0), .RSTINMODE(1'b0),
+        .ACIN(30'd0), .BCIN(18'd0), .PCIN(48'd0), .CARRYCASCIN(1'b0), .MULTSIGNIN(1'b0),
+        .P(p), .PCOUT(), .ACOUT(), .BCOUT(), .CARRYOUT(), .CARRYCASCOUT(), .MULTSIGNOUT(),
+        .OVERFLOW(), .UNDERFLOW(), .PATTERNDETECT(), .PATTERNBDETECT()
+    );
 endmodule
