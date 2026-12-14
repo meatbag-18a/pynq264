@@ -105,10 +105,19 @@ module fe_frame #(
 	wire        rgb_lim = a_q == 2'd1 || (a_q != 2'd2 && a_vic >= 8'd2 && BUG != 18);
 	wire        is601 = a_c == 2'd1 || (a_c == 2'd3 && (a_ec == 3'd0 || a_ec == 3'd2 || a_ec == 3'd3)) ||
 	                    (a_c == 2'd0 && sd);
-	wire [4:0]  fmt = {cfg_full, f_422, f_type};
+	reg         full_r = 1'b0;              // cfg_full, registered
+	wire [4:0]  fmt = {full_r, f_422, f_type};
+	// The frame decision `ok` is registered (ok_r, one clock before the first pixel). So
+	// that it is the same decision as at the first pixel, the registers it is made from
+	// (and sel_req) hold their value in the clock before the first pixel (pend): at the
+	// first pixel they equal what ok_r saw. csc_sel can change then only if a reload
+	// starts, which makes csc_ready low; csc_ready itself is used directly.
+	reg         first = 1'b0;         // waiting for the frame's first pixel
+	wire        pend = (first || vs_rise) && de_i;   // the next clock has the first pixel
 	always @(posedge clk) begin
 		sd <= v_active <= 12'd576;
-		if (!a_on) begin
+		if (pend) begin
+		end else if (!a_on) begin
 			f_type <= 3'd0; f_422 <= 1'b0; f_unsup <= 1'b0;
 		end else if (a_y == 3'd0) begin
 			f_type <= {2'd0, rgb_lim}; f_422 <= 1'b0; f_unsup <= 1'b0;
@@ -119,9 +128,12 @@ module fe_frame #(
 			f_422  <= a_y == 3'd1;
 			f_unsup <= 1'b0;
 		end
-		m_ok   <= !interlaced && h_active != 0 && h_active <= MAX_W && v_active != 0 && v_active <= MAX_H;
-		m_same <= mode == mode_prev;
-		f_same <= fmt == fmt_prev;
+		if (!pend) begin
+			full_r <= cfg_full;
+			m_ok   <= !interlaced && h_active != 0 && h_active <= MAX_W && v_active != 0 && v_active <= MAX_H;
+			m_same <= mode == mode_prev;
+			f_same <= fmt == fmt_prev;
+		end
 		pts0_d <= pts[0];
 		if (vs_rise) begin
 			halve <= pcnt < HALVE_BELOW;
@@ -135,7 +147,6 @@ module fe_frame #(
 		v2   <= v_active == 12'd2;
 	end
 
-	reg         first = 1'b0;         // waiting for the frame's first pixel
 	reg         cap = 1'b0;           // capturing
 	reg         disc = 1'b1;
 	reg         phase = 1'b1;
@@ -143,9 +154,12 @@ module fe_frame #(
 	reg  [12:0] hcnt = 13'd0, hl_m1 = 13'd0;    // index of the pixel, last index of a line
 	reg  [11:0] rowp = 12'd1, vl_m1 = 12'd0;    // index of the next row, last row index
 	reg         lastrow = 1'b0;                 // the current row is the last
-	assign sel_req = {f_type, cfg_full};
+	assign sel_req = {f_type, full_r};
 	assign hold    = cap;
-	wire        ok   = m_ok && m_same && f_same && !f_unsup && csc_ready && csc_sel == sel_req;
+	reg         ok_r = 1'b0;
+	always @(posedge clk)
+		ok_r <= m_ok && m_same && f_same && !f_unsup && csc_sel == sel_req;
+	wire        ok   = ok_r && csc_ready;
 	wire        take = cfg_every || !halve || phase || BUG == 15;
 	wire        go   = ok && take;
 	wire        px_first = de_d && first;
