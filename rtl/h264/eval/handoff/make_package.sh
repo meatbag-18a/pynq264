@@ -31,6 +31,8 @@
 #      STALL_MIN: this package's default for run.sh's STALL_MIN (minutes without log output
 #      while packing/placing before a job is killed; run.sh's own default is 25).
 #      PARALLEL: this package's cap on concurrent jobs (placements and routers together).
+#      GROUP_PARALLEL: lines "<group> <cap>": while jobs of the lowest unfinished group remain,
+#      its cap applies instead of PARALLEL (e.g. "0 1": a first attempt that runs alone).
 #      Variants file: stop rule stopN stops after iteration N; an optional 6th column
 #      gives the expected overused wires after iteration 1 (run.log prints PASS/DIFFERS);
 #      an optional 7th column names the shipped placement the variant routes (default P);
@@ -66,6 +68,7 @@ cp "${VARIANTS_FILE:-$H/ROUTE_VARIANTS.template}" "$P/ROUTE_VARIANTS"
 [[ -n ${GATES:-} ]] && cp "$GATES" "$P/GATES"
 [[ -n ${STALL_MIN:-} ]] && echo "$STALL_MIN" > "$P/STALL_MIN"
 [[ -n ${PARALLEL:-} ]] && echo "$PARALLEL" > "$P/PARALLEL"   # cap on concurrent jobs
+[[ -n ${GROUP_PARALLEL:-} ]] && printf '%s\n' "$GROUP_PARALLEL" > "$P/GROUP_PARALLEL"   # per-group caps, "<group> <cap>" per line
 [[ -n ${ROUTE_ARGS:-} ]] && echo "$ROUTE_ARGS" > "$P/ROUTE_ARGS"   # extra args on every variant (e.g. -o carry-trim=on)   # --freq for designs with several XDC clocks
 { echo "tag $TAG, made $(date -Is) from $(git rev-parse --short HEAD)"; echo "netlist $JSON"; echo "binary $BIN"
   echo "placer: $(cat "$P/PLACER_ARGS")"; echo "every variant: $(cat "$P/ROUTE_ARGS" 2>/dev/null)"; [[ -f $P/FREQ ]] && echo "--freq $(cat "$P/FREQ")"; [[ -f $P/STALL_MIN ]] && echo "STALL_MIN default $(cat "$P/STALL_MIN") min"; [[ -f $P/GATES ]] && { echo "post-placement gates (MHz):"; cat "$P/GATES"; }; [[ -n ${PLACED:-} ]] && echo "placement shipped (FLOW=reload, SKIP_PLACE=1): $PLACED${PLACED_NOTE:+ ($PLACED_NOTE)}"

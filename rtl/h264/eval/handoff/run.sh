@@ -246,7 +246,15 @@ controller() {
 		# column) has ended, and never before a queued job of a lower group (8th column, default 1;
 		# e.g. a control placement in group 2 starts only after every group-1 job has started).
 		# PARALLEL (environment or the package's PARALLEL file) caps all jobs, waiting ones included.
-		while (( ${#active[@]} < par && ${#queue[@]} > 0 )); do
+		# GROUP_PARALLEL (package file, lines "<group> <cap>"): while a job of the lowest group still
+		# queued or running has its own cap, that cap replaces PARALLEL (e.g. "0 1": the first
+		# attempt runs alone until it has finished, then the rest PARALLEL at a time).
+		local pcap=$par ga gq=999999
+		for v in "${active[@]}" "${queue[@]}"; do [[ -z $v || $v == P ]] && continue; ga=$(grep -P "^$v\t" ROUTE_VARIANTS | cut -s -f8); ga=${ga:-1}; [[ $ga == - ]] && ga=1; (( ga < gq )) && gq=$ga; done
+		if [[ -f GROUP_PARALLEL ]] && (( gq < 999999 )); then
+			local c; c=$(awk -v g="$gq" '$1 == g {print $2}' GROUP_PARALLEL); [[ -n $c ]] && pcap=$c
+		fi
+		while (( ${#active[@]} < pcap && ${#queue[@]} > 0 )); do
 			local i pick=-1 g gmin=999999
 			for v in "${queue[@]}"; do g=$(grep -P "^$v\t" ROUTE_VARIANTS | cut -s -f8); g=${g:-1}; [[ $g == - ]] && g=1; (( g < gmin )) && gmin=$g; done
 			for i in "${!queue[@]}"; do
