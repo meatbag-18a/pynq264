@@ -1986,6 +1986,23 @@ The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-pla
   this run for both (62.9 recorded in `docs/todo-me-combined.md`), against 71.67.
 - **Not yet known:** the placed and routed effect (next host package).
 
+### cp19: first attempt P0 → E0, partial (host, 2026-12-13)
+
+Netlist `build/mode_a_top_m5` (master 5b32de4, before the evening's timing fixes); region `b.` + `fe.` at
+x 128–183, `--freq 100`. Collected after router iteration 2 of E0 (`results-cp19.tgz`).
+- P0 placement: 7,727 s (HeAP 7,497 s), peak 1.1 GB; 37,124 of 53,200 LUT positions (69.8 %); the
+  rectangle holds 9,712 of 13,600 positions (`b.` 5,870, `fe.` 1,226).
+- After placement: `clk_core` **60.42 MHz** (cp18: 68.91; gate 86), `clk_px` 152.79 (gate 155),
+  `clk_sys` 178.86, `aclk` 99.40, `tclk_g` 667.
+- `clk_core`: 101 of the 200 worst paths start in `enc.core.u_cavlc` (the run FIFO `rf_m` LUT-RAM →
+  clock enables of earlier stages: the S ready chain, cut by 7b55444 in cp20); worst 18.19 ns with
+  427 tiles of wire, 11.8 ns routing, longest hop 167 tiles (fanout 272). 57 more start at one
+  anonymous register (not yet identified), 6 in `fe.ds.lb`, 3 in `ps.cap.pq_end`.
+- `aclk` 99.40 after placement is only 9 % above the new 90.91 MHz target; routing has cost 9–16 %
+  elsewhere, so watch FCLK0 in cp20 (83.33 MHz, IO PLL / 12, is the next step down).
+- E0 (box-budget router): overused wires 89,787 → 58,587 at iteration 2 (CP14 V5 on the draft:
+  86,849 → 38,259); overuse is 25 % PINFEED + 25 % LUTINPUT, hottest in the core's half.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
