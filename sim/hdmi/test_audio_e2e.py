@@ -17,7 +17,7 @@ from cocotb.triggers import RisingEdge, ClockCycles, Timer
 from cocotb.utils import get_sim_time
 
 from clocks import run_clocks, PIX_PS
-from test_island_e2e import TONE, CS_BITS, AVI, AIF
+from test_island_e2e import TONE, CS_BITS, AVI, AIF, tone_phase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sw/jtag"))
 import audcap  # noqa: E402
@@ -123,7 +123,7 @@ async def audio_capture_over_jtag(dut):
     assert blocks[0]["seq"] is not None, "capture does not start at a block header"
     samples = [s for b in blocks for s in b["samples"]]
     # samples: consecutive tone values, L = R, IEC 60958 flags by frame number
-    i0 = TONE.index(samples[0][0])
+    i0 = tone_phase([s[0] for s in samples])
     b_idx = [k for k, s in enumerate(samples) if s[2] & 1]
     assert b_idx, "no B flag in the capture"
     for k, (l, r, fl) in enumerate(samples):
@@ -271,7 +271,7 @@ async def mode_change_recovers_audio(dut):
         assert disc, "no discontinuity-flagged header after the reset"
         post = [s for b in blocks[disc[-1]:] for s in b["samples"]]
         assert len(post) >= 16, len(post)
-        i0 = TONE.index(post[0][0])
+        i0 = tone_phase([s[0] for s in post])
         for n, (l, r, fl) in enumerate(post):
             assert l == r == TONE[(i0 + n) % 48], f"change {k}: sample {n} after the reset"
         assert all(b["dropped"] == 0 for b in blocks)

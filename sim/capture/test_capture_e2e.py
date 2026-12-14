@@ -13,7 +13,7 @@ from cocotb.triggers import RisingEdge, ClockCycles
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hdmi"))
 from clocks import run_clocks, PIX_PS  # noqa: E402
-from test_island_e2e import TONE, CS_BITS  # noqa: E402
+from test_island_e2e import TONE, CS_BITS, tone_phase  # noqa: E402
 
 from axi_models import Gp0Master, HpSlave  # noqa: E402
 import capdrv as C  # noqa: E402
@@ -97,7 +97,7 @@ async def hdmi_audio_to_ring(dut):
         for w in e["words"][1:]:
             samples.append((w & 0xFFFFFF, (w >> 24) & 0xFFFFFF, (w >> 48) & 0x7FF))
         pos += e["len"] - 1
-    i0 = TONE.index(samples[0][0])
+    i0 = tone_phase([s[0] for s in samples])
     b_idx = [k for k, s in enumerate(samples) if s[2] & 1]
     for k, (l, r, fl) in enumerate(samples):
         exp = TONE[(i0 + k) % 48]

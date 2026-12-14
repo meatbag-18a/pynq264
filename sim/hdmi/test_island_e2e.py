@@ -15,6 +15,19 @@ from clocks import run_clocks
 ROOT = Path(__file__).resolve().parents[2]
 TONE = [int(ln.split("//")[0], 16) for ln in (ROOT / "rtl/hdmi/tone_1k.hex").read_text().splitlines()
         if ln.split("//")[0].strip()]
+
+
+def tone_phase(vals):
+    """Index into TONE of vals[0], taken from the run of values that follows: a sine value
+    occurs twice per period (TONE[k] == TONE[24 - k]), so TONE.index() alone gives the
+    rising-half index also for a falling-half start."""
+    cand = [i for i, t in enumerate(TONE) if t == vals[0]]
+    for i in cand:
+        if all(v == TONE[(i + k) % 48] for k, v in enumerate(vals[:4])):
+            return i
+    return cand[0] if cand else 0
+
+
 CS_BITS = {2, 25, 32, 33, 35}          # copy permitted, 48 kHz, 24-bit (hdmi_tx_core)
 
 
@@ -59,7 +72,7 @@ async def island_decode_e2e(dut):
         await RisingEdge(dut.clk_x1)
 
     # samples: consecutive tone values, L = R, flags per IEC 60958 frame number
-    i0 = TONE.index(samples[0][0])
+    i0 = tone_phase([s[0] for s in samples])
     first_b = b_idx[0]
     for k, (l, r, fl) in enumerate(samples):
         exp = TONE[(i0 + k) % 48]
