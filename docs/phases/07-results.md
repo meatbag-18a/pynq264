@@ -2081,6 +2081,21 @@ Netlist `build/areafix/cp21_dsp` (df10882), region 110, `--freq 90.91`, no densi
   capture logic spread and lengthens its paths in the real top (the test top, without the core,
   routed better with it).
 
+### cp23: P0 → E0 on bb30642, SAD_DSP + PACC_DSP (host, 2026-12-14), partial
+
+Netlist `build/areafix/cp23_dsp` (bb30642, 82 DSP, 33,648 LUT); P0: region `b.`/`fe.` from x 119,
+`-o lut-density=0.72`, `--freq 90.91`.
+- P0 placement 4,224 s; 35,339 LUT positions (66.4 %); the rectangle holds 10,479 of 13,600.
+- After placement: `clk_core` 84.03 (gate 86), **`clk_px` 187.44** (cp21 142.73: the capture fixes plus
+  the narrower region), `clk_sys` 172.12, `aclk` **95.45** (now the worst clock: 0.447 ns slack at
+  90.91; routing has cost 9–16 % elsewhere), `tclk_g` 457.
+- The density target did not even out the bins: the core still has many 80–100 % bins and the bottom
+  rows stay nearly empty (the target steers the spreader, not the legaliser).
+- E0 (box-budget router): overused wires 85,321 → 53,661 → 34,101 → 23,060 at iteration 4 (cp19–cp21
+  started at ~90k and never got past iteration 2); iterations take ~2 h each on the host.
+- If `aclk` routes below 90.91: FCLK0 is set by the pump at boot (`fdd2c12`), so 83.33 MHz (IO PLL / 12)
+  needs no new place and route, only `FCLK0_HZ` and the divider.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
