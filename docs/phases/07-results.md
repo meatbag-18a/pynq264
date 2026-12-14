@@ -2037,6 +2037,22 @@ x 128–183, `--freq 100`. Collected after router iteration 2 of E0 (`results-cp
 - E0 (box-budget router): overused wires 89,787 → 58,587 at iteration 2 (CP14 V5 on the draft:
   86,849 → 38,259); overuse is 25 % PINFEED + 25 % LUTINPUT, hottest in the core's half.
 
+### cp20: P0 → E0 on b554511 + SAD_DSP (host, 2026-12-13)
+
+Netlist `build/areafix/cp20_dsp` (b554511, `CORE_DEFS=-DSAD_DSP`), region `b.` + `fe.` at x 110–183,
+`--freq 90.91`. Only P0 → E0 ran; the bulk jobs and cp20b were stopped for cp21.
+- P0 placement: 3,403 s (HeAP 3,155 s; cp19 7,727 s), peak 1.4 GB; 35,434 of 53,200 LUT positions
+  (66.6 %); the rectangle holds 8,624 of 14,400 positions.
+- After placement: `clk_core` **83.06 MHz** (cp19 60.42; gate 86), `clk_px` **143.66** (gate 155),
+  `clk_sys` 169.09, `aclk` 106.04, `tclk_g` 578.
+- The 200 worst paths are capture-side (mostly `clk_px`): `fe.pack.lt`/`ccnt` 65, the parser's ACR
+  `cts_zero`/`ra` 28, `b.ep.px.rd` 19 (`clk_sys`, ~2 ns slack), `b.core.dsk.t2` 17, `fe.ds.lb` 16,
+  `b.btn_rx` 9 (cp21/cp22 fixes: 84b7d5c, 969544f, dcb9852, 8480785).
+- E0 (box-budget router): iteration 1 90,912 overused wires (cp19 89,787); iteration 2 had not ended
+  after 33 min and the job was stopped (23:35). SAD_DSP's −860 LUT / −432 CARRY4 did not lower the
+  router's starting congestion; the overuse sits in the core's 70–100 % bins (left and bottom), not in
+  the capture region. Next: the per-tile LUT density target in cp22 (`make_cp22.sh`).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
