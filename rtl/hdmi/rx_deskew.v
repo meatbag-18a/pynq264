@@ -50,8 +50,8 @@ module rx_deskew #(
 		e_r  <= e;
 		se_r <= se;
 	end
-	localparam M_IDLE = 0, M_WIN = 1, M_EVAL = 2, M_DIF = 3, M_CMP = 4;
-	reg [2:0]  mst;
+	localparam M_IDLE = 0, M_WIN = 1, M_EVAL = 2, M_CMP = 3;
+	reg [1:0]  mst;
 	reg [2:0]  wcnt;
 	reg [2:0]  seen;
 	reg [2:0]  t0, t1, t2;
@@ -70,6 +70,7 @@ module rx_deskew #(
 				wcnt <= 3'd1;
 				seen <= e_r;
 				t0 <= 0; t1 <= 0; t2 <= 0;
+				tmax <= 0;
 			end
 			M_WIN: begin
 				wcnt <= wcnt + 3'd1;
@@ -77,15 +78,12 @@ module rx_deskew #(
 				if (e_r[0] && !seen[0]) t0 <= wcnt;
 				if (e_r[1] && !seen[1]) t1 <= wcnt;
 				if (e_r[2] && !seen[2]) t2 <= wcnt;
+				if (|(e_r & ~seen)) tmax <= wcnt;    // wcnt rises: the last first transition is the max
 				if (wcnt == 3'd7)
 					mst <= M_EVAL;
 			end
-			M_EVAL: begin
-				all_seen <= &seen;
-				tmax <= (t0 > t1) ? ((t0 > t2) ? t0 : t2) : ((t1 > t2) ? t1 : t2);
-				mst  <= M_DIF;
-			end
-			M_DIF: begin     // the delays registered before the compare (timing)
+			M_EVAL: begin    // tmax tracked during the window, so the delays are registered here
+				all_seen <= &seen;    // and M_CMP compares registers (timing), in the same clocks as before
 				dnew <= BUG == 1 ? {tmax - t0, tmax - t1, tmax - t2} : {tmax - t2, tmax - t1, tmax - t0};
 				mst  <= M_CMP;
 			end
