@@ -26,7 +26,9 @@
 // clears the valid flags (they describe the stream since the last reset).
 //
 // BUG (bench self-test, sim/hdmi/run.py BENCH_PARAMS): 3 sb of subpacket 1 is
-// not loaded, 4 pbs of subpacket 0 is not loaded (one fanout copy wrong).
+// not loaded, 4 pbs of subpacket 0 is not loaded (one fanout copy wrong),
+// 5 the InfoFrame checksum takes one byte past the length (registered
+// length flag one step late).
 module hdmi_pkt_parse #(
 	parameter integer BUG = 0
 ) (
@@ -104,6 +106,9 @@ module hdmi_pkt_parse #(
 	reg  [223:0] pbs;                    // sb shifted one byte per step: pb = PB[step]
 	wire [7:0]  pb = pbs[7:0];
 	reg         st28;                    // high while step == 28 (registered decode)
+	reg         st3;                     // high while step == 3 (registered decode)
+	reg         inlen;                   // step <= iflen (registered one step ahead)
+	reg         if_st;                   // (iflen <= 27) && if_ok, registered while busy
 	wire [7:0]  sb6 = sp[55:48];
 	wire [23:0] sl = sp[23:0], sr = sp[47:24];
 	wire        perr_l = ^{sl, sb6[3:0]};
@@ -112,10 +117,13 @@ module hdmi_pkt_parse #(
 	wire        b_flag = hb2[4 + step[1:0]];
 	// subpackets holding PB0..PB[len] all have good ECC
 	wire        if_ok = (iflen <= 6) ? ok[0] : (iflen <= 13) ? &ok[1:0] : (iflen <= 20) ? &ok[2:0] : &ok;
-	// checksum verdict registered at step 27 from the sum including that step's
-	// byte, used at step 28 (timing: it gates the 248-bit InfoFrame copies)
-	wire [7:0]  sum_nx = sum + ((step <= iflen) ? pb : 8'd0);
-	reg         if_good;
+	// checksum: one byte per step 0..27 into sum (bytes past the length masked
+	// by the registered inlen); the verdict is taken at step 28 from the
+	// registered sum and if_st, and the 248-bit InfoFrame copies follow one
+	// clock later on avi_go / aif_go (timing: no step compare or adder in front
+	// of the decision)
+	wire [7:0]  sum_nx = sum + (inlen ? pb : 8'd0);
+	wire        if_good = (sum == 8'd0) && if_st;
 
 	// first subpacket with good ECC (ACR)
 	wire [1:0]  acr_j = ok[0] ? 2'd0 : ok[1] ? 2'd1 : ok[2] ? 2'd2 : 2'd3;
@@ -130,7 +138,7 @@ module hdmi_pkt_parse #(
 	// packet type, decoded when the packet is loaded (timing)
 	reg          t_aud, t_acr, t_if, t_avi, t_null;
 	reg          cs_go = 1'b0;          // channel status block complete: copy next clock
-	reg          avi_go = 1'b0, aif_go = 1'b0;   // good InfoFrame: copy at step 28 (registered enable)
+	reg          avi_go = 1'b0, aif_go = 1'b0;   // good InfoFrame: copy after step 28 (registered enable)
 	initial begin
 		cnt_smp = 0; cnt_perr = 0; cnt_blk_err = 0; cnt_aud_l1 = 0;
 		cnt_acr = 0; cnt_acr_bad = 0; cnt_avi = 0; cnt_avi_bad = 0;
@@ -144,6 +152,15 @@ module hdmi_pkt_parse #(
 		if (aif_go) begin
 			aif_hdr <= h;
 			aif_pb  <= sb;
+		end
+		if (rst) begin                  // valid flags rise with the bytes
+			avi_valid <= 1'b0;
+			aif_valid <= 1'b0;
+		end else begin
+			if (avi_go)
+				avi_valid <= 1'b1;
+			if (aif_go)
+				aif_valid <= 1'b1;
 		end
 	end
 
@@ -159,7 +176,7 @@ module hdmi_pkt_parse #(
 		end
 		if (rst) begin
 			busy <= 1'b0;
-			acr_valid <= 1'b0; avi_valid <= 1'b0; aif_valid <= 1'b0;
+			acr_valid <= 1'b0;
 			other_type <= 8'd0;
 		end else if (!busy) begin
 			if (pkt_valid && pkt_hdr_ok) begin
@@ -170,6 +187,8 @@ module hdmi_pkt_parse #(
 				t_avi  <= pkt_hdr[7:0] == 8'h82;
 				t_null <= pkt_hdr[7:0] == 8'h00;
 				st28 <= 1'b0;                 // (sb and pbs: loaded below)
+				st3  <= 1'b0;
+				inlen <= 1'b1;                // step 0 <= iflen
 				ok   <= pkt_sub_ok;
 				step <= 0;
 				sum  <= pkt_hdr[7:0] + pkt_hdr[15:8] + pkt_hdr[23:16];
@@ -178,6 +197,9 @@ module hdmi_pkt_parse #(
 		end else begin
 			step <= step + 5'd1;
 			st28 <= step == 5'd27;
+			st3  <= step == 5'd2;
+			inlen <= (BUG == 5) ? (step <= iflen) : (step < iflen);
+			if_st <= (iflen <= 27) && if_ok;
 			case (1'b1)
 			t_aud: begin    // audio sample packet
 				if (hb1[4]) begin
@@ -190,7 +212,7 @@ module hdmi_pkt_parse #(
 						aud_r <= sr;
 						aud_flags <= {!sp_ok, hb2[step[1:0]], perr_r, sb6[6:4], perr_l, sb6[2:0], b_flag};
 					end
-					if (step == 3)
+					if (st3)
 						busy <= 1'b0;
 				end
 			end
@@ -207,26 +229,21 @@ module hdmi_pkt_parse #(
 				busy <= 1'b0;
 			end
 			t_if: begin   // AVI / Audio InfoFrame: checksum one byte per clock
-				if (!st28) begin
+				if (!st28)
 					sum <= sum_nx;
-					if (step == 27) begin
-						if_good <= (sum_nx == 8'd0) && (iflen <= 27) && if_ok;
-						avi_go  <= t_avi && (sum_nx == 8'd0) && (iflen <= 27) && if_ok;
-						aif_go  <= !t_avi && (sum_nx == 8'd0) && (iflen <= 27) && if_ok;
-					end
-				end else begin
+				else begin
 					busy <= 1'b0;
+					avi_go <= t_avi && if_good;        // bytes and valid flag: copy block above
+					aif_go <= !t_avi && if_good;
 					if (t_avi) begin
-						if (if_good) begin
-							avi_valid <= 1'b1;          // bytes: copied by avi_go below
+						if (if_good)
 							cnt_avi <= inc(cnt_avi);
-						end else
+						else
 							cnt_avi_bad <= inc(cnt_avi_bad);
 					end else begin
-						if (if_good) begin
-							aif_valid <= 1'b1;
+						if (if_good)
 							cnt_aif <= inc(cnt_aif);
-						end else
+						else
 							cnt_aif_bad <= inc(cnt_aif_bad);
 					end
 				end
@@ -248,7 +265,8 @@ module hdmi_pkt_parse #(
 	// pkt_valid (closure plan A4: the one load enable had 250 sinks and
 	// started the worst pixel-clock paths in CP14). Same updates as in the
 	// sequencer above: load when a good packet is taken (not in reset, not
-	// busy), pbs shifts a byte per step while busy.
+	// busy), pbs shifts a byte per clock otherwise (read only while busy, so
+	// no busy enable on its 224 flops).
 	wire       ld_q = !rst && !busy && pkt_hdr_ok;
 	wire [7:0] ld_g = pkt_valid_g & {8{ld_q}} & ~((BUG == 3) ? 8'h02 : (BUG == 4) ? 8'h10 : 8'h00);
 	wire [223:0] pbs_sh = pbs >> 8;
@@ -259,7 +277,7 @@ module hdmi_pkt_parse #(
 				sb[56*gi +: 56] <= pkt_sub[56*gi +: 56];
 			if (ld_g[4 + gi])
 				pbs[56*gi +: 56] <= pkt_sub[56*gi +: 56];
-			else if (!rst && busy)
+			else                            // pbs is read only while busy: shift always
 				pbs[56*gi +: 56] <= pbs_sh[56*gi +: 56];
 		end
 
@@ -315,19 +333,25 @@ module hdmi_pkt_parse #(
 
 	// ---- sample rate from N/CTS and the TMDS clock:
 	// fs = ref_khz * N * 125 / (CTS * 16)
+	// ref_khz * 125 is kept in a register (ref_khz is quasi-static), so the
+	// multiply runs on it and the divide needs no wide x125 step. rs is
+	// one-hot (yosys does not recode a state register with an init value).
 	localparam R_IDLE = 0, R_MUL = 1, R_DIV = 2, R_CLS = 3, R_ENC = 4;
-	reg  [2:0]  rs = R_IDLE;
+	reg  [4:0]  rs = 5'b00001;
 	reg         ref_zero = 1'b1;        // registered zero tests (timing)
+	reg  [21:0] ref3;                   // ref_khz * 3
+	reg  [26:0] ref125;                 // ref_khz * 125 = ref_khz * 128 - ref_khz * 3
 	reg  [6:0]  tol;                    // in tolerance of 32k .. 192k (R_CLS -> R_ENC)
 	reg         ovr;
 	reg  [5:0]  rcnt;
 	reg  [46:0] racc;           // product, then dividend (shifted out MSB first)
-	reg  [39:0] ra;
+	reg  [46:0] ra;
 	reg  [19:0] rb;
 	reg  [24:0] rrem;
 	reg  [23:0] rden;
 	reg  [46:0] rq;
 	wire [24:0] rsh = {rrem[23:0], racc[46]};
+	wire [25:0] rdif = {1'b0, rsh} - {2'b0, rden};    // one chain: compare and subtract
 	function in_tol;            // f within 1 % of nominal F
 		input [19:0] f;
 		input integer F;
@@ -335,69 +359,64 @@ module hdmi_pkt_parse #(
 	endfunction
 	always @(posedge clk) begin
 		if (rst) begin
-			rs <= R_IDLE;
+			rs <= 5'b00001;
 			fs_hz <= 0;
 			fs_code <= 0;
-		end else case (rs)
-		R_IDLE:
-			if (acr_go) begin
-				if (ref_zero || cts_zero) begin
-					fs_hz <= 0;
-					fs_code <= 0;
-				end else begin
-					racc <= 0;
-					ra   <= {20'd0, ref_khz};
-					rb   <= acr_n;
-					rden <= {acr_cts, 4'd0};
+		end else begin
+			if (rs[R_IDLE])
+				if (acr_go) begin
+					if (ref_zero || cts_zero) begin
+						fs_hz <= 0;
+						fs_code <= 0;
+					end else begin
+						racc <= 0;
+						ra   <= {20'd0, ref125};
+						rb   <= acr_n;
+						rden <= {acr_cts, 4'd0};
+						rcnt <= 0;
+						rs   <= 5'b00010;
+					end
+				end
+			if (rs[R_MUL]) begin
+				if (rb[0])
+					racc <= racc + ra;
+				ra <= ra << 1;
+				rb <= rb >> 1;
+				rcnt <= rcnt + 6'd1;
+				if (rcnt == 19) begin
 					rcnt <= 0;
-					rs   <= R_MUL;
+					rrem <= 0;
+					rs   <= 5'b00100;
 				end
 			end
-		R_MUL: begin
-			if (rb[0])
-				racc <= racc + ra;
-			ra <= ra << 1;
-			rb <= rb >> 1;
-			rcnt <= rcnt + 6'd1;
-			if (rcnt == 19) begin
-				rcnt <= 0;
-				rrem <= 0;
-				rs   <= R_DIV;
-			end
-		end
-		R_DIV: begin
-			if (rcnt == 0)
-				racc <= (racc << 7) - (racc << 2) + racc;   // x125
-			else begin
-				racc <= racc << 1;
-				if (rsh >= {1'b0, rden}) begin
-					rrem <= rsh - {1'b0, rden};
-					rq   <= {rq[45:0], 1'b1};
-				end else begin
-					rrem <= rsh;
-					rq   <= {rq[45:0], 1'b0};
+			if (rs[R_DIV]) begin
+				if (rcnt != 0) begin    // (cycle 0: was the x125 step, kept as a wait)
+					racc <= racc << 1;
+					rrem <= rdif[25] ? rsh : rdif[24:0];
+					rq   <= {rq[45:0], !rdif[25]};
 				end
+				rcnt <= rcnt + 6'd1;
+				if (rcnt == 47)
+					rs <= 5'b01000;
 			end
-			rcnt <= rcnt + 6'd1;
-			if (rcnt == 47)
-				rs <= R_CLS;
+			if (rs[R_CLS]) begin
+				fs_hz <= (rq[46:20] != 0) ? 20'hfffff : rq[19:0];
+				ovr   <= rq[46:20] != 0;
+				tol   <= {in_tol(rq[19:0], 192000), in_tol(rq[19:0], 176400), in_tol(rq[19:0], 96000),
+				          in_tol(rq[19:0], 88200), in_tol(rq[19:0], 48000), in_tol(rq[19:0], 44100),
+				          in_tol(rq[19:0], 32000)};
+				rs <= 5'b10000;
+			end
+			if (rs[R_ENC]) begin
+				fs_code <= ovr ? 3'd0 : tol[6] ? 3'd7 : tol[5] ? 3'd6 : tol[4] ? 3'd5 : tol[3] ? 3'd4 :
+				           tol[2] ? 3'd3 : tol[1] ? 3'd2 : tol[0] ? 3'd1 : 3'd0;
+				rs <= 5'b00001;
+			end
 		end
-		R_CLS: begin
-			fs_hz <= (rq[46:20] != 0) ? 20'hfffff : rq[19:0];
-			ovr   <= rq[46:20] != 0;
-			tol   <= {in_tol(rq[19:0], 192000), in_tol(rq[19:0], 176400), in_tol(rq[19:0], 96000),
-			          in_tol(rq[19:0], 88200), in_tol(rq[19:0], 48000), in_tol(rq[19:0], 44100),
-			          in_tol(rq[19:0], 32000)};
-			rs <= R_ENC;
-		end
-		R_ENC: begin
-			fs_code <= ovr ? 3'd0 : tol[6] ? 3'd7 : tol[5] ? 3'd6 : tol[4] ? 3'd5 : tol[3] ? 3'd4 :
-			           tol[2] ? 3'd3 : tol[1] ? 3'd2 : tol[0] ? 3'd1 : 3'd0;
-			rs <= R_IDLE;
-		end
-		default: rs <= R_IDLE;
-		endcase
 	end
-	always @(posedge clk)
+	always @(posedge clk) begin
 		ref_zero <= ref_khz == 20'd0;
+		ref3     <= {2'b0, ref_khz} + {1'b0, ref_khz, 1'b0};
+		ref125   <= {ref_khz, 7'd0} - {5'd0, ref3};
+	end
 endmodule
