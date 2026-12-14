@@ -7,6 +7,20 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-13 18:35 (supersedes §2.2/§2.3/§6.1 where they differ):**
+- EDID proxy fixed: one-hot main state machine (b1329ab); test top `clk_sys`
+  143.23 / 142.09 MHz on seeds 1 / 2 (was 123.47 / 100.89); full HDMI and
+  capture suites pass. Add to §4.2: **keep `mst` one-hot** (yosys would not
+  recode the binary state because it has an init value). Seed 2 of the test
+  top fails `clk_px` (130.51; limiter `hdmi_pkt_parse` `step[2]`, routing):
+  the pixel clock is the clock to watch now; next lever `hdmi_pkt_parse`.
+- **cp19** (`build/handoff/cp19.tgz`, `make_cp19.sh`, netlist
+  `build/mode_a_top_m5` from 5b32de4) replaces cp18: the first attempt
+  P0 → E0 (region `b.` + `fe.`, beta 0.5, patience 15, box-budget router)
+  runs alone (`GROUP_PARALLEL` "0 1"), then P1/E1, P2/E2, A0 4 at a time,
+  PN/EN last. The user collects as soon as E0 ends: make the bitstream from
+  E0's `top.fasm` first.
+
 **Section 4 (timing and area knowledge) is the part a future "make it
 smaller" or "make it faster" task must read before touching RTL.** Many
 structures in this design look redundant and are not.

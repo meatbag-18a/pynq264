@@ -1901,4 +1901,21 @@ A small top with the capture logic plus `fe_video` (`build/fefix/`, `cap_fe_top`
 - Host packages on these netlists: cp17 (c04eb81; stopped before a placement finished)
   and **cp18** (6db156f, `build/mode_a_top_m4`), running on the host.
 
+### Capture clocks: EDID proxy state machine (2026-12-13)
+
+`clk_sys`'s limiter was `edid_proxy`'s binary 5-bit main state machine (yosys does not recode
+a state register with an init value, so every state test was 4–5 LUT levels feeding most
+clock enables). b1329ab makes it one-hot (24 bits), same transitions in the same clocks;
+`edid_proxy` 10/10 (a wrong-transition mutant fails 5/10), `sim/hdmi` 17/17, `sim/capture`
+6/6; −68 LUT, +19 FF on the test top.
+
+| `cap_fe_top`, `b.` + `fe.` in the region | `clk_sys` | `clk_px` | FCLK0 |
+|---|---:|---:|---:|
+| before, seed 1 / 2 | 123.47 / 100.89 | 152.56 / 146.39 | 114.86 / 126.31 |
+| after, seed 1 / 2 | **143.23 / 142.09** | 153.70 / 130.51 | 114.03 / 100.68 |
+
+`clk_px` fails on seed 2 before and after (limiter after: `hdmi_pkt_parse` `step[2]`, 1.78 ns
+logic, 5.88 ns routing): placement-dependent. Package cp19 (5b32de4, `build/mode_a_top_m5`)
+carries this fix.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).
