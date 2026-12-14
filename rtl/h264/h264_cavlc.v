@@ -32,7 +32,8 @@
 //      LV (two levels; the first with coeff_token, the last with the run
 //      piece) or CT (a block without levels: coeff_token + run piece)
 //   T -> W (|level|, levelCode, threshold flags) -> U (suffixLength chain
-//      over the pair) -> V (level_prefix/suffix words) -> S (the token's
+//      over the pair) -> V (level_prefix/suffix words; a two-entry skid
+//      stage, so the ready seen by U and earlier is registered) -> S (the token's
 //      coeff_token/level pieces grouped into <= 3 words, the run piece
 //      appended to the last one or sent after it) -> output FIFO (4
 //      words) -> out
@@ -51,7 +52,9 @@ module h264_cavlc #(
     // 3 = a token's next word is skipped when the output FIFO is full (a
     //     multi-word token loses a word under back-pressure),
     // 4 = the run piece is always appended to the token's last word (a
-    //     merge past 32 bits)
+    //     merge past 32 bits),
+    // 5 = the V skid entry is not kept: a token arriving while S stalls
+    //     is dropped
     parameter BUG = 0
 ) (
     input             clk,
@@ -548,33 +551,55 @@ module h264_cavlc #(
         end
     endfunction
 
+    // V is a two-entry skid stage (cp18: the combinational ready from S
+    // back through V, U, W, T to C's clock enables was clk_core's worst
+    // path, 13 hops). V is the head that S reads; X catches U's token when
+    // S does not take V in the same clock. Upstream sees v_rdy = !x_valid,
+    // a register, so the ready of U/W/T/C is made of valid bits only, and
+    // s_rdy drives only S, V and X. Throughput stays one token per clock
+    // and the U -> V -> S latency is unchanged (X is filled only on a
+    // stall); the extra entry lets the upstream run one token further.
     reg         v_valid;
     reg  [12:0] v_c0, v_c1;
     reg  [4:0]  v_l0, v_l1;
     reg  [8:0]  v_ct;
     reg  [4:0]  v_ctl;
     reg         v_has0, v_n2, v_hasct, v_run, v_last;
+    reg         x_valid;
+    reg  [12:0] x_c0, x_c1;
+    reg  [4:0]  x_l0, x_l1;
+    reg  [8:0]  x_ct;
+    reg  [4:0]  x_ctl;
+    reg         x_has0, x_n2, x_hasct, x_run, x_last;
     wire        s_rdy;
-    assign      v_rdy = !v_valid || s_rdy;
+    assign      v_rdy = !x_valid;               // registered: U -> V/X move
+    wire        v_en = !v_valid || s_rdy;       // V loads (S takes V or V empty)
+    wire        u_mv = u_valid && !x_valid;     // U's token moves this clock
     wire [17:0] lw0 = lvl_code(u_lc0, u_sl0, u_lt0, u_e19_0);
     wire [17:0] lw1 = lvl_code(u_lc1, u_sl1, u_lt1, u_e19_1);
+    // U's token as V/X fields: {c0, l0, c1, l1, ct, ctl, has0, n2, hasct, run, last}
+    wire [54:0] u_tok = {lw0[12:0], lw0[17:13], lw1[12:0], lw1[17:13], u_code, u_len,
+                         u_typ == TK_LV, (u_typ == TK_LV) && u_n2, u_first, u_run, u_last};
+    wire [54:0] x_tok = {x_c0, x_l0, x_c1, x_l1, x_ct, x_ctl, x_has0, x_n2, x_hasct, x_run, x_last};
+    wire [54:0] v_d = x_valid ? x_tok : u_tok;  // select is a register
 
     always @(posedge clk) begin
-        if (rst)
+        if (rst) begin
             v_valid <= 1'b0;
-        else if (v_rdy) begin
-            v_valid <= u_valid;
-            v_c0    <= lw0[12:0];
-            v_l0    <= lw0[17:13];
-            v_c1    <= lw1[12:0];
-            v_l1    <= lw1[17:13];
-            v_ct    <= u_code;
-            v_ctl   <= u_len;
-            v_has0  <= (u_typ == TK_LV);
-            v_n2    <= (u_typ == TK_LV) && u_n2;
-            v_hasct <= u_first;
-            v_run   <= u_run;
-            v_last  <= u_last;
+            x_valid <= 1'b0;
+        end else begin
+            if (v_en) begin
+                v_valid <= x_valid || u_mv;
+                {v_c0, v_l0, v_c1, v_l1, v_ct, v_ctl, v_has0, v_n2, v_hasct, v_run, v_last} <= v_d;
+            end
+            // X: empties into V; fills when U moves while V is held
+            if (x_valid) begin
+                if (v_en)
+                    x_valid <= 1'b0;
+            end else if (u_mv && !v_en && BUG != 5)
+                x_valid <= 1'b1;
+            if (!x_valid && !v_en)
+                {x_c0, x_l0, x_c1, x_l1, x_ct, x_ctl, x_has0, x_n2, x_hasct, x_run, x_last} <= u_tok;
         end
     end
 `ifdef SIM
@@ -615,26 +640,31 @@ module h264_cavlc #(
     reg  [31:0] g_w0, g_w1, g_w2;
     reg  [5:0]  g_l0, g_l1, g_l2;
     reg  [1:0]  g_nw;
+    reg  [5:0]  g_ll;               // length of the last grouped word
     always @* begin
         g_w1 = 32'd0; g_l1 = 6'd0; g_w2 = 32'd0; g_l2 = 6'd0;
         if (g_all <= 8'd32) begin                   // one word
             g_w0 = (g_c << g_lab[5:0]) | g_ab;      g_l0 = g_all[5:0];      g_nw = 2'd1;
+            g_ll = g_all[5:0];
         end else if (g_lca <= 7'd32) begin          // coeff_token + level 0 | level 1
             g_w0 = (g_c << g_la) | g_a;             g_l0 = g_lca[5:0];
             g_w1 = g_b;                             g_l1 = g_lb;            g_nw = 2'd2;
+            g_ll = g_lb;
         end else if (g_lab <= 7'd32) begin          // coeff_token | pair
             g_w0 = g_c;                             g_l0 = g_lc;
             g_w1 = g_ab;                            g_l1 = g_lab[5:0];      g_nw = 2'd2;
+            g_ll = g_lab[5:0];
         end else begin                              // coeff_token | level 0 | level 1
             g_w0 = g_c;                             g_l0 = g_lc;
             g_w1 = g_a;                             g_l1 = g_la;
             g_w2 = g_b;                             g_l2 = g_lb;            g_nw = 2'd3;
+            g_ll = g_lb;
         end
     end
 
     reg         s_valid;
     reg  [31:0] s_w0, s_w1, s_w2;
-    reg  [5:0]  s_l0, s_l1, s_l2;
+    reg  [5:0]  s_l0, s_l1, s_l2, s_ll;
     reg  [1:0]  s_nw, s_idx;
     reg         s_run, s_ct, s_last;
 
@@ -647,7 +677,10 @@ module h264_cavlc #(
     wire [5:0]  s_cl = (s_idx == 2'd0) ? s_l0 : (s_idx == 2'd1) ? s_l1 : s_l2;
     wire        s_atl = (s_idx == s_nw - 2'd1);     // the token's last grouped word
     wire        s_rw = (s_idx == s_nw);             // the run piece alone
-    wire [6:0]  s_rl = {1'b0, s_cl} + {1'b0, rf_len};
+    // the run-piece fit uses s_ll (registered: the last grouped word's
+    // length), not the s_idx-selected s_cl: s_rfit is only used at s_atl,
+    // where they are equal, and it keeps the s_idx mux out of s_rdy
+    wire [6:0]  s_rl = {1'b0, s_ll} + {1'b0, rf_len};
     wire        s_rfit = (s_rl <= 7'd32) || (BUG == 4);
     wire        s_needrf = s_run && (s_rw || s_atl);
     wire        s_push = s_valid && !of_full && (!s_needrf || !rf_empty);
@@ -686,6 +719,7 @@ module h264_cavlc #(
                 s_l0    <= g_l0;
                 s_l1    <= g_l1;
                 s_l2    <= g_l2;
+                s_ll    <= g_ll;
                 s_nw    <= g_nw;
                 s_idx   <= 2'd0;
                 s_run   <= v_run;
@@ -824,7 +858,7 @@ module h264_cavlc #(
     // =====================================================================
 `ifdef SIM
     wire busy_any = lfull || a_full || (pst != P_IDLE) || t_valid || w_valid || u_valid
-                    || v_valid || s_valid || out_valid;
+                    || v_valid || x_valid || s_valid || out_valid;
     wire [31:0] e_in, e_out, e_live;
     vr_check #(.W(71), .NAME("h264_cavlc.in")) u_chk_in (
         .clk(clk), .rst(rst), .valid(in_valid), .ready(in_ready),
