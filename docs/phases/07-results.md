@@ -2090,3 +2090,11 @@ Proposed (not done): a fe_pack-local video-reset copy; registered ld_o/ld_k stro
 ports, 8 at constant addresses; the variable one is the P0 picker's, which cannot read a clock
 ahead); instead, constant-address words in flip-flops, the variable port as one SDP LUT-RAM
 (est. -150..-170 positions, +256 FF).
+
+**cp21 changes (agent C):**
+
+| commit | change | block delta | gates |
+|---|---|---|---|
+| 406bf3f | fe_csc: registered `ld_o` / `ld_k` load strobes (cp19 P0 `ld_q` start) | LUT 110 = 110, FF -2; o/k enable 1 -> 0 LUT levels (1.04 -> 0.41 ns) | sim/fe csc 5/5, video 10/10; BUGs 1, 2, 3, 21 (new: strobes swapped) caught |
+| 8480785 | hdmi_rx_board: `rescan` / `clr` registered once (cp19 P0 `btn_rx_d` start) | +2 FF | elaboration; lane_align_eq 1-8 (no bench instantiates hdmi_rx_board) |
+| e933704 | s2_ipred: R's eight constant-address words also in flip-flops (R keeps the one m_vleft port) | LUT-RAM positions 384 -> 216, LUT +11, FF +256; module max 14 -> 13 LUT levels, wsta worst 4.06 -> 4.01 ns | regress --ab 54/54 incl. cycles; intra 4/4; ipred_broken 10/10 caught |
