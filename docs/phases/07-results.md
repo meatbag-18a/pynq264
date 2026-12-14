@@ -1950,6 +1950,20 @@ The 128 region's bad seeds ran 1.6–1.8 and 38–45 router iterations (about 30
 towards x = 110. Follow-ups: 7105949 (registered deskew reset, the seed-2 `clk_px` path
 from `lane_locked`) and df10882 (`vrst_p` for `fe_pack`, cp19's largest `clk_px` group).
 
+**Overnight suites on bb30642** (clean worktree at d48e9a5: cp23's RTL plus the bench fix
+a02547e; one suite at a time, 2026-12-14 01:12–02:11; `build/pktfix/overnight_summary.txt`):
+
+| Suite | Result |
+|---|---|
+| `sim/hdmi` | 17 benches, 37/37 tests |
+| `sim/fe` video + video_ovf | 11/11 |
+| `sim/fe --bugs` | all 28 broken variants caught |
+| `sim/capture` | 6 benches, 28/28 tests, including both `full_block_flush` tests in `cap_audio` and `cap_audio_idx16` |
+| `lane_align_eq` | seeds 1–8 PASS (own build directory) |
+
+The earlier `audio_e2e` `mode_change_recovers_audio` failure was a bench bug (a02547e):
+`TONE.index()` cannot tell a falling-half start of the sine from the rising half.
+
 ### cp18: first placement of the real top (host, 2026-12-13)
 
 `build/handoff/results-cp18.tgz` (not in git); netlist `build/mode_a_top_m4` (6db156f), fork
