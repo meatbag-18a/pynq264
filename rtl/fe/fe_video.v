@@ -85,6 +85,15 @@ module fe_video #(
 			else
 				vrst <= 1'b0;
 		end
+	// a second copy of vrst for the two FIFO write sides (high fanout, far from the
+	// other loads). Same sequence as vrst (both set together, both low once vrst_cnt has
+	// saturated at 31), but a different D function, so Yosys does not merge the two.
+	reg       vrst_f = 1'b1;
+	always @(posedge vid_clk or posedge vid_rst)
+		if (vid_rst)
+			vrst_f <= 1'b1;
+		else
+			vrst_f <= vrst_cnt != 5'd31;
 
 	wire [1:0]  cfg_v;
 	sync_bits #(2) scfg (.clk(vid_clk), .d(fe_cfg[1:0]), .q(cfg_v));
@@ -134,9 +143,9 @@ module fe_video #(
 	// ---------------- crossing
 	wire        l_valid, c_valid, l_pop, c_pop, l_more, vflush;
 	wire [66:0] l_dout, c_dout;
-	fe_afifo #(.W(67), .AW(FIFO_AW), .BUG(BUG)) lfifo (.wclk(vid_clk), .wrst(vrst), .push(l_push), .din(l_din),
+	fe_afifo #(.W(67), .AW(FIFO_AW), .BUG(BUG)) lfifo (.wclk(vid_clk), .wrst(vrst_f), .push(l_push), .din(l_din),
 		.full(l_full), .rclk(ps_clk), .pop(l_pop), .dout(l_dout), .valid(l_valid), .more(l_more), .rflush(vflush));
-	fe_afifo #(.W(67), .AW(FIFO_AW), .BUG(BUG)) cfifo (.wclk(vid_clk), .wrst(vrst), .push(c_push), .din(c_din),
+	fe_afifo #(.W(67), .AW(FIFO_AW), .BUG(BUG)) cfifo (.wclk(vid_clk), .wrst(vrst_f), .push(c_push), .din(c_din),
 		.full(c_full), .rclk(ps_clk), .pop(c_pop), .dout(c_dout), .valid(c_valid), .more(), .rflush());
 	wire unsup_p, ovf_p;
 	sync_bits #(2) sst (.clk(ps_clk), .d({unsup, ovf_tog}), .q({unsup_p, ovf_p}));
