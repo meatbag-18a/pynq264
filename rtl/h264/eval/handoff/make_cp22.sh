@@ -28,11 +28,12 @@ done
 T=$(mktemp -d); trap 'rm -rf "${T:?}"' EXIT
 PL='--placer-heap-beta 0.5 -o heap-patience=15'
 RG='-o region=b.:110,0,183,103 -o region=fe.:110,0,183,103'
+RG119='-o region=b.:119,0,183,103 -o region=fe.:119,0,183,103'   # P0 only: between cp19's x 128 and cp20-cp21's x 110
 E='--router2-cong-mult 0.5 --router2-bb-budget'
 H0='# name<TAB>clock MHz (-)<TAB>stop rule<TAB>router args (-)<TAB>placer args (-)<TAB>expected iteration-1 overuse (-)<TAB>placement<TAB>group'
 if [[ $VARIANT == dsp ]]; then
 	printf '%s\n' "$H0" \
-		"P0"$'\t-\tplace\t-\t'"$PL $RG -o lut-density=0.72"$'\t-\t-\t0' \
+		"P0"$'\t-\tplace\t-\t'"$PL $RG119 -o lut-density=0.72"$'\t-\t-\t0' \
 		"E0"$'\t-\trule\t'"$E"$'\t-\t-\tP0\t0' \
 		"P1"$'\t-\tplace\t-\t'"$PL $RG -o lut-density=0.80"$'\t-\t-\t1' \
 		"P2"$'\t-\tplace\t-\t'"$PL $RG"$'\t-\t-\t1' \
@@ -54,7 +55,7 @@ cat > "$T/readme.md" <<EOT
 \`$(cat "$N/synth.rev" 2>/dev/null)\`.
 New since cp21: \`fe_pack\` registered busy/entry flags, the audio parser's ACR start decision registered,
 a registered deskew register, \`cap_audio\` avail / flush kept as registers (FCLK0), and the intra
-\`pacc\` accumulators in DSP48E1 (\`PACC_DSP\`). Wider capture region x 110-183, y 0-103; \`--freq 90.91\`;
+\`pacc\` accumulators in DSP48E1 (\`PACC_DSP\`). Capture region x 119-183 (P0) or 110-183 (P1, P2), y 0-103; \`--freq 90.91\`;
 fork binary 4af8fe5 for this host's CPU, \`-o carry-trim=on\`, HeAP patience 15, beta 0.5.
 
 **The question this package answers:** does a per-tile LUT density target (\`-o lut-density=F\`: the
@@ -63,9 +64,9 @@ congestion of cp19/cp20, and what does it cost in timing?
 
 | job | group | what |
 |---|---|---|
-| P0, E0 | first, alone | \`-o lut-density=0.72\` (the design uses 66.6 % of the positions: close to an even spread); box-budget router |
-| P1, E1 | bulk | \`-o lut-density=0.80\` |
-| P2, E2 | bulk | no density target (as cp20/cp21) |
+| P0, E0 | first, alone | capture region from **x 119** (between cp19's 128 and cp20/cp21's 110) plus \`-o lut-density=0.72\` (the design uses 66.6 % of the positions: close to an even spread); box-budget router |
+| P1, E1 | bulk | region from x 110, \`-o lut-density=0.80\` |
+| P2, E2 | bulk | region from x 110, no density target (as cp20/cp21) |
 | A0 | bulk | routes P0 with the default router |
 
 At most 3 jobs at once. When **E0** ends (\`run.log\`: "E0 end"), run \`./collect.sh\` and bring back
