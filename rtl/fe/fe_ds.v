@@ -10,7 +10,8 @@
 // buffer (block RAM). If the last row is an even row (odd picture height), its chroma is
 // (a + b + 1) >> 1, i.e. the row paired with its own copy.
 //
-// Luma: y_* one clock after the (padded) pixel; chroma: c_v with c_cb / c_cr once per two
+// Luma: y_* one clock after the (padded) pixel; chroma (three clocks after the second
+// pixel of a pair): c_v with c_cb / c_cr once per two
 // pixels on odd rows (and on an even last row), c_eol on the last sample of the row,
 // c_lastrow on the last chroma row. o_abort: in stream order with the luma.
 `default_nettype none
@@ -85,13 +86,38 @@ module fe_ds #(
 	wire [9:0] cx_c   = y_sof ? 10'd0 : cx;
 	wire       rpar_c = y_sof ? 1'b0 : rpar;
 	wire [10:0] rnd = BUG == 4 ? 11'd1 : 11'd2;
-	wire [10:0] s_cb = {2'd0, hs_cb} + (q_rpar ? {2'd0, lbq[8:0]} + rnd : {2'd0, hs_cb} + rnd);
-	wire [10:0] s_cr = {2'd0, hs_cr} + (q_rpar ? {2'd0, lbq[17:9]} + rnd : {2'd0, hs_cr} + rnd);
+	// The line buffer's read data is registered once more (lbq2) before the sums, and
+	// everything that travels with it (r_*) one clock later too (timing: the BRAM
+	// clock-to-out plus the adders was a clk_px limiter). BUG 23: the side signals are
+	// not delayed (taken from the q_* stage).
+	reg [17:0] lbq2;
+	reg        r_v_q = 1'b0, r_rpar_q, r_last_q, r_eol_q;
+	reg [9:0]  r_cx_q;
+	reg [8:0]  r_cb_q, r_cr_q;
+	wire       r_v    = BUG == 23 ? q_v    : r_v_q;
+	wire       r_rpar = BUG == 23 ? q_rpar : r_rpar_q;
+	wire       r_last = BUG == 23 ? q_last : r_last_q;
+	wire       r_eol  = BUG == 23 ? q_eol  : r_eol_q;
+	wire [9:0] r_cx   = BUG == 23 ? q_cx   : r_cx_q;
+	wire [8:0] r_cb   = BUG == 23 ? hs_cb  : r_cb_q;
+	wire [8:0] r_cr   = BUG == 23 ? hs_cr  : r_cr_q;
+	wire [10:0] s_cb = {2'd0, r_cb} + (r_rpar ? {2'd0, lbq2[8:0]} + rnd : {2'd0, r_cb} + rnd);
+	wire [10:0] s_cr = {2'd0, r_cr} + (r_rpar ? {2'd0, lbq2[17:9]} + rnd : {2'd0, r_cr} + rnd);
 	always @(posedge clk) begin
 		if (y_v && xc[0])
 			lbq <= lb[cx_c];
-		if (q_v && !q_rpar)
-			lb[q_cx] <= {hs_cr, hs_cb};
+		if (r_v && !r_rpar)
+			lb[r_cx] <= {r_cr, r_cb};
+	end
+	always @(posedge clk) begin
+		lbq2     <= lbq;
+		r_v_q    <= q_v;
+		r_rpar_q <= q_rpar;
+		r_last_q <= q_last;
+		r_eol_q  <= q_eol;
+		r_cx_q   <= q_cx;
+		r_cb_q   <= hs_cb;
+		r_cr_q   <= hs_cr;
 	end
 	always @(posedge clk) begin
 		q_v <= 1'b0;
@@ -117,12 +143,12 @@ module fe_ds #(
 					rpar <= ~rpar_c;
 			end
 		end
-		if (q_v && (q_rpar || (q_last && BUG != 5))) begin
+		if (r_v && (r_rpar || (r_last && BUG != 5))) begin
 			c_v       <= 1'b1;
 			c_cb      <= s_cb[9:2];
 			c_cr      <= s_cr[9:2];
-			c_eol     <= q_eol;
-			c_lastrow <= q_last;
+			c_eol     <= r_eol;
+			c_lastrow <= r_last;
 		end
 	end
 endmodule
