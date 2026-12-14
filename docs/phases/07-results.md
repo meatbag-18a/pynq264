@@ -1872,4 +1872,33 @@ route-to-route variance). Fixes (0b166b8, a66e016), function-preserving:
 - Package cp16 (`rtl/h264/eval/handoff/make_cp16.sh`, netlist `build/mode_a_top_m2`,
   master a66e016) carries these fixes.
 
+### Capture clocks: video half on the pixel clock (2026-12-13)
+
+A small top with the capture logic plus `fe_video` (`build/fefix/`, `cap_fe_top`) routed
+`clk_px` 136.65 MHz. Two function-preserving fixes in `rtl/fe/` (c04eb81, 6db156f):
+- `fe_frame`: the frame decision `ok` is now `ok_r && csc_ready`, with `ok_r` registered
+  one clock before the first pixel from terms that are stable in that clock (plus a
+  registered copy of `cfg_full`). Only a mode / InfoFrame / `cfg_full` change landing in
+  exactly that clock is taken one clock later; stream and `frm_*` timing unchanged.
+- `fe_video`: a second copy of the video reset (`vrst_f`, same sequence) drives only the
+  two FIFO write sides.
+- Benches: full `sim/fe` suite 46/46, all 24 broken variants caught; no bench adjusted.
+  Area +19 LUT, +3 FF on the small top.
+
+| `cap_fe_top`, routed, seed 1 | `clk_px` | `clk_sys` | FCLK0 |
+|---|---:|---:|---:|
+| before, region on `b.` only | 136.65 | 131.54 | 127.75 |
+| c04eb81, region on `b.` only | 139.94 | 120.44 | 125.68 |
+| c04eb81, `b.` and `fe.` in the region | 139.96 | 127.19 | 126.57 |
+| 6db156f, `b.` and `fe.` in the region | **152.56** | 123.47 | 114.86 |
+
+- `clk_px` passes with ~3 % margin; the next worst paths are in `rtl/hdmi`
+  (`rx_lane_align.v:45`, 6.55 ns, 5.3 ns routing; `hdmi_pkt_parse.v:319` with `fe`
+  outside the region).
+- `clk_sys` and FCLK0 move by up to 11 MHz between runs without logic changes in their
+  domains: placement variation. `clk_sys` sits at 120–131 against 125; its limiter is the
+  `edid_proxy` main state machine.
+- Host packages on these netlists: cp17 (c04eb81; stopped before a placement finished)
+  and **cp18** (6db156f, `build/mode_a_top_m4`), running on the host.
+
 The plan from here: [docs/prompts/closure-plan-mode-a.md](../prompts/closure-plan-mode-a.md).

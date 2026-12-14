@@ -40,6 +40,20 @@ The Opus encoder-half agent reported and stopped (commits `f5e9465` …
 - The user has been reminded about the chroma-siting item (below); they
   have not answered yet.
 
+## 0j. Update, 2026-12-13 17:20: video-half timing; cp18 on the host
+
+- Video half on `clk_px` fixed (c04eb81, 6db156f; 07-results.md "video half on the
+  pixel clock"): small capture + `fe` top 152.56 MHz with `fe` in the region; full
+  `sim/fe` 46/46, broken 24/24.
+- **cp18** (`build/handoff/cp18.tgz`, netlist `build/mode_a_top_m4` from 6db156f,
+  same rules as cp16) is running on the user's host; cp16 and cp17 were stopped before a
+  placement finished (their results tarballs hold nothing useful).
+- VM tooling: nextpnr is the Skylake + TCMalloc build (generic kept as
+  `nextpnr-himbaechel.4af8fe5-generic`); yosys rebuilding through `install.sh`
+  (`build/vm_tool_rebuild.log`), flags in `install.sh` (6f17b25).
+- Next (user-approved): a sub-agent restructures the `edid_proxy` main state machine
+  for `clk_sys` (120–131 MHz against 125), to start after the yosys rebuild.
+
 ## 0i. Update, 2026-12-13 15:50: capture timing fix; cp16 rebuilt and handed over
 
 - HDMI receive timing fix on master (0b166b8, a66e016; 07-results.md "Capture
