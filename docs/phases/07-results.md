@@ -2108,3 +2108,7 @@ ahead); instead, constant-address words in flip-flops, the variable port as one 
 | 406bf3f | fe_csc: registered `ld_o` / `ld_k` load strobes (cp19 P0 `ld_q` start) | LUT 110 = 110, FF -2; o/k enable 1 -> 0 LUT levels (1.04 -> 0.41 ns) | sim/fe csc 5/5, video 10/10; BUGs 1, 2, 3, 21 (new: strobes swapped) caught |
 | 8480785 | hdmi_rx_board: `rescan` / `clr` registered once (cp19 P0 `btn_rx_d` start) | +2 FF | elaboration; lane_align_eq 1-8 (no bench instantiates hdmi_rx_board) |
 | e933704 | s2_ipred: R's eight constant-address words also in flip-flops (R keeps the one m_vleft port) | LUT-RAM positions 384 -> 216, LUT +11, FF +256; module max 14 -> 13 LUT levels, wsta worst 4.06 -> 4.01 ns | regress --ab 54/54 incl. cycles; intra 4/4; ipred_broken 10/10 caught |
+| e5b22ed | cap_audio: avail / fl kept as registers instead of two 29-bit subtractors in front of big / flush / issue (FCLK0 limiter of the wide-region routes) | LUT 802 -> 850, FF +29, CARRY4 +8; wsta worst 4.61 -> 3.98 ns, bq WE 3.94 -> 2.94 ns | sim/capture 6/6 with a SIM invariant check every clock; broken variant (fl off by one at a full block's close) caught by the check, not by the benches without it |
+
+Measured and not taken: edid_proxy `rd` (cp20 P0, 19 paths, clk_sys, ~2 ns slack): vic_ok registered
+next to rd costs +38 LUT for no modelled gain (worst 2.71 = 2.71 ns).
