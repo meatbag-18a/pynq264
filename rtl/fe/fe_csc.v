@@ -116,14 +116,18 @@ module fe_csc #(
 	reg  [31:0]  rq;
 	reg  [3:0]   ld_n = 4'd0;        // word being read
 	reg          ld = 1'b0, ld_q = 1'b0;
-	reg  [3:0]   ld_nq;
+	// the previous clock's word goes to o (words 0..2) or k: the two strobes registered from
+	// ld / ld_n (= ld_q && ld_nq < 3 and ld_q && ld_nq >= 3), so that the 96 + 162 enables
+	// do not wait for a compare (timing, cp19 P0). BUG 21: the two swapped.
+	reg          ld_o = 1'b0, ld_k = 1'b0;
 	reg  [4:0]   quiet = 5'd0;       // clocks since hold was high (saturating at 16)
 	assign ready = !ld && !ld_q;
 	always @(posedge clk) begin
 		quiet <= hold ? 5'd0 : quiet[4] ? quiet : quiet + 5'd1;
 		rq    <= rom[{sel, ld_n}];
 		ld_q  <= ld;
-		ld_nq <= ld_n;
+		ld_o  <= ld && (BUG == 21 ? ld_n >= 4'd3 : ld_n < 4'd3);
+		ld_k  <= ld && (BUG == 21 ? ld_n < 4'd3 : ld_n >= 4'd3);
 		if (ld) begin
 			ld_n <= ld_n + 4'd1;
 			if (ld_n == 4'd11)
@@ -133,12 +137,10 @@ module fe_csc #(
 			ld   <= 1'b1;
 			ld_n <= 4'd0;
 		end
-		if (ld_q) begin                  // the word read in the previous clock
-			if (ld_nq < 4'd3)
-				o <= {rq, o[95:32]};
-			else
-				k <= {rq[17:0], k[161:18]};
-		end
+		if (ld_o)                        // the word read in the previous clock
+			o <= {rq, o[95:32]};
+		if (ld_k)
+			k <= {rq[17:0], k[161:18]};
 	end
 	reg  [11:0]  u1d, u2d, u2dd;
 	always @(posedge clk) begin
