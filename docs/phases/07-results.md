@@ -2053,6 +2053,20 @@ Netlist `build/areafix/cp20_dsp` (b554511, `CORE_DEFS=-DSAD_DSP`), region `b.` +
   router's starting congestion; the overuse sits in the core's 70–100 % bins (left and bottom), not in
   the capture region. Next: the per-tile LUT density target in cp22 (`make_cp22.sh`).
 
+### cp21: P0 on df10882 + SAD_DSP (host, 2026-12-14)
+
+Netlist `build/areafix/cp21_dsp` (df10882), region 110, `--freq 90.91`, no density target.
+- P0: 3,924 s, peak 1.1 GB; 35,698 of 53,200 LUT positions (67 %); the rectangle holds 9,906.
+- After placement: `clk_core` 83.85, `clk_px` 142.73 (cp20 143.66, cp19 152.79), `clk_sys` 176.46,
+  `aclk` 111.31.
+- Worst-path starts (mixed clocks): the registered `rescan` (24, `hdmi_rx_board.v:188`),
+  `enc.core.mi_ready` (21, `h264_coefbuf`), `fe.ds.y_sof` (18), `fe.ds.lb` (16), `b.core.dsk.tmax` (16),
+  `ps.cap.alloc_b` (15), `b.core.dec.r_ctrl` (12), the parser's `ref_khz` CDC (9).
+- `clk_px` after placement stays at 142–144 in cp20/cp21 although each fix removes its limiter; it
+  was 152.79 with the narrower region (x 128–183, cp19). Hypothesis: the wider rectangle lets the
+  capture logic spread and lengthens its paths in the real top (the test top, without the core,
+  routed better with it).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
