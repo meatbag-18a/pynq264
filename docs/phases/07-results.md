@@ -2034,3 +2034,23 @@ cap_audio pq_* (asynchronous reads feed the commit subtractors), s2_fifo FWFT FI
 bypass muxes), p_me cb banks (§4.2), coefbuf f_* (< 48 positions, next to the §4.2 ir copies).
 A scan for FFs fed by a gating LUT on a shared control net (`build/areafix/gate_scan.py`) found
 only real data muxes: no two-clear waste left on enc_top's scale.
+
+**cp20 netlists (agent C), b554511** (clean worktree; `rtl/top/area.sh TOP=mode_a_top STAGE=synth`,
+top.xdc per the hand-over recipe): `build/areafix/cp20_base` (`CORE_DEFS=''`) and
+`build/areafix/cp20_dsp` (`CORE_DEFS=-DSAD_DSP`).
+
+| | LUT | FF | CARRY4 | DSP | RAMB36 + RAMB18 | LUT-RAM positions |
+|---|---:|---:|---:|---:|---:|---:|
+| 6458d20 (before this pass) | 34,697 | 30,815 | 3,717 | 34 | 61 + 6 | 2,035 |
+| cp20_base (b554511) | 34,828 | 30,883 | 3,716 | 34 | 63 + 6 | 1,835 |
+| cp20_dsp (b554511, SAD_DSP) | 33,968 | 29,955 | 3,284 | 74 | 63 + 6 | 1,835 |
+
+SAD_DSP in the whole top: LUT -860 (less than the block's -1,396: in the fabric version abc
+merges part of the subtractors' input logic with the requesters' muxes), CARRY4 -432, FF -928,
+DSP +40. 6458d20 -> cp20_base also contains B's CAVLC skid stage and A's capture-side fixes.
+Combined regression, b554511 with SAD_DSP (DSP48E1 model) `--ab` a 7b55444 model: 54/54,
+identical streams, reconstructions and FRAME lines including cycles
+(`build/h264/regress/areafix_b55`).
+
+Future host experiment, not done: the SAD pair adders and stage 3 stay in fabric; a DSP version
+of stage 3 needs 8 operands per group (4 q + 4 borrow bits) and a lane adds 3 at most.
