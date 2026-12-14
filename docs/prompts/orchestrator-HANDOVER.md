@@ -7,6 +7,15 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-14 12:45:** cp23 P0 after placement: `clk_core` 84.03, **`clk_px` 187.44**, `clk_sys`
+172.12, `aclk` 95.45 (worst; FCLK0 83.33 via the pump is the fallback, no new P&R). E0 converged
+85,321 → 53,661 → 34,101 → 23,060 overused wires (iterations 1–4, ~2 h+ each) and was **stopped by the
+runner's watchdog** at 12:26 (no log output for `STALL_ROUTE_MIN` = 180 min during iteration 5; exit 143).
+The user stopped P1/P2; **A0 (default router on P0's placement) runs alone**. Next steps the user has
+been offered: an E0 restart from P0's placement with `--threads` and a 12 h watchdog (not chosen yet);
+and a fork change so HeAP's legaliser respects `-o lut-density` (the user will say when to start it).
+Bitstream: `rtl/top/bitstream.sh <results dir> <job>` (f595465) once a router reaches 0 overused wires.
+
 **Update 2026-12-14 00:55 (supersedes everything below where it differs):**
 - **cp23 is on the host** (`build/handoff/cp23.tgz`, `make_cp22.sh` with TAG=cp23, netlist
   `build/areafix/cp23_dsp` from **bb30642**, `CORE_DEFS='-DSAD_DSP -DPACC_DSP'`, 82 DSP, 33,648 LUT).
