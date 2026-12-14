@@ -28,7 +28,7 @@
 // BUG (bench self-test, sim/hdmi/run.py BENCH_PARAMS): 3 sb of subpacket 1 is
 // not loaded, 4 pbs of subpacket 0 is not loaded (one fanout copy wrong),
 // 5 the InfoFrame checksum takes one byte past the length (registered
-// length flag one step late).
+// length flag one step late), 6 the ACR multiply adds nothing (fs 0).
 module hdmi_pkt_parse #(
 	parameter integer BUG = 0
 ) (
@@ -334,7 +334,8 @@ module hdmi_pkt_parse #(
 	// ---- sample rate from N/CTS and the TMDS clock:
 	// fs = ref_khz * N * 125 / (CTS * 16)
 	// ref_khz * 125 is kept in a register (ref_khz is quasi-static), so the
-	// multiply runs on it and the divide needs no wide x125 step. rs is
+	// multiply runs on it and the divide needs no wide x125 step. The multiply
+	// shifts right (28-bit adder on the product's top, not a 47-bit one). rs is
 	// one-hot (yosys does not recode a state register with an init value).
 	localparam R_IDLE = 0, R_MUL = 1, R_DIV = 2, R_CLS = 3, R_ENC = 4;
 	reg  [4:0]  rs = 5'b00001;
@@ -344,8 +345,13 @@ module hdmi_pkt_parse #(
 	reg  [6:0]  tol;                    // in tolerance of 32k .. 192k (R_CLS -> R_ENC)
 	reg         ovr;
 	reg  [5:0]  rcnt;
-	reg  [46:0] racc;           // product, then dividend (shifted out MSB first)
-	reg  [46:0] ra;
+	reg  [46:0] racc;           // product (shift-right multiply), then dividend (shifted out MSB first)
+	reg  [26:0] ra;             // ref_khz * 125, latched at the start
+	wire [27:0] rsum = {1'b0, racc[46:20]} + ((rb[0] && BUG != 6) ? {1'b0, ra} : 28'd0);
+	// start decision registered one clock after acr_go (timing: the cts_zero / ref_zero
+	// test fanned out to every load enable of the computation); N, CTS and ref125 are
+	// stable for many clocks after an ACR packet
+	reg         st_ok = 1'b0, st_bad = 1'b0;
 	reg  [19:0] rb;
 	reg  [24:0] rrem;
 	reg  [23:0] rden;
@@ -362,25 +368,26 @@ module hdmi_pkt_parse #(
 			rs <= 5'b00001;
 			fs_hz <= 0;
 			fs_code <= 0;
+			st_ok <= 1'b0;
+			st_bad <= 1'b0;
 		end else begin
+			st_ok  <= rs[R_IDLE] && acr_go && !(ref_zero || cts_zero);
+			st_bad <= rs[R_IDLE] && acr_go && (ref_zero || cts_zero);
+			if (st_bad) begin
+				fs_hz <= 0;
+				fs_code <= 0;
+			end
 			if (rs[R_IDLE])
-				if (acr_go) begin
-					if (ref_zero || cts_zero) begin
-						fs_hz <= 0;
-						fs_code <= 0;
-					end else begin
-						racc <= 0;
-						ra   <= {20'd0, ref125};
-						rb   <= acr_n;
-						rden <= {acr_cts, 4'd0};
-						rcnt <= 0;
-						rs   <= 5'b00010;
-					end
+				if (st_ok) begin
+					racc <= 0;
+					ra   <= ref125;
+					rb   <= acr_n;
+					rden <= {acr_cts, 4'd0};
+					rcnt <= 0;
+					rs   <= 5'b00010;
 				end
 			if (rs[R_MUL]) begin
-				if (rb[0])
-					racc <= racc + ra;
-				ra <= ra << 1;
+				racc <= {rsum, racc[19:1]};    // 20 steps: racc = ref125 * N
 				rb <= rb >> 1;
 				rcnt <= rcnt + 6'd1;
 				if (rcnt == 19) begin
