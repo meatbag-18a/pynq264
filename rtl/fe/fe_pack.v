@@ -57,12 +57,19 @@ module fe_pack #(
 
 	wire [63:0] lsr_n = BUG == 6 ? {lsr, y} : {y, lsr};
 	wire [63:0] sb_n  = {c_cb, sb};
-	wire        busy  = live_l || live_c || open_l || open_c || lt || ct;
+	// busy is a register (busy_r, below), set from the next values of the six flags it
+	// ORs (timing: lt / ct -> busy -> hdr_w -> FIFO write enables and push muxes was the
+	// largest group of cp20's worst clk_px paths)
+	reg         busy_r = 1'b0;
+	wire        busy  = busy_r;
 	wire        sof   = y_v && y_sof && !rst;
 	wire        hdr_w = sof && !busy && !i_abort;            // open a frame now
 	wire        hdr_ok = !l_full && !c_full;
-	wire        l_data = y_v && live_l && !y_sof && lcnt == 3'd7;
-	wire        cb_data = c_v && live_c && ccnt == 3'd7;
+	// live_l && lcnt == 7 and live_c && ccnt == 7, registered from the next values (timing:
+	// the data-entry decisions feed the FIFO write enables)
+	reg         l7 = 1'b0, c7 = 1'b0;
+	wire        l_data = y_v && l7 && !y_sof;
+	wire        cb_data = c_v && c7;
 	wire        c_data = cb_data || ctwo;
 	assign l_push = hdr_w ? hdr_ok : l_data ? !l_full : lt && !l_full;
 	assign c_push = hdr_w ? hdr_ok : c_data ? !c_full : ct && !c_full;
@@ -77,10 +84,53 @@ module fe_pack #(
 	// a frame start while a finished frame's terminator still waits leaves that terminator
 	wire keep = cut && !lost && !i_abort;
 
+	// next values of the frame flags (the same updates, in the same order, as before they
+	// were split out for busy_r)
+	reg live_l_n, live_c_n, open_l_n, open_c_n, lt_n, ct_n, lt_ab_n, ct_ab_n;
+	always @(*) begin
+		live_l_n = live_l; live_c_n = live_c; open_l_n = open_l; open_c_n = open_c;
+		lt_n = lt; ct_n = ct; lt_ab_n = lt_ab; ct_ab_n = ct_ab;
+		if (hdr_w && hdr_ok) begin
+			live_l_n = 1'b1; live_c_n = 1'b1;
+			open_l_n = 1'b1; open_c_n = 1'b1;
+		end
+		if (l_data && !l_full && y_eol && y_lastrow) begin       // last luma entry: end of frame next
+			live_l_n = 1'b0;
+			lt_n = 1'b1; lt_ab_n = 1'b0;
+		end
+		if (ctwo && !c_full && cfin) begin
+			live_c_n = 1'b0;
+			ct_n = 1'b1; ct_ab_n = 1'b0;
+		end
+		if (lt && l_push && !hdr_w && !l_data) begin
+			lt_n = 1'b0; open_l_n = 1'b0;
+		end
+		if (ct && c_push && !hdr_w && !c_data) begin
+			ct_n = 1'b0; open_c_n = 1'b0;
+		end
+		// ---- abort / overflow / restart: terminate what is open
+		if (kill) begin
+			live_l_n = 1'b0;
+			live_c_n = 1'b0;
+			if (open_l && !(lt && (!l_full || keep))) begin            // (a terminator going out now stands)
+				lt_n = 1'b1; lt_ab_n = 1'b1; open_l_n = 1'b1;
+			end
+			if (open_c && !(ct && (!c_full || keep))) begin
+				ct_n = 1'b1; ct_ab_n = 1'b1; open_c_n = 1'b1;
+			end
+		end
+		if (rst) begin
+			open_l_n = 1'b0; open_c_n = 1'b0; lt_n = 1'b0; ct_n = 1'b0;
+		end
+	end
+
 	always @(posedge clk) begin
 		ovf <= (lost || cut) && !rst;
-		// ---- samples
-		if (y_v && (live_l || hdr_w)) begin
+		// ---- samples. The luma shift register and count run on every y_v: outside a
+		// frame their content is never used, and hdr_w reloads the count (the 7 older
+		// samples are shifted out before the first data entry), so no frame state is on
+		// their enables (timing).
+		if (y_v) begin
 			lsr  <= lsr_n[63:8];
 			lcnt <= hdr_w ? 3'd1 : lcnt + 3'd1;
 		end
@@ -93,44 +143,21 @@ module fe_pack #(
 		// ---- entries
 		if (hdr_w && hdr_ok) begin
 			tag    <= tag + 2'd1;
-			live_l <= 1'b1; live_c <= 1'b1;
-			open_l <= 1'b1; open_c <= 1'b1;
 			ccnt   <= 3'd0;
-		end
-		if (l_data && !l_full && y_eol && y_lastrow) begin       // last luma entry: end of frame next
-			live_l <= 1'b0;
-			lt <= 1'b1; lt_ab <= 1'b0;
 		end
 		if (cb_data && !c_full) begin
 			ctwo <= 1'b1;
 			c_lr <= c_lastrow;
 			cfin <= c_eol && c_lastrow;
 		end
-		if (ctwo && !c_full && cfin) begin
-			live_c <= 1'b0;
-			ct <= 1'b1; ct_ab <= 1'b0;
-		end
-		if (lt && l_push && !hdr_w && !l_data) begin
-			lt <= 1'b0; open_l <= 1'b0;
-		end
-		if (ct && c_push && !hdr_w && !c_data) begin
-			ct <= 1'b0; open_c <= 1'b0;
-		end
-		// ---- abort / overflow / restart: terminate what is open
-		if (kill) begin
-			live_l <= 1'b0;
-			live_c <= 1'b0;
+		if (kill)
 			ctwo   <= 1'b0;
-			if (open_l && !(lt && (!l_full || keep))) begin            // (a terminator going out now stands)
-				lt <= 1'b1; lt_ab <= 1'b1; open_l <= 1'b1;
-			end
-			if (open_c && !(ct && (!c_full || keep))) begin
-				ct <= 1'b1; ct_ab <= 1'b1; open_c <= 1'b1;
-			end
-		end
-		if (rst) begin
-			open_l <= 1'b0; open_c <= 1'b0; lt <= 1'b0; ct <= 1'b0;
-		end
+		live_l <= live_l_n; live_c <= live_c_n;
+		open_l <= open_l_n; open_c <= open_c_n;
+		lt <= lt_n; ct <= ct_n; lt_ab <= lt_ab_n; ct_ab <= ct_ab_n;
+		l7 <= live_l_n && (y_v ? !hdr_w && lcnt == 3'd6 : lcnt == 3'd7);
+		c7 <= live_c_n && ((hdr_w && hdr_ok) ? 1'b0 : (c_v && live_c) ? ccnt == 3'd6 : ccnt == 3'd7);
+		busy_r <= live_l_n || open_l_n || lt_n || (BUG != 22 && (live_c_n || open_c_n || ct_n));
 	end
 endmodule
 `default_nettype wire

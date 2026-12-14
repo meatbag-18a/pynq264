@@ -67,6 +67,7 @@ BUGS = [
     (18, "frame", None, "fe_frame: RGB default range ignores the VIC"),
     (19, "inwr", None, "fe_inwr: header tags of the two FIFOs not compared (fe_err[3])"),
     (20, "frame", "rate_rule_tight", "fe_frame: registered take from halve's current value"),
+    (22, "pack", None, "fe_pack: busy_r ignores the chroma side's flags"),
     (21, "csc", None, "fe_csc: offset / coefficient load strobes swapped"),
     # the same faults seen from fe_video end to end
     (4, "video", "rgb_small", "fe_ds rounding, end to end"),
