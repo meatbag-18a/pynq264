@@ -24,9 +24,10 @@ in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
   extra state shifted lock timing and exposed a stale audio sample; bb30642 is cycle-identical to
   before); cap_audio dfifo BRAM 14d3c69 + aclk e5b22ed (+ tests fadbd29); h264_cavlc skid 7b55444;
   SAD_DSP 12c0b93; mbwriter BRAM 5d4392e; s2_ipred R split e933704; PACC_DSP ec9691c (+ tests c926a4a).
-- Open: (1) agent A is reproducing the **latent stale audio sample** at a discontinuity with a lock-delay
-  bench parameter (the bb30642 timing avoids it; real lock timing varies) — fix for the next package;
-  (2) DSP48E1 SIMD / accumulate has never run on the board; (3) background full suites on bb30642
+- The "stale audio sample" was a **bench bug** (a02547e): the tests located the tone phase with
+  `TONE.index()`, which picks the rising half; a stream starting on the falling half failed (~half of all
+  lock timings). `tone_phase()` fixes it; audio_e2e passes 2/2 in order on dcb9852 too. No RTL issue.
+- Open: (1) —; (2) DSP48E1 SIMD / accumulate has never run on the board; (3) background full suites on bb30642
   (sim/hdmi, sim/fe, sim/capture) still to run when the VM is quiet; (4) DSP survey #1 (s2_inv
   butterflies) held: it would not help congestion.
 - Rules added tonight (memory `feedback-area-vs-timing`): no logic-depth regression in timing fixes,
