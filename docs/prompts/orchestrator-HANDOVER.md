@@ -278,25 +278,44 @@ design's ~3,700 CARRY4 use about half of them.
 
 ## 6. Remaining Phase 7 work, in order
 
-1. **EDID proxy state machine** (running, §2.3). When it reports: record in
-   07-results ("Capture clocks"), and if `clk_sys` improved on two seeds,
-   build the next package (cp19) from master per §3 and offer it to the
-   user as a replacement for cp18 (they decide; cp18 may be mid-routing).
-2. **Read cp18's results** when they come back: post-placement and routed
+1. **EDID proxy state machine: done** (b1329ab, see the update at the top).
+   cp19 replaced cp18 on the host.
+2. **Audio packet parser on `clk_px` (TODO, the next timing fix to do while
+   cp19 runs).** `rtl/hdmi/hdmi_pkt_parse.v` (instance `b.aud.a.dec.parse`,
+   pixel clock, 148.5 MHz) is the recurring worst `clk_px` path once the
+   lane aligner and the video half were fixed:
+   - `cap_fe_top`, `b.` + `fe.` in the region, master b1329ab, seed 2:
+     `clk_px` 130.51 MHz, limiter `b.aud.a.dec.parse.step[2]`, 1.78 ns logic
+     and 5.88 ns routing (seed 1 passed at 153.70);
+   - earlier, with `fe` outside the region: `hdmi_pkt_parse.v:319` (`rs`),
+     7.15 ns, 6.0 ns routing;
+   - after the HDMI receive fix (0b166b8), the next `clk_px` path after the
+     lane aligner was `hdmi_pkt_parse`, 6.06 ns.
+   It sits in the audio/InfoFrame decode, off the passthrough data path, and
+   audio latency of a few pixel clocks is irrelevant (the 90 kHz PTS stamps
+   it), so registering the `step` / `rs` decisions or copying their
+   high-fanout enables (as 1466527 did for its neighbours) is the expected
+   fix. Gates: `sim/hdmi/run.py` (the packet-decode and audio benches first,
+   then all 17), `sim/capture/run.py` (6), a broken variant caught, and a
+   route of `cap_fe_top` on **two seeds** (recipe: `build/edidfix/route.sh`,
+   seed via `SEED`; `build/edidfix/syn/` for the netlist) with `clk_px` ≥ ~155
+   on both and `clk_sys` / FCLK0 not worse. If cp19's E0 misses `clk_px`, do
+   this first and build the next package from it.
+3. **Read cp19's results** when they come back: post-placement and routed
    clocks per job against §4.1, router convergence, region and density
    behaviour, LUT positions. Record in 07-results and the closure plan's
    status section. Decide the next step:
-   - routes and meets timing on every clock → step 3;
-   - misses by a little → fix the worst paths (§4.4 for the capture side;
+   - routes and meets timing on every clock → step 4;
+   - misses by a little → fix the worst paths (step 2 for `clk_px`; §4.4 for the capture side;
      the core's paths from the routed log) and/or B2 area candidates (§4.3),
      then a new package;
    - does not route → density: area candidates, region tuning (the
      rectangle has room: `b.` + `fe.` need ~8,200 of 13,600 positions and
      ~800 of 1,700 chain sites), placement options.
-3. **Bitstream:** from a routed job's `top.fasm` (in the results tarball):
+4. **Bitstream:** from a routed job's `top.fasm` (in the results tarball):
    `fasm2frames` and `xc7frames2bit` as `rtl/hdmi/build.sh` does. Tick
    Phase 6b's last exit item (timing closure) and the closure plan.
-4. **Board, with the user** (their board time):
+5. **Board, with the user** (their board time):
    - passthrough on the TV with this fork-built bitstream (one earlier fork
      build gave a bad picture; if so, compare with `-o carry-di-bypass=fit`);
      reload the known-good passthrough afterwards
@@ -309,10 +328,10 @@ design's ~3,700 CARRY4 use about half of them.
    - Phase 7 exit runs with `mirrorctl`: 1080p30 H.264 + audio with the
      passthrough running, CBR holding its rate, a 1-hour recording in A/V
      sync with no TS continuity errors.
-5. **Simulation gaps worth closing** (VM, while the host works): a whole
+6. **Simulation gaps worth closing** (VM, while the host works): a whole
    1080p frame through `enc_top` (only ≤ 176×144 so far); the pump's C code
    against the simulated encoder registers (it has a HAL).
-6. Lower priority, already listed elsewhere: F2 formal proofs, S stress
+7. Lower priority, already listed elsewhere: F2 formal proofs, S stress
    harness, R `repro.sh` (docs/todo-results.md); the fork-built passthrough
    picture investigation; motion-search notes (c1c2 has no diagonal ±2
    points; the non-default even + coarse build reads `p_s1` depth 15);
