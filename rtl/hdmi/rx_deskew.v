@@ -46,8 +46,8 @@ module rx_deskew (
 		e_r  <= e;
 		se_r <= se;
 	end
-	localparam M_IDLE = 0, M_WIN = 1, M_EVAL = 2, M_CMP = 3;
-	reg [1:0]  mst;
+	localparam M_IDLE = 0, M_WIN = 1, M_EVAL = 2, M_DIF = 3, M_CMP = 4;
+	reg [2:0]  mst;
 	reg [2:0]  wcnt;
 	reg [2:0]  seen;
 	reg [2:0]  t0, t1, t2;
@@ -79,13 +79,16 @@ module rx_deskew (
 			M_EVAL: begin
 				all_seen <= &seen;
 				tmax <= (t0 > t1) ? ((t0 > t2) ? t0 : t2) : ((t1 > t2) ? t1 : t2);
+				mst  <= M_DIF;
+			end
+			M_DIF: begin     // the delays registered before the compare (timing)
+				dnew <= {tmax - t2, tmax - t1, tmax - t0};
 				mst  <= M_CMP;
 			end
 			default: begin   // M_CMP
-				dnew <= {tmax - t2, tmax - t1, tmax - t0};
 				mst  <= M_IDLE;
 				if (all_seen && !locked) begin
-					if ({tmax - t2, tmax - t1, tmax - t0} == cand) begin
+					if (dnew == cand) begin
 						agree <= agree + 4'd1;
 						if (agree == 4'd7) begin
 							locked <= 1'b1;
@@ -94,7 +97,7 @@ module rx_deskew (
 						end
 					end else begin
 						agree <= 0;
-						cand <= {tmax - t2, tmax - t1, tmax - t0};
+						cand <= dnew;
 					end
 				end
 			end
