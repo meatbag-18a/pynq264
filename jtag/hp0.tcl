@@ -217,6 +217,7 @@ proc cap_test {} {
     # ~670 blocks, the index 512): nothing may be dropped; the PS side (this script) reads
     # everything afterwards
     if {![cap_reset 0x0A100000 0x100000]} return
+    # TS_RATE 2083: FCLK0 = 100 MHz under ps7_init alone; the pump runs FCLK0 at 90.91 MHz -> 1894
     p_wr 0x28 2083; p_wr 0x2C [expr {(360 << 16) | 192}]
     p_wr 0x04 0x36                  ;# source on
     sleep 1000
