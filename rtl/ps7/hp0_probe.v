@@ -21,7 +21,7 @@
 //   0x1C B_OK     RO OKAY responses
 //   0x20 B_ERR    RO non-OKAY responses
 //   0x24 AFI      RO [7:0] SAXIHP0WCOUNT, [13:8] SAXIHP0WACOUNT (AFI write FIFO levels)
-//   0x28 TS_RATE  RW test source: clocks per word (reset 2083: 48 kHz words at 100 MHz)
+//   0x28 TS_RATE  RW test source: clocks per word (reset 1894: 48 kHz words at FCLK0 = 90.91 MHz)
 //   0x2C TS_BLK   RW [7:0] samples per block (reset 192), [31:16] PTS step (reset 360)
 //   0x30 TS_WORDS RO words the test source emitted
 //   0x34 TS_STALL RO clocks the test source waited for s_ready
@@ -62,7 +62,7 @@ module hp0_probe (
     // probe top control
     output reg         sel_cap = 1'b0,
     output reg         ts_en = 1'b0,
-    output reg  [15:0] ts_rate = 16'd2083,
+    output reg  [15:0] ts_rate = 16'd1894,
     output reg  [7:0]  ts_blk = 8'd192,
     output reg  [15:0] ts_pts_step = 16'd360,
     input  wire [31:0] ts_words,
@@ -111,7 +111,7 @@ module hp0_probe (
     always @(posedge aclk) begin
         start <= 1'b0;
         if (!aresetn) begin
-            sel_cap <= 1'b0; ts_en <= 1'b0; ts_rate <= 16'd2083; ts_blk <= 8'd192; ts_pts_step <= 16'd360;
+            sel_cap <= 1'b0; ts_en <= 1'b0; ts_rate <= 16'd1894; ts_blk <= 8'd192; ts_pts_step <= 16'd360;
             awcache <= 4'b0011; awprot <= 3'b000; len <= 4'd15;
             addr <= 32'h0A00_0000; count <= 32'd1; seed <= 32'd0;
         end else if (r_wr) case (r_waddr)

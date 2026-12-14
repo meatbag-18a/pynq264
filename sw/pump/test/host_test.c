@@ -75,6 +75,11 @@ int main(void)
 	EQ("CPU_2x", 216666666u, c.cpu_2x);
 	EQ("CPU_1x", 108333333u, c.cpu_1x);
 	EQ("UART ref", 100000000u, c.uart_ref);
+	EQ("FCLK0, ps7_init", 100000000u, clk_fpga_hz(&c, 0x00200500u));
+	EQ("FCLK0 ctrl", 0x00100B00u, clk_fpga_ctrl(0x00200500u, FCLK0_DIV0, FCLK0_DIV1));
+	EQ("FCLK0 ctrl keeps other bits", 0xC0100B01u, clk_fpga_ctrl(0xC3F03F31u, FCLK0_DIV0, FCLK0_DIV1));
+	EQ("FCLK0, pump", 90909090u, clk_fpga_hz(&c, clk_fpga_ctrl(0x00200500u, FCLK0_DIV0, FCLK0_DIV1)));
+	EQ("FCLK0_HZ", (1000000000u + 5u) / 11u, FCLK0_HZ);
 	EQ("bypassed PLL", 50000000u, clk_pll_hz(50000000u, ARM_PLL_CTRL_V | 0x10));
 
 	uint32_t cd = 0, bdiv = 0;

@@ -20,7 +20,7 @@
 // Unused PS7 inputs are tied to 0 by nextpnr-xilinx, as in ps7_axi.v.
 `default_nettype none
 module ps7_mode_a (
-    output wire        aclk,         // FCLK0, 100 MHz after ps7_init
+    output wire        aclk,         // FCLK0: 100 MHz after ps7_init, 90.91 MHz once the pump runs (sw/pump/clk.h FCLK0_HZ)
     output wire        aresetn,
     input  wire        clk_core,     // S_AXI_HP2 / HP3 clock
     // ---- audio capture (hdmi_rx_board CAPTURE = 2)

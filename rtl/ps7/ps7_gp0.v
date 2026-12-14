@@ -5,7 +5,7 @@
 // FCLK0 runs only after ps7_init (U-Boot SPL, or jtag/bringup.sh gate).
 `default_nettype none
 module ps7_gp0 (
-    output wire        aclk,      // FCLK0, 100 MHz after ps7_init
+    output wire        aclk,      // FCLK0: 100 MHz after ps7_init, 90.91 MHz once the pump runs (sw/pump/clk.h FCLK0_HZ)
     output wire        aresetn,   // synchronous to aclk
     output wire [11:0] awid,   output wire [31:0] awaddr, output wire [3:0] awlen,
     output wire        awvalid, input  wire        awready,

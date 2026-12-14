@@ -249,9 +249,34 @@ static void net_start(void)
 
 static unsigned mhz(uint32_t hz) { return (hz + 500000u) / 1000000u; }
 
+/* FCLK0 from ps7_init's 100 MHz to FCLK0_HZ (clk.h), before anything uses the PL. The SPL's
+ * ps7_post_config has already released the FPGA resets, and a bitstream may be running, so
+ * the PL's FCLK0 logic is held in reset around the change: FPGA_RST_CTRL[0] drives
+ * FCLKRESETN[0] low, which every FCLK0 block takes as an asynchronous reset (released
+ * through a two-flop synchroniser, rtl/ps7/ps7_mode_a.v), so no flop sees the divider
+ * switch outside reset. The waits (256 SLCR reads each, at least one CPU_1x period apiece,
+ * so over 2 us: hundreds of FCLK0 periods) let the reset reach the PL before the switch
+ * and the new clock settle before the release (no assumption that the divider switch is
+ * glitch-free). The other FPGA_RST_CTRL bits are put back as found. */
+static void fclk0_init(void)
+{
+	REG(SLCR_UNLOCK) = SLCR_UNLOCK_KEY;
+	uint32_t rst = REG(FPGA_RST_CTRL);
+	REG(FPGA_RST_CTRL) = rst | 1u;
+	for (int i = 0; i < 256; i++)
+		(void)REG(FPGA_RST_CTRL);
+	REG(FPGA0_CLK_CTRL) = clk_fpga_ctrl(REG(FPGA0_CLK_CTRL), FCLK0_DIV0, FCLK0_DIV1);
+	for (int i = 0; i < 256; i++)
+		(void)REG(FPGA0_CLK_CTRL);
+	REG(FPGA_RST_CTRL) = rst;
+	REG(SLCR_LOCK) = SLCR_LOCK_KEY;
+	dsb();
+}
+
 int main(void)
 {
 	mmu_cache_init();
+	fclk0_init();
 
 	clk_compute(&clk, PS_CLK_HZ, REG(ARM_PLL_CTRL), REG(DDR_PLL_CTRL), REG(IO_PLL_CTRL),
 	            REG(ARM_CLK_CTRL), REG(CLK_621_TRUE), REG(UART_CLK_CTRL));
@@ -262,6 +287,8 @@ int main(void)
 	printf("  CPU %u MHz (ARM PLL %u, DDR PLL %u, IO PLL %u MHz), CPU_3x2x %u MHz\n",
 	       mhz(clk.cpu_6x4x), mhz(clk.arm_pll), mhz(clk.ddr_pll), mhz(clk.io_pll),
 	       mhz(clk.cpu_3x2x));
+	printf("  FCLK0 %u kHz (FPGA0_CLK_CTRL 0x%08x)\n", U(clk_fpga_hz(&clk, REG(FPGA0_CLK_CTRL)) / 1000u),
+	       U(REG(FPGA0_CLK_CTRL)));
 	printf("  UART0 ref %u MHz, %u baud (CD %u, BDIV %u)\n", mhz(clk.uart_ref), baud, U(uart_cd),
 	       U(uart_bdiv));
 	printf("  IDCODE 0x%08x, silicon rev field %u\n", U(REG(PSS_IDCODE)), U(REG(DEVCFG_MCTRL) >> 28));

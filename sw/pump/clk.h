@@ -15,6 +15,15 @@ struct ps_clocks {
 	uint32_t uart_ref;
 };
 
+/* FCLK0, the PL's register / AXI clock (both register blocks, cap_audio, fe_video's FCLK0
+ * side, S_AXI_HP0 / HP1, M_AXI_GP0). ps7_init (vendored, not modified) programs
+ * FPGA0_CLK_CTRL to IO PLL / 5 / 2 = 100 MHz; the pump reprograms it at boot (main.c
+ * fclk0_init) to IO PLL / 11 / 1 = 90.91 MHz, the PL's timing target. Every FCLK0 cycle
+ * count in the pump derives from FCLK0_HZ. */
+#define FCLK0_DIV0      11u
+#define FCLK0_DIV1      1u
+#define FCLK0_HZ        90909091u            /* 1000 MHz / 11, rounded */
+
 /* Register values in, Hz out */
 uint32_t clk_pll_hz(uint32_t ps_clk, uint32_t pll_ctrl);
 void clk_compute(struct ps_clocks *c, uint32_t ps_clk, uint32_t arm_pll_ctrl, uint32_t ddr_pll_ctrl,
@@ -24,6 +33,11 @@ void clk_compute(struct ps_clocks *c, uint32_t ps_clk, uint32_t arm_pll_ctrl, ui
 /* Zynq UART: baud = ref / (CD * (BDIV + 1)), CD in 1..65535 (BAUDGEN), BDIV in 4..254
  * (BAUD_RATE_DIVIDER), MR.CLKS = 0. Picks the closest pair (smallest BDIV on a tie) and
  * returns the resulting baud rate, 0 if none fits. */
+/* FPGAn_CLK_CTRL: the value with SRCSEL = IO PLL and the two divisors (1..63), other bits
+ * kept; and the clock a value gives (SRCSEL 0/1 IO PLL, 2 ARM PLL, 3 DDR PLL). */
+uint32_t clk_fpga_ctrl(uint32_t old, uint32_t div0, uint32_t div1);
+uint32_t clk_fpga_hz(const struct ps_clocks *c, uint32_t fpga_clk_ctrl);
+
 uint32_t clk_uart_divisors(uint32_t ref_hz, uint32_t baud, uint32_t *cd, uint32_t *bdiv);
 
 /* GEM0_CLK_CTRL: TX clock = source / (DIVISOR0 * DIVISOR1), each 1..63. ps7_init: IO PLL

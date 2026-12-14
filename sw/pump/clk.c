@@ -46,6 +46,22 @@ void clk_compute(struct ps_clocks *c, uint32_t ps_clk, uint32_t arm_pll_ctrl, ui
 	c->uart_ref = src / div_field(uart_clk_ctrl);
 }
 
+uint32_t clk_fpga_ctrl(uint32_t old, uint32_t div0, uint32_t div1)
+{
+	return (old & ~0x03F03F30u) | ((div1 & 0x3F) << 20) | ((div0 & 0x3F) << 8);
+}
+
+uint32_t clk_fpga_hz(const struct ps_clocks *c, uint32_t fpga_clk_ctrl)
+{
+	uint32_t src, d1 = (fpga_clk_ctrl >> 20) & 0x3F;
+	switch ((fpga_clk_ctrl >> 4) & 3) {           /* FPGAn_CLK_CTRL.SRCSEL */
+	case 2:  src = c->arm_pll; break;
+	case 3:  src = c->ddr_pll; break;
+	default: src = c->io_pll; break;
+	}
+	return src / div_field(fpga_clk_ctrl) / (d1 ? d1 : 1);
+}
+
 uint32_t clk_uart_divisors(uint32_t ref_hz, uint32_t baud, uint32_t *cd, uint32_t *bdiv)
 {
 	uint32_t best_err = 0xFFFFFFFFu, best = 0;

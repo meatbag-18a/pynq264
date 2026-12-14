@@ -18,6 +18,8 @@
 #define ARM_CLK_CTRL    (SLCR_BASE + 0x120)
 #define UART_CLK_CTRL   (SLCR_BASE + 0x154)
 #define CLK_621_TRUE    (SLCR_BASE + 0x1C4)
+#define FPGA0_CLK_CTRL  (SLCR_BASE + 0x170)   /* FCLK0: [5:4] SRCSEL, [13:8] DIVISOR0, [25:20] DIVISOR1 */
+#define FPGA_RST_CTRL   (SLCR_BASE + 0x240)   /* [0] FPGA0_OUT_RST: 1 = FCLKRESETN[0] low */
 #define PSS_IDCODE      (SLCR_BASE + 0x530)
 #define OCM_CFG         (SLCR_BASE + 0x910)
 #define L2C_RAM         (SLCR_BASE + 0xA1C)

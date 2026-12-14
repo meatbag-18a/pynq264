@@ -32,7 +32,7 @@ only steers the QP (one or two frames late, which the rate control accounts for:
 in flight) and can ask for an IDR. The index entry reports what was actually used.
 
 ## Clocks and buses
-- Registers on FCLK0 (100 MHz) like the capture engine; the core, the sequencer and all
+- Registers on FCLK0 (90.91 MHz, set by the pump; `sw/pump/clk.h` FCLK0_HZ) like the capture engine; the core, the sequencer and all
   four of the encoder's AXI masters run on the core clock (`clk_core`, 71.67 MHz). Crossings
   (`rtl/enc/enc_cdc.v`, `enc_regs.v`, `enc_seq.v`):
   - RING_BASE, RING_SIZE, IN_BASE, REF_BASE, IDR_INTERVAL, WD_LIMIT are **taken over at the

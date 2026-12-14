@@ -7,7 +7,7 @@
 # MMCM / PS7 parameters or given on its command line, as for the draft top):
 #   clk_core   71.67 MHz, msys CLKOUT1 (hdmi_rx_board MSYS_CORE = 1): h264_core, rtl/enc's
 #              core-clock half, S_AXI_HP2 / HP3
-#   FCLK0      100 MHz from the PS7: both register blocks, cap_audio, fe_video's FCLK0 side,
+#   FCLK0      90.91 MHz from the PS7 (IO PLL / 11, set by the pump at boot; ps7_init's 100 MHz before): both register blocks, cap_audio, fe_video's FCLK0 side,
 #              S_AXI_HP0 / HP1, M_AXI_GP0
 #   pixel      up to 148.5 MHz, recovered: fe_video's pixel side (and the passthrough)
 # Asynchronous groups: clk_core <-> FCLK0 cross only through rtl/enc/enc_cdc.v

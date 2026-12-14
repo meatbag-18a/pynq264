@@ -6,7 +6,7 @@ document is the contract between `rtl/ps7/cap_audio.v` (F1) and `sw/pump` (F2/F3
 definitions: `sw/pump/capture_regs.h`. Version 1 (VERSION[15:0] = 1).
 
 ## Clocks and buses
-- One clock: FCLK0 (100 MHz after ps7_init). M_AXI_GP0 registers, the S_AXI_HP0 master and
+- One clock: FCLK0 (90.91 MHz = IO PLL / 11, set by the pump at boot, `sw/pump/main.c` `fclk0_init`; 100 MHz after ps7_init alone). M_AXI_GP0 registers, the S_AXI_HP0 master and
   the audio FIFO's read side all run on it.
 - S_AXI_HP0: AXI3, 64-bit (AFI default: ps7_init writes no AFI register), INCR bursts of
   1-16 beats, AWID/WID 0, AWCACHE from CTRL (default 3), AWPROT secure (bit 1 forced 0:
@@ -46,7 +46,7 @@ PL bus before ps7_init, the bitstream and ps7_post_config (`docs/board/pynq-z1.m
 | 0x44 | AXI_ERR | RO | HP0 write responses that were not OKAY |
 | 0x48 | FILL | RO | bytes allocated in the ring and not released (allocated − RD_PTR) |
 | 0x4C | IN_WORDS | RO | stream words taken from the audio FIFO (also while disabled: discarded) |
-| 0x50 | PTS_LO | RO | current 90 kHz PTS [31:0] (the PTS that stamps the audio blocks and, later, video frames; sysclk-based, synchronised into FCLK0, 3-4 clocks late). Reading it latches bit 32 |
+| 0x50 | PTS_LO | RO | current 90 kHz PTS [31:0] (the PTS that stamps the audio blocks and, later, video frames; sysclk-based, synchronised into FCLK0, 4-5 clocks late). Reading it latches bit 32 |
 | 0x54 | PTS_HI | RO | [0] PTS bit 32 as of the last PTS_LO read: read LO then HI for a consistent 33-bit value. Use for PCR: the PL clock, not the ARM timer. 0 in the probe top |
 | 0x58 | HDMI_ST | RO (W: clear) | bring-up status of the HDMI side (below); any write clears [17]. 0x58-0x64 read 0 unless the design is built with `STATUS_GP0 = 1` (mode A) |
 | 0x5C | HDMI_MODE | RO | [12:0] active width, [27:16] active height (mode detector) |
@@ -147,7 +147,7 @@ All other registers, the ring, the index and the stream format are the same.
 ## Probe top extras (`ps7_hp0_probe_top`, 0x43C01000)
 For running pump's capture path without HDMI: CTRL (0x04) [1] = HP0 owned by the capture
 engine, [2] = synthetic source on, [7:4] AWCACHE for the probe (write 3); TS_RATE (0x28)
-FCLK0 clocks per word (2083 ≈ 48 kHz); TS_BLK (0x2C) [7:0] samples per block, [31:16] PTS
+FCLK0 clocks per word (reset 1894 ≈ 48 kHz at 90.91 MHz); TS_BLK (0x2C) [7:0] samples per block, [31:16] PTS
 step. Synthetic stream: header seq from 0, PTS from 0 in steps of TS_BLK[31:16], fs code 2,
 B = 1, disc on the first block; samples L = running count from 0, R = ~L, flags 0. The
 source restarts from 0 each time it is switched on; it waits (never drops) when the engine
