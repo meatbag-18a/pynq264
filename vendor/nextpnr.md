@@ -607,3 +607,13 @@ Installed by hand on 2026-12-13 (an incremental build of `4af8fe5`'s tree in
 The next normal `pynq/install.sh` rebuilds nextpnr from the pin and
 installs over `nextpnr-himbaechel`; the `.orig`, `.f29e8ae`, `.dce200b`, `.9935c3f`, `.68242b5`, `.95024cd` and `.dd7d580` files stay
 until removed.
+
+## Pin 286bb6a6 (2026-12-15): branch `cp25-nextpnr`
+
+`cp25-nextpnr` = `lut-density-on-fast2` e9726a39 (lut-density-on-fast b3f3ee59 merged with
+parallel-nextpnr master 0ebe08db: router2 defaults `--router2-stale-skip pop`, pins partitioning
+levels 2, `--router2-spec-batch 8`; router files only) merged with `dsp-sdf-timing` 12e6afcf
+(per-configuration DSP48E1 timing from X-Ray's SDF, section above). Clean merges. Host binary for
+package cp25: `build/nextpnr-cp25/obj/nextpnr-himbaechel`, sha256 ab23b1cd101443b8…, version
+1.0.0-654-g286bb6a6; it needs `build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin` (6a519eeb…) for the DSP
+timing. Not pushed: the branches exist only in this machine's submodule until the user approves a push.
