@@ -198,7 +198,7 @@ def evaluate(name, regs, cells, bn, fan, nb, labels_file=None):
 def args(name):
     return ' '.join(f'-o region={p}:{r[0]},{r[1]},{r[2]},{r[3]}' for p, r in PLANS[name])
 
-if __name__ == '__main__':
+if __name__ == "__main__" and sys.argv[1] != "--none":
     if sys.argv[1] == '--args':  # plan.py --args <plan>: the core's -o region options (without the capture's)
         print(args(sys.argv[2])); sys.exit(0)
     cells, bn, fan, nb = load(sys.argv[1])

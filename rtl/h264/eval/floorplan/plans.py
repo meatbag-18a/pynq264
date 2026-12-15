@@ -18,11 +18,11 @@ def grp(prefixes, r): return [(p, r) for p in prefixes]
 # Plan A (coarse): pipeline stages. P (window cache, both SAD consumers, ME/MC/MV prediction) is bound by its 42.5
 # BRAM36 to columns 59 and 93 over y 0-129; S1 (intra) takes the pocket under the PS and its DSP columns 28/39;
 # S2 (intra prediction, transform, recon writer, coefficient buffer) the rest of the middle band (it encloses P and
-# shares its slack); S3 (entropy) the bottom right under the capture region.
+# shares its slack); S3 (entropy) the bottom right under the capture region (overlapping S2 by two columns, x 119-122).
 PLANS['A'] = (grp([C + 'u_win.', C + 'u_psad.', C + 'u_p.', C + 'ly_', C + 'psad_'], (58, 0, 97, 129))
               + grp([C + 'u_s1.'], (0, 105, 57, 156))
               + grp([C + 'u_ip.', C + 'u_x.', C + 'u_wr.', C + 'u_cb.'], (58, 0, 122, 156))
-              + grp(S3, (123, 104, 186, 156)))
+              + grp(S3, (119, 104, 186, 156)))
 # Plan B (finer): one region per large block; the P cluster (window, ly_data, psad_a/b, the SAD array, ME, MC: 512-bit
 # buses between them) stays one region; u_x split into its forward half (fwd, q, ldc: q's DSPs in column 68) and the
 # rest (s2_xform top, inv, ro, co, cdc), overlapping where the s2_xform hub talks to both; u_wr and u_cb left free.

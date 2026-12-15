@@ -2227,3 +2227,144 @@ The other 120 of cp24's 200 worst paths (p_refwin `l0_y` → `l_ra`, 56; enc_seq
 p_refwin DSPs at lines 387 (AREG/BREG/CREG, no MREG/PREG) and 291 (AREG) through input registers
 that are timed as combinational. These are not real FF→FF paths, so they were left for the
 per-configuration DSP model.
+
+### cp26 core floorplan (soft regions for the H.264 core)
+
+Why: cp25 P0 (capture in `b.`/`fe.` regions, core free, `-o lut-density=0.72`) stalls in router2 at
+~5,000 overused wires and reaches 76.4 MHz `clk_core` after placement. The core's blocks are smeared
+over the chip: the window cache's 36 BRAMs sit in columns 19, 48, 59, 93 and 138; S2's `u_ip` and
+`u_p.u_mc` sit in the pocket under the PS while `u_x` is above it. Overuse at iteration 20
+(`summary/E0-heatmap-iter20.txt`, x across) peaks at x 48–80, y 48–104 and x 24–64, y 104–120. That is
+the left edge of the middle band and the corner under the PS7, and it carries traffic between the pocket
+and the band. (The `hm_congestion_by_coordinate` CSVs have one row per x, 188 rows.)
+
+Scripts: `rtl/h264/eval/floorplan/` (`index.sh` pickles P0, `blocks.py` census, `plan.py` + `plans.py`
+plans and checks, `check.sh` runs the fork up to region matching, `fork_regions.py` reads its log). Scratch: `build/floorplan/` (pickle of P0, check runs).
+Nothing here was placed.
+
+**Device (prjxray grid, LUT positions = 8 per CLB tile).** 53,200 positions; cp25 used 34,657 (65 %).
+PS7 at X32Y51, with no fabric at x < 53, y < 105. Its interface column is x 50, y 1–103, and cp25 put the
+HP masters (`enc.refrd`, `enc.recwr`) at x 53–54, y 1–38. The clock/config hole is x 111–127, y 0–104.
+BRAM columns: 19 and 48 (y ≥ 105 only), 59 and 93 (full height), 138 and 167 (y 0–103 is inside the
+capture rectangle). DSP columns: 28 and 39 (y ≥ 105), 68, 147, 158. The capture rectangle x 119–183,
+y 0–103 has 13,600 positions; `b.`/`fe.` used 6,651 of them in cp25 (49 %).
+
+**Blocks** (cp25 P0; a cell's block comes from its name, else the net it drives, else its neighbours, the
+fork's rule; LUT positions as placed; x/y = 10th–90th percentile of the cells):
+
+| block | LUT cells | LUT pos. | FF | CARRY4 | LUT-RAM | BRAM36 | DSP | cp25 x p10–p90 | cp25 y p10–p90 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| u_s1 | 4,738 | 4,080 | 3,884 | 411 | 24 | 2 | 28 | 74–106 | 82–146 |
+| u_ip | 4,013 | 3,313 | 1,951 | 370 | 432 | 0.5 | – | 33–70 | 97–148 |
+| u_cavlc | 3,000 | 2,565 | 1,633 | 84 | 112 | – | – | 110–172 | 10–146 |
+| u_win | 2,568 | 2,393 | 2,821 | 102 | 35 | 36 | 11 | 13–92 | 8–138 |
+| u_x.u_inv | 1,865 | 1,640 | 861 | 296 | 192 | 1 | – | 64–102 | 12–117 |
+| core glue (`enc.core.*`) | 1,800 | 1,431 | 2,658 | 109 | 102 | 4 | 3 | 23–120 | 13–131 |
+| u_p.u_me | 1,868 | 1,365 | 684 | 86 | 764 | – | 1 | 53–119 | 68–149 |
+| u_x (s2_xform top) | 1,229 | 1,148 | 667 | 104 | 17 | – | – | 78–102 | 19–137 |
+| u_mbw | 1,330 | 1,114 | 699 | 114 | 4 | 1 | – | 102–142 | 28–124 |
+| u_pk | 1,285 | 1,098 | 363 | 48 | 56 | – | – | 123–162 | 123–145 |
+| u_x.u_fwd | 1,211 | 1,030 | 506 | 170 | 112 | – | – | 57–83 | 9–82 |
+| u_x.u_ldc | 928 | 881 | 929 | 54 | 0 | – | – | 73–99 | 21–82 |
+| u_x.u_q | 859 | 753 | 188 | 46 | 13 | – | 8 | 83–103 | 8–70 |
+| u_cb | 779 | 652 | 769 | 20 | 104 | 1 | – | 74–106 | 6–84 |
+| u_p (p_s1 top) | 579 | 484 | 431 | 41 | 0 | – | 1 | 103–132 | 111–150 |
+| u_psad | 778 | 483 | 83 | 136 | 0 | – | 20 | 24–64 | 54–110 |
+| u_p.u_mc | 548 | 443 | 627 | 63 | 176 | 2 | – | 23–64 | 103–125 |
+| u_wr | 452 | 344 | 543 | 54 | 0 | 4 | 1 | 53–106 | 45–106 |
+| u_p.u_mvp | 238 | 221 | 149 | 7 | 0 | 4.5 | – | 120–133 | 133–149 |
+| u_x.u_ro | 346 | 213 | 8 | 2 | 184 | – | – | 64–74 | 27–82 |
+| u_sh, u_x.u_co, u_feed | 412 | 281 | 83 | 25 | 202 | – | – | | |
+
+Outside `enc.core`: `enc.nalwr` 587, `enc.regs` 553, `enc.feeder` 231, `enc.seq` 187, `enc.recwr` 115,
+`enc.refrd` 88 positions; `ps.cap` 985.
+
+**Connections** (signal bits, nets of fanout ≤ 2,000, one count per driver block → sink block; core glue
+split by register name; full list in `build/floorplan/blocks.tsv`):
+- P cluster, the heaviest by far: `u_win` → the core's window muxes, 763; → `ly_data`, 512 → `psad_b`
+  512 → `u_psad`; `ly_data` → `u_p.u_mc`, 512; `u_p.u_me` → `psad_a`, 512 → `u_psad`. `u_p` ↔ `u_me` 324,
+  ↔ `u_mvp` 220, ↔ `u_win` 78.
+- `s2_xform` inside: `u_x` ↔ `u_ldc` 561, ↔ `u_q` 324, ↔ `u_inv` 199, ↔ `u_fwd` 86; `u_inv` ↔ `u_ldc`
+  270, → `u_ro` 160.
+- Between stages: `s1f` → `u_s1` 128 and → `u_me` 128; `cx1` → `u_s1` 64; glue ↔ `u_ip` 225 (modes,
+  `cx2`, MB record); `u_ip` ↔ `u_inv` 84, ↔ `u_fwd` 76, ↔ `u_x` 59; `u_mc` → `u_ip` 68; `u_ro` → `u_ip` 61
+  and → `u_wr` 134; `u_co` → `u_cb` 91; `u_cb` → `u_mbw` 195; `u_cavlc` ↔ `u_feed` 79, → `u_pk` 40;
+  `u_pk` → `enc.nalwr` 40. `u_s1` talks to nothing else but `u_ip` (19).
+
+**Plans** (`plans.py`; with the capture's `-o region=b.:119,0,183,103 -o region=fe.:119,0,183,103`
+and `-o lut-density=0.72` as in cp25; `plan.py --args A|B` prints them):
+
+A (coarse, pipeline stages):
+
+    -o region=enc.core.u_win.:58,0,97,129 -o region=enc.core.u_psad.:58,0,97,129 -o region=enc.core.u_p.:58,0,97,129 -o region=enc.core.ly_:58,0,97,129 -o region=enc.core.psad_:58,0,97,129 -o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_ip.:58,0,122,156 -o region=enc.core.u_x.:58,0,122,156 -o region=enc.core.u_wr.:58,0,122,156 -o region=enc.core.u_cb.:58,0,122,156 -o region=enc.core.u_mbw.:119,104,186,156 -o region=enc.core.u_cavlc.:119,104,186,156 -o region=enc.core.u_pk.:119,104,186,156 -o region=enc.core.u_sh.:119,104,186,156 -o region=enc.core.u_feed.:119,104,186,156 -o region=enc.core.u_arb.:119,104,186,156
+
+B (finer, one region per large block):
+
+    -o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_win.:58,0,97,124 -o region=enc.core.u_psad.:58,0,97,124 -o region=enc.core.u_p.u_me.:58,0,97,124 -o region=enc.core.u_p.u_mc.:58,0,97,124 -o region=enc.core.ly_:58,0,97,124 -o region=enc.core.psad_:58,0,97,124 -o region=enc.core.u_p.:58,95,97,140 -o region=enc.core.u_x.u_q.:68,0,118,60 -o region=enc.core.u_x.u_fwd.:68,0,118,60 -o region=enc.core.u_x.u_ldc.:68,0,118,60 -o region=enc.core.u_x.:81,30,118,104 -o region=enc.core.u_ip.:58,105,118,156 -o region=enc.core.u_mbw.:119,104,150,156 -o region=enc.core.u_pk.:119,104,150,156 -o region=enc.core.u_arb.:119,104,150,156 -o region=enc.core.u_cavlc.:143,104,186,156 -o region=enc.core.u_feed.:143,104,186,156 -o region=enc.core.u_sh.:143,104,186,156
+
+**Capacities.** "pos." = the region's cells' LUT positions in cp25 P0 against the rectangle's. "cp26 need"
+= the fork's bound for the cp26 netlist (two LUT cells per position where they may pair, up to one
+each). BRAM and DSP are demand / sites in the rectangle.
+
+| plan | region | rectangle | pos. (cp25) | fill | cp26 need | BRAM36 | DSP |
+|---|---|---|---:|---:|---|---:|---:|
+| A | P: u_win, u_psad, u_p, ly_, psad_ | 58,0,97,129 | 5,906 / 12,000 | 49 % | 36–60 % | 42.5 / 50 | 33 / 50 |
+| A | S1: u_s1 | 0,105,57,156 | 4,101 / 6,400 | 64 % | 42–75 % | 2 / 20 | 28 / 40 |
+| A | S2: u_ip, u_x, u_wr, u_cb (encloses P) | 58,0,122,156 | 10,079 / 23,600 | 43 % | 27–50 % | 6.5 / 60 | 9 / 60 |
+| A | S3: u_mbw, u_cavlc, u_pk, u_sh, u_feed, u_arb | 119,104,186,156 | 5,029 / 8,000 | 63 % | 41–74 % | 1 / 20 | 0 / 40 |
+| B | S1: u_s1 | 0,105,57,156 | 4,101 / 6,400 | 64 % | 42–76 % | 2 / 20 | 28 / 40 |
+| B | P: u_win, u_psad, u_me, u_mc, ly_, psad_ | 58,0,97,124 | 5,113 / 11,520 | 44 % | 33–56 % | 38 / 48 | 32 / 48 |
+| B | P control: u_p (top, mvp, dec) | 58,95,97,140 | 807 / 4,224 | 19 % | 12–19 % | 4.5 / 18 | 1 / 18 |
+| B | forward transform: u_q, u_fwd, u_ldc | 68,0,118,60 | 2,540 / 7,424 | 34 % | 21–41 % | 0 / 11 | 8 / 22 |
+| B | u_x (top, inv, ro, co, cdc) | 81,30,118,104 | 3,228 / 6,336 | 51 % | 30–57 % | 1 / 15 | 0 / 0 |
+| B | u_ip | 58,105,118,156 | 3,353 / 8,400 | 40 % | 26–48 % | 0.5 / 20 | 0 / 20 |
+| B | S3a: u_mbw, u_pk, u_arb | 119,104,150,156 | 2,340 / 4,400 | 53 % | 35–64 % | 1 / 10 | 0 / 20 |
+| B | S3b: u_cavlc, u_feed, u_sh | 143,104,186,156 | 2,738 / 4,400 | 62 % | 42–74 % | 0 / 10 | 0 / 40 |
+
+- Overlapping regions are checked together: `plan.py` checks every set of regions against the sites in
+  the union of their rectangles. Tightest sets: A BRAM, P alone, 42.5 / 50 (15 % spare); A DSP, P + S2,
+  43 / 60; B BRAM, P + u_x, 39 / 48 (19 %); B DSP, P + forward transform in column 68, 41 / 48 (15 %).
+- Combined fill: a water-filling estimate spreads each region and the unconstrained cells as evenly as
+  the rectangles allow, ignoring connectivity. Both plans come out at 67–70 % in every region, 68 % on
+  the device.
+- Unconstrained: A 4,162 positions (HP masters, feeder, `nalwr`, `regs`, `idx`, `ps.cap`, the
+  remaining core glue such as `s1f`, `s1a_*`, `cx*` and statistics); B 5,154 (adds `u_cb` and `u_wr`).
+  x 53–57, y 0–104, next to the PS interface, is left out of every region for them.
+
+**Reasoning.**
+- P is bound by its BRAMs. It needs 42.5 BRAM36 and 33 DSPs close together, because its 512-bit buses
+  (`ly_data`, `psad_a`/`psad_b`) join the window, both SAD consumers and MC. Only columns 59 and 93 hold
+  that many BRAMs within 40 tiles of each other: y 0–129 gives 50 sites, and column 68 gives the DSPs.
+  Its own fill therefore stays at ~45 %, and in A the S2 rectangle encloses it to use the slack.
+- S1 (intra) is almost self-contained: 128 + 64 bits in, a few dozen out. It needs 28 DSPs, so it gets
+  the pocket under the PS (DSP columns 28/39) plus x 53–57.
+- The traffic that crossed the corner in cp25 (pocket ↔ band above) is then only S1's inputs and the
+  S1 → S2 mode bits. S2 sits right of and below P; S3 sits bottom right, under the capture region,
+  next to `u_cb`.
+- B splits `s2_xform` into its forward half (with `u_q`'s DSPs in column 68) and the rest, overlapping
+  at y 30–60 where the `s2_xform` top talks to both. It also splits S3 into the `u_cb`/`nalwr` side and
+  the CAVLC side, and lets `u_wr` (recon to HP) and `u_cb` (S2 → S3) float between their partners.
+
+**Check without placing** (2026-12-15, VM; `rtl/h264/eval/floorplan/check.sh A|B [cp26_dsp|cp25_dsp]`): nextpnr (cp25 fork binary,
+`chipdb-…-dspsdf.bin`, cp25's options plus the regions and `-o region-labels`) ran up to `prePlace()`'s
+region matching and was stopped at "Creating initial analytic placement".
+- On the cp26 netlist (`build/areafix/cp26_dsp/top.json`), both plans: 76,713 of 76,748 cells labelled.
+  Every core prefix had all its labelled cells constrained and none already placed (A 16 prefixes, B 19),
+  with no region warnings. Per-region counts are in `build/floorplan/fork_regions.txt`. A, for example:
+  P 14,103 cells, S1 9,200, S2 19,814, S3 8,850.
+- On the cp25 netlist the fork's labels agree with `plan.py`'s emulation on 75,476 of 76,662 cells (A)
+  and 75,037 (B). The differences are boundary cells, most of them in `u_p` / `u_me` and `u_ldc` / `u_q`,
+  which B splits.
+
+**Expected, and the risks** (on the host, against cp25 P0):
+- Through-traffic in the corner under the PS should fall, and so should the long hops: P's window BRAMs
+  go from five columns to two, `u_p` → `u_p.u_dec` (cp25's worst `clk_core` paths) lies inside one region,
+  and `u_ip` / `u_mc` leave the pocket. P's own 512-bit buses now sit inside the old hot spot, so its
+  local demand rises there even as through-traffic falls.
+- P is at the 15 % BRAM limit: one more BRAM in `u_win`/`u_p` needs y 0–134.
+- Everything runs at ~68 % combined: little room beyond the 0.72 density target. S1 (64 % placed,
+  up to 75 %) and S3 / S3b (62–63 %, up to 74 %) are the tightest.
+- `u_pk` → `enc.nalwr` → HP: S3 is ~150 tiles from the HP ports (one 40-bit stream).
+- Placement time: with a region the capture alone took 260–584 s in HeAP, against 142 s without
+  (A2/A3 above, `46c629a`).
+- B constrains more and may over-fit; A leaves S2's internal arrangement to the placer.
