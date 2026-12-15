@@ -7,6 +7,16 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-15 00:55: cp25 is built** (`build/handoff/cp25.tgz`, sha c3571228…, `make_cp25.sh` 1f013b7):
+netlist `build/areafix/cp25_dsp` from master bea944a (s2_quant Qs/Db stages 32d7332; regression bytes
+54/54 identical, +1.28 cycles/MB, 1080p60 needs 63.31 MHz), SAD_DSP + PACC_DSP, 33,622 LUT, 82 DSP;
+nextpnr fork branch `cp25-nextpnr` 286bb6a6 (= lut-density-on-fast2 e9726a39 + dsp-sdf-timing 12e6afcf:
+per-configuration DSP48E1 timing from X-Ray's SDF, slow corner ×1.07, all 82 DSPs mapped), host binary
+ab23b1cd…; chipdb `chipdb-xc7z020clg400-1-dspsdf.bin` (6a519eeb…). cp24's post-placement 200 worst paths
+were artefacts of the option-1 table (registered DSPs timed as combinational; agent G). cp24's E0n
+(new router defaults): 87,648 → 59,010 overused at iteration 2 in 16 min. Fork branches still unpushed;
+the main repo pin is still b3f3ee59.
+
 **Update 2026-12-15 00:15:** cp24's P0 (density legaliser + DSP-timed chipdb): core bins now mostly
 50–80 %; `clk_core` **45.99** after placement (DSP paths now timed: 80 of the 200 worst start at
 `s2_quant.v:100`'s multipliers, 23.2 ns), `clk_px` 155.16, `clk_sys` 162.02, `aclk` 98.61. Results in
