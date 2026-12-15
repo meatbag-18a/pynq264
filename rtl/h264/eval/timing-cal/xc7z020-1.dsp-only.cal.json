@@ -1,0 +1,156 @@
+{
+ "dsp48e1": {
+  "A->CARRYCASCOUT": [
+   618,
+   4412
+  ],
+  "A->CARRYOUT": [
+   603,
+   4039
+  ],
+  "A->P": [
+   609,
+   4050
+  ],
+  "A->PCOUT": [
+   631,
+   4269
+  ],
+  "B->CARRYCASCOUT": [
+   580,
+   4217
+  ],
+  "B->CARRYOUT": [
+   565,
+   3843
+  ],
+  "B->P": [
+   571,
+   3880
+  ],
+  "B->PCOUT": [
+   593,
+   4074
+  ],
+  "C->CARRYCASCOUT": [
+   317,
+   2274
+  ],
+  "C->CARRYOUT": [
+   302,
+   1901
+  ],
+  "C->P": [
+   308,
+   1925
+  ],
+  "C->PCOUT": [
+   331,
+   2133
+  ],
+  "CARRYCASCIN->CARRYCASCOUT": [
+   271,
+   1563
+  ],
+  "CARRYCASCIN->P": [
+   262,
+   1213
+  ],
+  "CARRYCASCIN->PCOUT": [
+   283,
+   1421
+  ],
+  "CARRYIN->P": [
+   352,
+   1498
+  ],
+  "PCIN->CARRYCASCOUT": [
+   255,
+   1955
+  ],
+  "PCIN->P": [
+   246,
+   1606
+  ],
+  "PCIN->PCOUT": [
+   267,
+   1812
+  ],
+  "add:A->CARRYCASCOUT": [
+   414,
+   2546
+  ],
+  "add:A->P": [
+   404,
+   2197
+  ],
+  "add:A->PCOUT": [
+   426,
+   2402
+  ],
+  "add:B->CARRYCASCOUT": [
+   415,
+   2525
+  ],
+  "add:B->P": [
+   405,
+   2176
+  ],
+  "add:B->PCOUT": [
+   428,
+   2382
+  ],
+  "add:C->CARRYCASCOUT": [
+   317,
+   2274
+  ],
+  "add:C->P": [
+   308,
+   1925
+  ],
+  "add:C->PCOUT": [
+   331,
+   2133
+  ],
+  "add:CARRYCASCIN->CARRYCASCOUT": [
+   271,
+   1563
+  ],
+  "add:CARRYCASCIN->P": [
+   262,
+   1213
+  ],
+  "add:CARRYCASCIN->PCOUT": [
+   283,
+   1421
+  ],
+  "add:CARRYIN->P": [
+   352,
+   1498
+  ],
+  "add:PCIN->CARRYCASCOUT": [
+   255,
+   1955
+  ],
+  "add:PCIN->P": [
+   246,
+   1606
+  ],
+  "add:PCIN->PCOUT": [
+   267,
+   1812
+  ],
+  "clk->P": [
+   126,
+   478
+  ],
+  "preg_hold": [
+   0,
+   0
+  ],
+  "preg_setup": [
+   146,
+   30
+  ]
+ }
+}
