@@ -47,7 +47,7 @@ H=rtl/h264/eval/handoff P=build/handoff/$TAG
 rm -rf "${P:?}"; mkdir -p "$P"/{bin/lib,inputs,chipdb,tools/db/zynq7/xc7z020}
 cp "$BIN" "$P/bin/nextpnr-himbaechel"; cp -a "$LIB"/. "$P/bin/lib/"
 cp "$JSON" "$P/inputs/top.json"; cp "$XDC" "$P/inputs/clock.xdc"
-cp build/chipdb/chipdb-xc7z020clg400-1.bin "$P/chipdb/"
+cp "${CHIPDB:-build/chipdb/chipdb-xc7z020clg400-1.bin}" "$P/chipdb/chipdb-xc7z020clg400-1.bin"   # CHIPDB: e.g. the DSP-timed -dspcal.bin
 cp rtl/h264/eval/congestion/{heatmap.py,lut_density.py,pnr_index.py} rtl/h264/eval/lut_sites.py "$P/tools/"
 cp "$PRJXRAY_DB_DIR/zynq7/xc7z020/tilegrid.json" "$P/tools/db/zynq7/xc7z020/"
 cp $H/run.sh $H/collect.sh "$P/"
