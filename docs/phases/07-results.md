@@ -2122,7 +2122,10 @@ Results snapshot of 08:31 in `build/results-cp25-0833/`.
 - E0 (box-budget router + router2 defaults, 4 threads): overused wires 89,622 → 62,243 → 41,023 →
   29,587 → 21,494 (it. 5) → 13,201 (7) → 8,033 (10) → 6,061 (13) → 5,485 (16) → **5,055 (20)**,
   ~13 min/iteration; below cp23's ~12k plateau but down only ~100 per iteration at the end. Peak RSS
-  2.3 GB.
+  2.3 GB. Final (`build/results-cp25-final/`): the minimum stayed 5,055 at iteration 20; then 5,274 →
+  5,461 → 5,553 → 5,623 → 5,870 → 6,130 → 6,272 → 6,666 (iterations 21–28, 13–15 min each), and
+  run.sh's stop rule (overuse rising 8 iterations in a row) ended it at 10:22 after 7.7 h. A0 (default
+  router on P0) started then: 89,974 at iteration 1.
 - **Where the overuse is** (iterations 5/6/20 heatmaps, cells assigned to blocks through their named
   nets, `build/results-cp25-0833/hotmap*.py`): the core at **x 48–80, y 48–104** plus the corner under
   the PS7 at x 24–64, y 104–120 (corrected by the floorplan agent: the coordinate CSVs have one row

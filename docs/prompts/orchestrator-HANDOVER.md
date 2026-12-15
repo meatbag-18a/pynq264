@@ -15,7 +15,10 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
 - **cp25 results** (snapshot 08:31, `build/results-cp25-0833/`, recorded in 07-results "cp25"): P0 done;
   after placement clk_core 76.42 (honest, all DSPs timed), clk_px 138.48 (one path, fixed in d7996ee),
   clk_sys 159.95, aclk 111.97. E0 at iteration 20 with 5,055 overused wires, falling ~100/iteration.
-  The user agreed: let E0 run to ~iteration 30; if still above ~2k, stop it and let A0 start.
+  E0 ended by run.sh's stop rule at iteration 28 (minimum 5,055 at 20, then rising to 6,666); A0
+  started 10:23. cp26 launched on the host 12-15 ~10:40; the user expects to shut the host down
+  after PA. Resume: `VARIANTS="EA PB P0 EB E0" STALL_ROUTE_MIN=1440 ./run.sh` (PA's out/PA/exit = 0 is
+  reused; killed jobs restart from scratch).
 - **Congestion is core through-traffic**, not density (hot rectangle x 8–64, y 56–112 is 40–60 % full;
   core blocks spread over the whole chip). Lever chosen: a **core floorplan** (soft regions); an agent
   is designing two variants (coarse A, finer B) in rtl/h264/eval/floorplan/ with a pack-only check.
