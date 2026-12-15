@@ -7,6 +7,13 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-14 21:35 (relayed from the parallel-nextpnr orchestrator, the user's decision):** cp24's
+routers use `--router2-stale-skip pop` (on parallel-nextpnr master; 2.02× on cp23's congested
+iteration-5 state, overuse level; it changes route choices, so cp24's full route is its routability test).
+**Don't build or run cp24 until the user decides**: further router work (r2p-arcs) is in progress there.
+Also open: agent B is checking whether paths through combinational DSP48E1s (SAD_DSP, PACC_DSP) are
+timed at all (the psad_* nets were unconstrained in cp23 E0); until then, DSP builds' clk_core is unconfirmed.
+
 **Update 2026-12-14 20:05:** cp23's A0 plateaued at ~12k overused wires (iterations 5–7). Agent D is
 making HeAP's strict legaliser and SA refinement honour `-o lut-density` (fork branch
 `lut-density-legalise`, WIP commits 3355fecf..3157e1d1; capture-top evidence: tiles with ≥ 7 of 8 LUT
