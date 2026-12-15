@@ -9,7 +9,20 @@ watch-outs, but its state and plan are old). The dated update notes of 12-13/14 
 processes (`pgrep -af nextpnr`, check each process's cwd: other projects share the VM) and
 `ls -t build/handoff/` before relying on any state.
 
-## 0. Current state (2026-12-15 ~01:00)
+## 0. Current state (2026-12-15 ~01:00; update 12-15 ~10:00 first)
+
+### 0.0 Update 2026-12-15 ~10:00 (supersedes 0.1/0.2 where they differ)
+- **cp25 results** (snapshot 08:31, `build/results-cp25-0833/`, recorded in 07-results "cp25"): P0 done;
+  after placement clk_core 76.42 (honest, all DSPs timed), clk_px 138.48 (one path, fixed in d7996ee),
+  clk_sys 159.95, aclk 111.97. E0 at iteration 20 with 5,055 overused wires, falling ~100/iteration.
+  The user agreed: let E0 run to ~iteration 30; if still above ~2k, stop it and let A0 start.
+- **Congestion is core through-traffic**, not density (hot rectangle x 8–64, y 56–112 is 40–60 % full;
+  core blocks spread over the whole chip). Lever chosen: a **core floorplan** (soft regions); an agent
+  is designing two variants (coarse A, finer B) in rtl/h264/eval/floorplan/ with a pack-only check.
+- **cp26** (to build): netlist `build/areafix/cp26_dsp` (master d7996ee, SAD_DSP + PACC_DSP), same binary
+  and chipdb as cp25; jobs P0 (cp25's P0 args, baseline for the afifo fix) plus the floorplan variants.
+- cp24 `E0n`: status not reported by the user yet.
+
 
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
