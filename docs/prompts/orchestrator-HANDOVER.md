@@ -1,140 +1,104 @@
-# Orchestrator hand-over: mode A, 2026-12-13 evening
+# Orchestrator hand-over: mode A, 2026-12-15 ~01:00
 
-For the orchestrator (or any agent) that continues mode A without the
-context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
-§13 and the auto-memory index; it does not repeat them. Facts are as of
-2026-12-13 ~19:15: check `git log`, `git status`, running processes and
-`build/handoff/` before relying on a state. Older versions of this note are
-in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
+For the orchestrator (or any agent) that continues mode A without the context of the sessions of
+2026-12-12 to 12-15. Read it with `CLAUDE.md`, PLAN.md §13 and the auto-memory index (it does not
+repeat them). **§0 is the current state and supersedes everything below it where they differ;**
+§§1–8 are the 2026-12-13 note (still valid for the recipe, §4's timing/area knowledge and the
+watch-outs, but its state and plan are old). The dated update notes of 12-13/14 are in git history
+(`git log -p -- docs/prompts/orchestrator-HANDOVER.md`). Check `git log`, `git status`, running
+processes (`pgrep -af nextpnr`, check each process's cwd: other projects share the VM) and
+`ls -t build/handoff/` before relying on any state.
 
-**Update 2026-12-15 00:55: cp25 is built** (`build/handoff/cp25.tgz`, sha c3571228…, `make_cp25.sh` 1f013b7):
-netlist `build/areafix/cp25_dsp` from master bea944a (s2_quant Qs/Db stages 32d7332; regression bytes
-54/54 identical, +1.28 cycles/MB, 1080p60 needs 63.31 MHz), SAD_DSP + PACC_DSP, 33,622 LUT, 82 DSP;
-nextpnr fork branch `cp25-nextpnr` 286bb6a6 (= lut-density-on-fast2 e9726a39 + dsp-sdf-timing 12e6afcf:
-per-configuration DSP48E1 timing from X-Ray's SDF, slow corner ×1.07, all 82 DSPs mapped), host binary
-ab23b1cd…; chipdb `chipdb-xc7z020clg400-1-dspsdf.bin` (6a519eeb…). cp24's post-placement 200 worst paths
-were artefacts of the option-1 table (registered DSPs timed as combinational; agent G). cp24's E0n
-(new router defaults): 87,648 → 59,010 overused at iteration 2 in 16 min. Fork branches still unpushed;
-the main repo pin is still b3f3ee59.
+## 0. Current state (2026-12-15 ~01:00)
 
-**Update 2026-12-15 00:15:** cp24's P0 (density legaliser + DSP-timed chipdb): core bins now mostly
-50–80 %; `clk_core` **45.99** after placement (DSP paths now timed: 80 of the 200 worst start at
-`s2_quant.v:100`'s multipliers, 23.2 ns), `clk_px` 155.16, `clk_sys` 162.02, `aclk` 98.61. Results in
-build/cp24res/. Agent G pipelines s2_quant and maps the other worst core paths; agent F builds
-per-configuration DSP timing (fork branch `dsp-sdf-timing`). The user decided parallel-nextpnr's new
-router2 defaults (pop, pins partitioning L2, spec-batch 8) for cp24: binary from fork branch
-`lut-density-on-fast2` e9726a39 (= b3f3ee59 + their master 0ebe08db; router files only) in
-`build/handoff/cp24mig.tgz` (sha 0f547875…), with `rerun_e0.sh` (kept as
-rtl/h264/eval/handoff/cp24mig_rerun_e0.sh) to re-route P0's placement into out/E0n, and their
-checkpoint tools. The main repo's pin stays at b3f3ee59 for now.
+### 0.1 On the user's host
+- **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
+  the first package whose post-placement timing is trustworthy for DSP paths. Netlist
+  `build/areafix/cp25_dsp` (master bea944a, `CORE_DEFS='-DSAD_DSP -DPACC_DSP'`; 33,622 LUT, 82 DSP,
+  3,224 CARRY4, 63+6 RAMB); nextpnr host binary `build/nextpnr-cp25/obj/nextpnr-himbaechel`
+  (fork 286bb6a6, sha ab23b1cd…, debug info kept); chipdb `build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin`
+  (6a519eeb…; the P0 log must say "DSP48E1 timing: X-Ray SDF, 168 fragments, slow-corner derate 1.070").
+  Jobs: P0 → E0 first and alone (capture region `b.`/`fe.` from x 119, `-o lut-density=0.72`; E0
+  `--router2-cong-mult 0.5 --router2-bb-budget --router2-stale-skip pop --router2-partition-box pins
+  --router2-partition-levels 2 --router2-spec-batch 8 --threads 4`), then A0 (default router + the same
+  flags). Run with `STALL_ROUTE_MIN=1440 ./run.sh`. **Not yet confirmed started** — ask the user.
+- **cp24 `E0n`** (cp24's P0 placement re-routed with `build/handoff/cp24mig.tgz`'s binary and
+  `rerun_e0.sh`, output cp24/out/E0n): routability test only (cp24 used the stopgap DSP table, its
+  timing numbers are meaningless). Overused wires 87,648 → 59,010 at iteration 2 in 16 min (cp23's E0
+  took 2 h+ to iteration 2). Suggested: let it run alongside cp25 until cp25 reaches E0, then stop it
+  unless it is clearly converging.
+- Results come back as `build/handoff/results-cpNN.tgz` (overwritten each time); unpack under build/
+  or the scratchpad, never into build/handoff (the user cleans that directory).
 
-**Update 2026-12-14 22:15: cp24 is built** (`build/handoff/cp24.tgz`, sha 47ad0ddb…, `make_cp24.sh`): cp23's
-netlist (bb30642, SAD_DSP + PACC_DSP); nextpnr = fork `lut-density-on-fast` b3f3ee59 (pinned, 6934ed5;
-host binary 721fc663…, debug info kept for parallel-nextpnr's checkpoint migration); **DSP-timed chipdb**
-`build/chipdb/chipdb-xc7z020clg400-1-dspcal.bin` (2db07373…, from `rtl/h264/eval/timing-cal/` 6f070d5:
-the xc7a50t-1 `dsp48e1` table only; DSP-free designs byte-identical). P0: region x 119, `lut-density=0.72`;
-E0: box-budget + `--router2-stale-skip pop --threads 3`; A0: default + pop. Run with `STALL_ROUTE_MIN=1440`.
-**Every earlier package timed no DSP path** (agent B, build/dsptime/): earlier `clk_core`/`clk_px` figures
-exclude DSP paths. Still untimed/approximate: DSP A/B/C/M registers (pessimistic), CE/RST pins.
-**Option 2** (prjxray DSP_L/R.sdf per-configuration DSP timing in the fork, ~1–2 days) is deferred until
-the user's plan resets (reminder set for 23:33). Fork branches are **not pushed** (needs the user's OK).
+### 0.2 What to do next, in order
+1. **Read cp25's results** when they arrive: post-placement clocks per domain (the first honest
+   `clk_core`; cp24's 45.99 was an artefact of the stopgap DSP table), the 200 worst paths
+   (`out/P0/place_metrics.txt`; map anonymous `$auto$ff.cc:…slice$N` cells to source through the
+   netlist's `src` attributes, see build/qfix/map.py), router overuse per iteration, density map.
+   Record in docs/phases/07-results.md.
+2. If a router reaches **0 overused wires**: `rtl/top/bitstream.sh <unpacked results dir> <job>` (refuses
+   unless routing finished and every clock meets its target: clk_core 71.67, clk_px/tclk_g 148.5,
+   clk_sys 125, FCLK0 90.91 — or 83.33 with a warning, which only needs the pump's FCLK0 divider set
+   to 12, no new P&R). Then board bring-up with the user (§6 item 6 below is still the plan).
+3. If timing fails: fix the real worst paths (depth per endpoint with `rtl/h264/eval/fanout/wsta.py`,
+   never deeper; §4.2 structures stay). Candidates already flagged: the `p_refwin.v:387` DSPs (A
+   register → P, no PREG, then `+ (k<m)` → `l_ra`) and `p_refwin.v:291` — re-check them with the precise
+   DSP timing first.
+4. If routing stalls (cp23's routers plateaued at ~12k overused wires; cp24's start ~88–90k regardless
+   of density): the remaining overuse looks DSP-bus related (parallel-nextpnr's analysis of cp23 E0:
+   the slowest nets were `psad_*` into the SAD DSPs and multiplier nets, long fanout-1 hops,
+   pin-access hotspots at y≈100–111). Levers: DSP-adjacent placement (regions for the SAD/quantiser
+   logic near their DSP columns), using DSP input/output registers to break buses, lut-density tuning.
+5. **Ask the user** before pushing: the fork branches (`lut-density-legalise`, `lut-density-on-fast`,
+   `lut-density-on-fast2`, `dsp-sdf-timing`, `cp25-nextpnr`) exist only in this machine's submodule
+   (`pynq/src/nextpnr`); the main repo pins 286bb6a6 (b53ae3a). A reboot is fine (install.sh uses the
+   local checkout); a fresh clone is not. Push as meatbag-18a only with the user's OK.
 
-**Update 2026-12-14 21:35 (relayed from the parallel-nextpnr orchestrator, the user's decision):** cp24's
-routers use `--router2-stale-skip pop` (on parallel-nextpnr master; 2.02× on cp23's congested
-iteration-5 state, overuse level; it changes route choices, so cp24's full route is its routability test).
-**Don't build or run cp24 until the user decides**: further router work (r2p-arcs) is in progress there.
-Also open: agent B is checking whether paths through combinational DSP48E1s (SAD_DSP, PACC_DSP) are
-timed at all (the psad_* nets were unconstrained in cp23 E0); until then, DSP builds' clk_core is unconfirmed.
+### 0.3 What changed in the toolchain on 12-14/15 (all documented in vendor/nextpnr.md)
+- **DSP timing was missing entirely before cp24**: the chipdb had no DSP48E1 arcs, so every
+  `clk_core`/`clk_px` figure up to cp23 excluded every path through a DSP (all 82, incl. inferred
+  multipliers since long before SAD_DSP). Option 1 (cp24): `rtl/h264/eval/timing-cal/` dsp-only cal
+  table (6f070d5) — pessimistic for registered DSPs. **Option 2 (cp25)**: per-configuration DSP timing
+  from X-Ray's DSP SDF (fork `dsp-sdf-timing`, agent F; derate 1.07 on slow-corner figures,
+  `-o dsp-timing=sdf|cal`, `-o dsp-timing-derate=F`; warns on any untimed DSP pin; all 82 DSPs map).
+- **Density legaliser** (fork `lut-density-legalise`, agent D): `-o lut-density=F` now also limits
+  HeAP's strict legaliser and SA refinement (default `-o lut-density-limit=singles`). On cp24 the core
+  bins went from 80–100 % to mostly 50–80 %; router iteration-1 overuse did not drop.
+- **parallel-nextpnr** (`~/projects/parallel-nextpnr`, another Claude session, read only for us; remote
+  `pnfast` in the submodule with push disabled): router2 speed-ups (2.56× on cp23's congested state)
+  and new defaults (pop, pins partitioning L2, spec-batch 8); a checkpoint tool that moves a running
+  router onto a newer binary (`bench/checkpoint/launch.py`, copy in cp24mig). Its orchestrator messages
+  this session with decisions the user makes there.
+- **Packaging**: `make_package.sh` takes `CHIPDB=`; host binaries are built by copies of
+  `build_host_nextpnr.sh` per branch (`build/nextpnr-cp24m/`, `build/nextpnr-cp25/`: Skylake, LTO,
+  TCMalloc, debug info, empty device list, under the heavy lock).
 
-**Update 2026-12-14 20:05:** cp23's A0 plateaued at ~12k overused wires (iterations 5–7). Agent D is
-making HeAP's strict legaliser and SA refinement honour `-o lut-density` (fork branch
-`lut-density-legalise`, WIP commits 3355fecf..3157e1d1; capture-top evidence: tiles with ≥ 7 of 8 LUT
-positions 617 → 158, router iterations 21 → 10, fasm identical without the option). **User decision:
-cp24 waits for `~/projects/parallel-nextpnr`** (router2 speed-ups, master = 4af8fe5 + 69 commits, 2.77×
-on a cp23 checkpoint, partitioning still in progress) **and uses that nextpnr**; its master merges
-cleanly into D's branch (trial in build/tmp/npmerge; only xilinx.cc shared). D prepares
-`lut-density-on-fast` (merge, not rebase) and holds the host build until the user says that project is
-done. Never write to or build in that repo (another session works there).
+### 0.4 RTL changes on 12-13/14/15 (all on master, each with its gates; see 07-results)
+Capture side (clk_px/clk_sys/FCLK0): hdmi_pkt_parse 6458d20 + ACR 969544f, pts_sync ec8d015, fe_frame
+b554511, fe_video vrst_p df10882, fe_pack 84b7d5c, fe_ds 413d9f3, fe_csc 406bf3f, hdmi_rx_board rescan
+8480785, hdmi_rx_core dsk_rst 7105949, rx_deskew bb30642 (cycle-identical to before dcb9852), cap_audio
+dfifo BRAM 14d3c69 + avail/fl registers e5b22ed. FCLK0 90.91 MHz (pump sets it at boot, fdd2c12).
+Core: h264_cavlc skid stage 7b55444, SAD_DSP 12c0b93, mbwriter BRAM 5d4392e, s2_ipred R split e933704,
+PACC_DSP ec9691c, s2_quant Qs/Db stages 32d7332 (1080p60 now needs 63.31 MHz vs 71.67). Overnight full
+suites on bb30642 all passed (a5a82f9). The audio_e2e "stale sample" was a bench bug (a02547e).
 
-**Update 2026-12-14 12:45:** cp23 P0 after placement: `clk_core` 84.03, **`clk_px` 187.44**, `clk_sys`
-172.12, `aclk` 95.45 (worst; FCLK0 83.33 via the pump is the fallback, no new P&R). E0 converged
-85,321 → 53,661 → 34,101 → 23,060 overused wires (iterations 1–4, ~2 h+ each) and was **stopped by the
-runner's watchdog** at 12:26 (no log output for `STALL_ROUTE_MIN` = 180 min during iteration 5; exit 143).
-The user stopped P1/P2; **A0 (default router on P0's placement) runs alone**. Next steps the user has
-been offered: an E0 restart from P0's placement with `--threads` and a 12 h watchdog (not chosen yet);
-and a fork change so HeAP's legaliser respects `-o lut-density` (the user will say when to start it).
-Bitstream: `rtl/top/bitstream.sh <results dir> <job>` (f595465) once a router reaches 0 overused wires.
+### 0.5 Rules and lessons from these sessions (also in memory)
+- **VM memory**: it OOM-crashed twice. One heavy process at a time under `flock build/todo_heavy.lock`,
+  MemAvailable ≥ 1.5 GB (2 GB for builds/whole-top synth, 3 GB for chipdb generation); nextpnr builds
+  only the binary target at -j2 with an empty Xilinx device list (no pypy chipdb generation); run
+  chains stop at the first failure; a silence watchdog on long runs. The root fs resets on reboot:
+  rerun `pynq/install.sh debs` if a binary can't find libtcmalloc. `/tmp` is a 1 GB tmpfs (keep scratch
+  under build/). /home was full once (the user enlarged it).
+- **Timing/area rules** (user): a timing fix never deepens logic, judged per endpoint with wsta.py;
+  area work keeps critical/near-critical paths no slower. Run a control synth when ltp moves (abc9
+  noise ±2 levels).
+- **Agents**: Opus 5.5 medium, at most three, fresh agents with complete briefs (file paths, line
+  ranges, data locations) so they don't re-explore; checkpoint commits; report to "main". Plan usage:
+  weekly all-models was 58 % at 12-14 23:30.
+- **Host packages**: the first attempt alone, then the rest; `STALL_ROUTE_MIN` raised for long routes
+  (cp23's E0 was killed by the default 180 min watchdog mid-iteration).
+- Open TODO in PLAN.md (tooling): yosys `xilinx_dsp` asserts in the abc9 + flatten flow (bea944a).
 
-**Update 2026-12-14 00:55 (supersedes everything below where it differs):**
-- **cp23 is on the host** (`build/handoff/cp23.tgz`, `make_cp22.sh` with TAG=cp23, netlist
-  `build/areafix/cp23_dsp` from **bb30642**, `CORE_DEFS='-DSAD_DSP -DPACC_DSP'`, 82 DSP, 33,648 LUT).
-  Jobs: P0 → E0 first and alone (region `b.`/`fe.` from **x 119**, `-o lut-density=0.72`), then P1/E1
-  (x 110, density 0.80), P2/E2 (x 110, no density), A0 (default router on P0); `--freq 90.91`.
-  The user collects after P0 and when a router ends. If a router reaches 0 overused wires: bitstream from
-  its `top.fasm` (`fasm2frames`, `xc7frames2bit` as `rtl/hdmi/build.sh`), check every clock, then board.
-- Results so far (07-results "cp19", "cp20", "cp21"): `clk_core` after placement 60.42 (cp19) → 83.06 /
-  83.85 (cp20/cp21, CAVLC skid + SAD_DSP); `clk_px` 152.79 (region x 128) → 143.66 / 142.73 (x 110);
-  router iteration 1 ~90k overused wires in cp19, cp20 and cp21 alike: LUT/carry reductions did not
-  change congestion (core bins at 70–100 %); hence the density target in cp22/cp23.
-- Landed tonight (all on master): hdmi_pkt_parse 6458d20 + ACR 969544f; pts_sync ec8d015; FCLK0 90.91
-  fdd2c12; fe_frame b554511; fe_video vrst_p df10882; fe_pack 84b7d5c; fe_ds 413d9f3; fe_csc 406bf3f;
-  hdmi_rx_board rescan 8480785; hdmi_rx_core dsk_rst 7105949; rx_deskew dcb9852 → **bb30642** (dcb9852's
-  extra state shifted lock timing and exposed a stale audio sample; bb30642 is cycle-identical to
-  before); cap_audio dfifo BRAM 14d3c69 + aclk e5b22ed (+ tests fadbd29); h264_cavlc skid 7b55444;
-  SAD_DSP 12c0b93; mbwriter BRAM 5d4392e; s2_ipred R split e933704; PACC_DSP ec9691c (+ tests c926a4a).
-- The "stale audio sample" was a **bench bug** (a02547e): the tests located the tone phase with
-  `TONE.index()`, which picks the rising half; a stream starting on the falling half failed (~half of all
-  lock timings). `tone_phase()` fixes it; audio_e2e passes 2/2 in order on dcb9852 too. No RTL issue.
-- Open: (1) —; (2) DSP48E1 SIMD / accumulate has never run on the board; (3) overnight full suites on bb30642 + a02547e all
-  PASS (a5a82f9: sim/hdmi 37/37, sim/fe 11/11 + 28 variants, sim/capture 28/28, lane_align_eq 8/8); (4) DSP survey #1 (s2_inv
-  butterflies) held: it would not help congestion.
-- Rules added tonight (memory `feedback-area-vs-timing`): no logic-depth regression in timing fixes,
-  judged per endpoint with `rtl/h264/eval/fanout/wsta.py` (block ltp moves ±2 under abc9); area work:
-  critical/near-critical paths no slower, others only mildly.
-
-**Update 2026-12-13 20:20 (new orchestrator session; supersedes §2.3, §6 items 2–3 where they differ):**
-- Three Opus 5.5 medium agents running:
-  - **A**: clk_px depth. `hdmi_pkt_parse` is done (6458d20). Next, `pts_sync`: a 33-bit
-    Gray→binary XOR chain, the new clk_px limiter on seed 1 at 132.07 MHz. Then a
-    wider-region route of the capture test top. Then the FCLK0 → 90.91 MHz change: the
-    pump writes FPGA0_CLK_CTRL, and FCLK0-cycle constants are audited.
-  - **B**: the `h264_cavlc` ready chain. Several skid variants were 12–13 LUT levels
-    against master's 10; the user rejects any depth regression.
-  - **C**: area. Lane-align counters; mbwriter and p_mc LUT-RAM → BRAM; cap_audio
-    FIFOs → BRAM. Then the top priority: `SAD_DSP`, s1_sad64 subtractors and stage-2
-    adders in DSP48E1 FOUR12, est. −1,200..−1,400 LUT, −~350 CARRY4, +40 DSP, no cycle
-    change; behind a define, with baseline and DSP netlists from one commit.
-- User decisions (PLAN §13): FCLK0 target 90.91 MHz (`FREQ=90.91` in packages); no
-  logic-depth regression in timing fixes; area rules; the capture region gets widened in
-  **cp20** (A recommends the rectangle; fallback `110,0,183,103` for `b.` and `fe.`).
-- cp20 plan: netlists from one commit with A/B/C's banked work, baseline + `SAD_DSP`,
-  widened region, `FREQ=90.91`; most-likely job first and alone. cp19's results are not
-  back; ask the user to run `./collect.sh` once E0 has placed.
-
-**Update 2026-12-13 18:35 (supersedes §2.2/§2.3/§6.1 where they differ):**
-- EDID proxy fixed: one-hot main state machine (b1329ab); test top `clk_sys`
-  143.23 / 142.09 MHz on seeds 1 / 2 (was 123.47 / 100.89); full HDMI and
-  capture suites pass. Add to §4.2: **keep `mst` one-hot** (yosys would not
-  recode the binary state because it has an init value). Seed 2 of the test
-  top fails `clk_px` (130.51; limiter `hdmi_pkt_parse` `step[2]`, routing):
-  the pixel clock is the clock to watch now; next lever `hdmi_pkt_parse`.
-- **cp19** (`build/handoff/cp19.tgz`, `make_cp19.sh`, netlist
-  `build/mode_a_top_m5` from 5b32de4) replaces cp18: the first attempt
-  P0 → E0 (region `b.` + `fe.`, beta 0.5, patience 15, box-budget router)
-  runs alone (`GROUP_PARALLEL` "0 1"), then P1/E1, P2/E2, A0 4 at a time,
-  PN/EN last. The user collects as soon as E0 ends: make the bitstream from
-  E0's `top.fasm` first.
-
-**Update 2026-12-13 19:00: cp18's one placement** (07-results "cp18"): `clk_core` 68.91 MHz
-after placement (below 71.67 before routing), worst paths the `h264_cavlc` ready chain
-(S-stage register → CE of earlier stages); `clk_px` 154.32, `clk_sys` 160.31, FCLK0 109.72;
-69.2 % LUT positions. cp19's E0 uses the same placement settings, so expect the same picture.
-**User's decision (19:10): keep the 71.67 MHz core clock and get 1080p60 working**; don't lower
-the core clock. The two RTL fixes are §6 items 2 and 3.
-
-**Section 4 (timing and area knowledge) is the part a future "make it
-smaller" or "make it faster" task must read before touching RTL.** Many
-structures in this design look redundant and are not.
 
 ## 1. Goal and the user's decisions
 
