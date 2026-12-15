@@ -29,6 +29,9 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   P0 (no core plan, control), EB, E0 (2 threads), up to 4 at once. `STALL_ROUTE_MIN=1440 ./run.sh`.
   Ran 12-15 10:43: PA failed to legalise (nested regions), PB placed (clk_px 200, clk_core 79.7, aclk
   80.8 from a spread ps.cap), EB routing; see 07-results "cp26".
+- **Gates relaxed (user, 12-15, PLAN §13):** FCLK0 down to 71.43 MHz (IO PLL / 14; bitstream.sh names the
+  pump divider), clk_core down to 63.31 MHz (1080p60, no margin). cp26 EB (plan B) is routing fast (11,763
+  overused at iteration 5, ~6 min/iteration) and is now a bitstream candidate; P0 stopped by the user.
 - **cp27 built** (`build/handoff/cp27.tgz`, sha256 d3a4d1d3…, `make_cp27.sh`): plan C (B + ps.cap + enc.seq
   regions), P1 alone, then E1 (4 threads), P2 (B + ps.cap) and E2.
 - cp24 `E0n`: status not reported by the user yet.

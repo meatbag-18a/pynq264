@@ -733,6 +733,9 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   down to 71.43 and names the divider (12, 13 or 14); the pump's
   `FCLK0_DIV0`/`FCLK0_HZ` follow. Still a board question: HP write latency
   (07-results "DDR write rate", MAXO).
+- clk_core may route down to 63.31 MHz (2026-12-15, user): 1080p60 with no
+  margin (after the s2_quant stages); 71.67 (1080p60 + 10 %) stays the aim.
+  `rtl/top/bitstream.sh` passes 63.31–71.67 with a warning.
 - Mode A timing/area rules (2026-12-13, user): a timing fix never deepens
   logic (no LUT-level regression against master). Area work lowers LUTs
   with no delay increase on critical and near-critical paths and only a
