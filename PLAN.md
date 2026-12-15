@@ -725,6 +725,14 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   vendored ps7_init stays unmodified. Bandwidth is ample (1080p60 input
   ~188 MB/s vs 727 MB/s peak on a 64-bit HP port). Routes are judged with
   `--freq 90.91`.
+- FCLK0 may go lower (2026-12-15, user): "I don't care about reducing FCLK0
+  even more if the DDR still has sufficient bandwidth". Floor IO PLL / 14 =
+  71.43 MHz: the video half's writer needs 3.0 clocks per 16 pixels against
+  7.7 available at 1080p60 (2.6x), the HP port peaks at 571 MB/s against
+  259 MB/s in an active 1080p60 line. `rtl/top/bitstream.sh` accepts aclk
+  down to 71.43 and names the divider (12, 13 or 14); the pump's
+  `FCLK0_DIV0`/`FCLK0_HZ` follow. Still a board question: HP write latency
+  (07-results "DDR write rate", MAXO).
 - Mode A timing/area rules (2026-12-13, user): a timing fix never deepens
   logic (no LUT-level regression against master). Area work lowers LUTs
   with no delay increase on critical and near-critical paths and only a

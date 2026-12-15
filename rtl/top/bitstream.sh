@@ -4,8 +4,10 @@
 #   rtl/top/bitstream.sh <unpacked results dir> <job, e.g. E0> [out dir]
 #   e.g. rtl/top/bitstream.sh /path/results-cp23 E0
 # Needs `source pynq/env.sh` (PRJXRAY_DB_DIR, fasm2frames, xc7frames2bit).
-# FCLK0 (aclk): passes at 90.91 MHz, or at 83.33 MHz with a warning (the pump's divider must then be
-# 12, sw/pump clk.h FCLK0_HZ; no new place and route). FORCE=1 writes the bitstream despite a failure.
+# FCLK0 (aclk): passes at 90.91 MHz; below that, down to 71.43 MHz (IO PLL 1000 MHz / 14), with a warning
+# naming the divider to use (sw/pump clk.h FCLK0_DIV0 / FCLK0_HZ; no new place and route; PLAN §13, user
+# 2026-12-15: a lower FCLK0 is fine while the DDR bandwidth suffices, 2.6x margin at / 14).
+# FORCE=1 writes the bitstream despite a failure.
 set -euo pipefail
 R=$1; J=$2
 O=${3:-build/bit/$(basename "$R")-$J}
@@ -26,8 +28,8 @@ for c in "${!T[@]}"; do
 	f=$(grep -F "'$c'" <<<"$fmax" | tail -1 | sed -E 's/.*: ([0-9.]+) MHz.*/\1/' || true)
 	[[ -n $f ]] || { echo "FAIL: no Fmax line for $c"; fail=1; continue; }
 	if awk -v f="$f" -v t="${T[$c]}" 'BEGIN{exit !(f>=t)}'; then echo "ok   $c $f >= ${T[$c]}"
-	elif [[ $c == aclk ]] && awk -v f="$f" 'BEGIN{exit !(f>=83.33)}'; then
-		echo "WARN $c $f: below 90.91, ok at 83.33 MHz -> set the pump's FCLK0 divider to 12"
+	elif [[ $c == aclk ]] && n=$(awk -v f="$f" 'BEGIN{for (n = 12; n <= 14; n++) if (1000 / n <= f) {print n; exit}; exit 1}'); then
+		echo "WARN $c $f: below 90.91; ok at $(awk -v n="$n" 'BEGIN{printf "%.2f", 1000 / n}') MHz -> sw/pump clk.h FCLK0_DIV0 $n, FCLK0_HZ $(awk -v n="$n" 'BEGIN{printf "%d", 1e9 / n + 0.5}')"
 	else echo "FAIL $c $f < ${T[$c]}"; fail=1; fi
 done
 if (( fail )) && [[ ${FORCE:-0} != 1 ]]; then echo "not writing a bitstream (FORCE=1 overrides)"; exit 1; fi
