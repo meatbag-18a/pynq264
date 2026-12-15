@@ -420,6 +420,135 @@ summary). Not pushed (needs the user's OK). Pinned through the merge below.
   tcmalloc itself (`NPNR_TCMALLOC` on); the script's own
   `-ltcmalloc_minimal` is redundant and stays. `NPNR_NATIVE_ARCH` stays off.
 
+## Branch `dsp-sdf-timing` (not pinned, not pushed)
+
+DSP48E1 timing from X-Ray's per-configuration SDF ("option 2"; option 1 is
+the `--timing-cal` `dsp48e1` table of cp24, `rtl/h264/eval/timing-cal/`).
+Based on `b3f3ee59`. Commits `8b2b8ad9` (generator + `dsp_timing.cc`) and
+`12e6afcf` (also assigned after packing; no-op without DSPs; the branch
+head). The orchestrator merged `12e6afcf` into fork branch `cp25-nextpnr`
+(merge `286bb6a6`).
+
+- **Checks** (2026-12-15, VM binary `build/nextpnr-dsp/obj/nextpnr-himbaechel`
+  at `12e6afcf`, sha256 `4d2adab3…`; chipdb
+  `build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin`, sha256
+  `6a519eeb4a2ef961d103e7733b177cc4d8f9fb00846fd65fea75b26c1d4fe666`, from
+  `build/dspsdf/gen.sh`; runs in `build/dspsdf/`):
+  1. DSP-free identity, `hdmi_passthrough_top`, seed 1, `--freq 100`:
+     - The fasm with the old and the new chipdb is byte-identical (`650ee5d2…`),
+       and so are all Max frequency values (clk_px 156.32, clk_sys 123.35 MHz).
+     - The old-chipdb fasm also equals `build/dspcal/hdmi_old` (installed
+       binary), apart from the version line.
+  2. `dsp_only_top` (build/dsptime): 157.90 MHz (cal chipdb: 156.40). The
+     critical path runs through the REG=0 instance: A25→P38 2.223 ns = SDF
+     A→P (USE_MULT=NONE) 2.077 × 1.07. Single-instance designs
+     (`build/dspsdf/dsp_check_top.v`, 125 MHz):
+     - C0, REG=0: A→P 2.223 ns combinational, 158.53 MHz.
+     - C1, REG=1: clock-to-out P 0.465 ns = CLK→P 0.434 × 1.07. Setup checks on
+       all A/B/C pins (`-o arc-delays` slack). 321.96 MHz.
+  3. Multipliers and control pins:
+     - M0, all REG=0, an inferred multiply's parameters: A→P 4.110 ns = 3.841 × 1.07.
+       It is instantiated explicitly, because yosys's `xilinx_dsp` pass asserts in
+       this abc9 flow.
+     - M1, MREG=1 PREG=0: clock-to-out P 2.467 ns = MREG_1_PREG_0 CLK→P
+       2.305 × 1.07, with setup checks on A and B.
+     - PA, s1_pacc_dsp with CEP/RSTP from logic: setup checks on CEP (slack
+       5.720 ns) and RSTP (5.888 ns). Its critical path is the A setup,
+       2.096 ns = 1.958 × 1.07.
+     - No warning in any run.
+  4. cp23_dsp (82 DSPs), `--pack-only`: "82 cells in 15 parameter
+     combinations", no untimed-pin warning. The 15 combinations match a count
+     over the JSON.
+  - Precedence/warning:
+    - `-o dsp-timing=cal` on the dspsdf chipdb warns that there are no cal
+      variants and lists the DSP as "(no timing variant)".
+    - The `-dspcal` chipdb (no fragments) falls back to its cal variants with a
+      warning, and lists the MREG=1 PREG=0 multiplier as untimed: before, that
+      was silent.
+
+- **The SDF.** `$PRJXRAY_DB_DIR/zynq7/timings/DSP_L.sdf` (= `DSP_R.sdf`, and
+  byte-identical to the artix7 and spartan7 copies) has 168 cells. They are
+  condition *fragments*, not whole configurations. Each is named after the
+  parameter values it applies under and times one group of pins:
+  - `DSP48E1_AREG_0_A_INPUT_DIRECT_MREG_1_USE_DPORT_FALSE_USE_MULT_MULTIPLY`: the setup of A into the M register;
+  - `MREG_1_PREG_0`: CLK→P from M;
+  - `PREG_1`: CLK→P/PCOUT/… plus CEP/RSTP setup and hold;
+  - `CREG_1`: C, CEC and RSTC; and so on.
+  - Keys: AREG, BREG, CREG, DREG, ADREG, MREG, PREG, ACASCREG, BCASCREG,
+    INMODEREG, OPMODEREG, ALUMODEREG, CARRYINREG, CARRYINSELREG, A_INPUT,
+    B_INPUT, USE_DPORT, USE_MULT, USE_PATTERN_DETECT. Not USE_SIMD: a
+    FOUR12/TWO24 ALU gets the ONE48 figures, i.e. the longer carry path, which
+    is conservative.
+  - Every CE*/RST* pin has setup/hold in its REG=1 fragment.
+  - IOPATH values are `(fast min::fast max)(slow min::slow max)` (prjxray `makesdf.py`).
+    SETUP/HOLD carry the slow corner only.
+  - One cell is misnamed: `DSP48E1DREG_1_ADREG_0_DREG_0_…` (no underscore,
+    DREG twice). It holds CLK→P, so it is read as DREG=1 (the first value of
+    a key wins).
+- **Generator** (`xilinx_gen.py`, `import_dsp_sdf_fragments`): every
+  fragment becomes a cell variant `X_DSPSDF:KEY=VAL,…` whose pins are the
+  SDF's bus names:
+  - IOPATH → comb arc;
+  - CLK→x → clock-to-out;
+  - SETUP/HOLD → setup/hold against CLK.
+  It runs last, after the packages, for any chipdb without `--timing`, so its
+  strings come after all others. Cost: +54 KB per chipdb (the 4-variant cal
+  table added 630 KB).
+- **nextpnr** (`dsp_timing.cc`):
+  - Per DSP48E1, merges the fragments whose conditions its parameters meet;
+    absent parameters take UG479's defaults; where two fragments time one
+    arc, the slower is kept. The merged table is cached per parameter combination.
+  - New overrides `getCellDelay`, `getPortTimingClass`, `getPortClockingInfo`
+    answer for the cell by bus (A17 → A; CEA1/CEA2/CEB1/CEB2 are pins of their own).
+  - A pin may be both a register input and a comb input (A with AREG=0, PREG=1
+    and ACASCREG=0: setup into P and A→ACOUT). The timing analyser takes both.
+  - `IS_CLK_INVERTED` now flips a DSP's clock edge, like the FF/LUT/BRAM cases.
+  - Runs from `assign_cell_tags` and at the end of `pack()` (so `--pack-only`
+    reports too); returns at once for a design without DSPs.
+  - Logs `DSP48E1 timing: X-Ray SDF, 168 fragments, slow-corner derate 1.070`
+    and `N cells in M parameter combinations`.
+  - **Never silently untimed**: a DSP48E1 with a connected, non-constant input
+    or a used output that has no comb arc, setup check or clock-to-out in its
+    table is listed in a warning (count, parameter combination, example cell,
+    the pins).
+- **Precedence** (`-o dsp-timing=sdf|cal`, default `sdf`): the SDF fragments
+  win.
+  - `cal` uses the four `--timing-cal` `dsp48e1` variants (P register only) of a
+    chipdb made with that table.
+  - A chipdb without fragments (the cp24 `-dspcal` chipdb) falls back to its cal
+    variants, with a warning.
+  - A chipdb made with `--timing-cal` *and* this generator has both; it was not
+    built here.
+- **Derate** `-o dsp-timing-derate=F`, default **1.07**: multiplies the slow-corner
+  maximum of every DSP comb arc, setup time and clock-to-out. Hold and
+  everything outside DSPs are unchanged.
+  - Evidence: the SDF's fast-corner minima equal the Vivado-derived minima of the
+    xc7a50t-1 cal table exactly (A→P 0.609, add:A→P 0.404, C→P 0.308,
+    CARRYIN→P 0.352, CLK→P 0.126 ns).
+  - Its slow maxima are lower than Vivado's measured xc7a50t-1 arcs: A→P 3.841
+    against 4.050 ns (×1.054), B→P 3.656 against 3.880 (×1.061). 1.07 rounds
+    the larger up (the orchestrator's decision).
+- **Part / speed grade of the SDF**: not provable from the files.
+  - prjxray's `007-timing` fuzzer reads Vivado's speed models for `$XRAY_PART`.
+    All prjxray settings name -1 parts (artix7 now `xc7a100tfgg676-1`, zynq7
+    `xc7z020clg484-1`).
+  - The DSP, slice and CLB SDFs are identical across artix7/spartan7/zynq7, so
+    they were generated once, on an Artix-7, and copied.
+  - The prjxray and prjxray-db checkouts are shallow, so the commit and part
+    are not recoverable here.
+  - Reading: an Artix-7-family 7-series model, consistent with -1 (the fast
+    corner matches the xc7a50t-1 exactly), about 5–6 % optimistic at the slow
+    corner against Vivado on an xc7a50t-1. It could come from another
+    speed-file version.
+  - The Zynq-7020 PL is Artix-7 fabric.
+- **Approximate**:
+  - The derate is one factor for all DSP arcs, fitted on two.
+  - Hold is taken as given.
+  - USE_SIMD is ignored (conservative).
+  - ACOUT with AREG=2 and ACASCREG=1 (likewise BCOUT) has no fragment; it would
+    be warned about.
+  - DSP site-pin/routing delays are the chipdb's, unchanged.
+
 ## Status
 
 - Pinned: `b3f3ee59` on `lut-density-on-fast` (submodule and
