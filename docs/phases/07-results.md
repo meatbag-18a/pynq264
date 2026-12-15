@@ -2176,3 +2176,25 @@ ahead); instead, constant-address words in flip-flops, the variable port as one 
 
 Measured and not taken: edid_proxy `rd` (cp20 P0, 19 paths, clk_sys, ~2 ns slack): vic_ok registered
 next to rd costs +38 LUT for no modelled gain (worst 2.71 = 2.71 ns).
+
+**cp24 clk_core worst paths (s2_quant, 32d7332).** cp24 P0, the first placement with DSP timing:
+clk_core 45.99 MHz, slack −7.89 ns. 80 of the 200 worst paths run qd_p (DSP P) → shift → clamp →
+negate → Da DSP (`s2_quant.v:150`, AREG/MREG, no PREG) → scale step → dq_d (23.2 ns, 21–24 hops).
+The current DSP table times A/M registers as combinational, so this adds two real register stages
+together. Fix: a Qs stage (shifted values + per-lane nonzero flags from a registered mask
+`~0 << sh`) before Qe (clamp, sign, TotalCoeff), and a Db stage (Da product in the DSP P register).
+Latency qe_* +1, dq_* +2 clocks.
+
+| check | result |
+|---|---|
+| wsta, block synth -abc9 (ps) | worst 4467 → 3275; qe_val 4212 → 3021; Da A 4466 → 3275; dq_d 4467 → 2521; tc_acc 3527 → 1567 |
+| area (s2_quant block) | LUT 952 → 987, FF 309 → 369, SRL16E 15 → 37, DSP 8 = 8, CARRY4 72 = 72 |
+| s2_xform bench | 6/6; new broken variants QSNEG, DBTAG caught (3/3 each) |
+| regress --quick --ab (SAD_DSP PACC_DSP), master 441b088 model | streams and reconstructions identical 54/54, all decode clean; cycles differ: mean of the cases' cycles/MB 134.998 → 136.280 (+1.28) |
+| crowd_run 1080p, 1 I + 9 P, QP 26 | bytes and reconstruction identical; 128.714 → 129.313 cycles/MB; 1080p60 needs 63.31 MHz (was 63.02) |
+
+The other 120 of cp24's 200 worst paths (p_refwin `l0_y` → `l_ra`, 56; enc_seq `st` → p_refwin
+`lb/cb.ad`, 61; h264_core `r_w` → `l_ra`, 3) start and end two register stages apart. They cross the
+p_refwin DSPs at lines 387 (AREG/BREG/CREG, no MREG/PREG) and 291 (AREG) through input registers
+that are timed as combinational. These are not real FF→FF paths, so they were left for the
+per-configuration DSP model.

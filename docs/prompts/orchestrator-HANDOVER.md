@@ -290,6 +290,10 @@ that produces the same sequence:
   registered candidate set (40170b9; latency L 18 → 19); `s1_intra`
   decision registers (53199ae, 398d27e); `s2_ldc` 4-wide DC Hadamard
   (5122988).
+- `s2_quant` Qs stage and Db stage (32d7332): Qs registers the shifted values and per-lane
+  nonzero flags (from a registered mask `qd_msk = ~0 << sh`, not from the shifted value);
+  Db holds the dequant product in the DSP P register (PREG=1) before the scale step. qe_*
+  +1, dq_* +2 clocks. Merging them back recreates cp24's worst path (23.2 ns).
 - `h264_cavlc` V stage is a two-entry skid (7b55444): the ready seen by U,
   W, T and C is `!x_valid` (a register), not the S-stage `s_rdy` chain that
   was cp18's worst `clk_core` path (13 hops). Removing it brings the
