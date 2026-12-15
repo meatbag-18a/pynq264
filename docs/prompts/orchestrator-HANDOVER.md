@@ -7,6 +7,17 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-14 22:15: cp24 is built** (`build/handoff/cp24.tgz`, sha 47ad0ddb…, `make_cp24.sh`): cp23's
+netlist (bb30642, SAD_DSP + PACC_DSP); nextpnr = fork `lut-density-on-fast` b3f3ee59 (pinned, 6934ed5;
+host binary 721fc663…, debug info kept for parallel-nextpnr's checkpoint migration); **DSP-timed chipdb**
+`build/chipdb/chipdb-xc7z020clg400-1-dspcal.bin` (2db07373…, from `rtl/h264/eval/timing-cal/` 6f070d5:
+the xc7a50t-1 `dsp48e1` table only; DSP-free designs byte-identical). P0: region x 119, `lut-density=0.72`;
+E0: box-budget + `--router2-stale-skip pop --threads 3`; A0: default + pop. Run with `STALL_ROUTE_MIN=1440`.
+**Every earlier package timed no DSP path** (agent B, build/dsptime/): earlier `clk_core`/`clk_px` figures
+exclude DSP paths. Still untimed/approximate: DSP A/B/C/M registers (pessimistic), CE/RST pins.
+**Option 2** (prjxray DSP_L/R.sdf per-configuration DSP timing in the fork, ~1–2 days) is deferred until
+the user's plan resets (reminder set for 23:33). Fork branches are **not pushed** (needs the user's OK).
+
 **Update 2026-12-14 21:35 (relayed from the parallel-nextpnr orchestrator, the user's decision):** cp24's
 routers use `--router2-stale-skip pop` (on parallel-nextpnr master; 2.02× on cp23's congested
 iteration-5 state, overuse level; it changes route choices, so cp24's full route is its routability test).
