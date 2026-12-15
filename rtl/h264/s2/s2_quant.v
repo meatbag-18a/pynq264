@@ -7,10 +7,14 @@
 //   Qb  |x|, sign, MF, rounding f, shift (from the row tag)
 //   Qc  |x| * MF          (DSP48 M)
 //   Qd  + f               (DSP48 P)
-//   Qe  >> qbits (fixed 15, then qP/6 [+1]), clamp to +-2063, sign -> levels
-//       (qe_*), TotalCoeff
-//   Da  level * v         (v = normAdjust4x4, LevelScale4x4 = 16 v)
+//   Qs  >> qbits (fixed 15, then qP/6 [+1]); per-lane nonzero flags
+//   Qe  clamp to +-2063, sign -> levels (qe_*), TotalCoeff
+//   Da  level * v         (v = normAdjust4x4, LevelScale4x4 = 16 v; DSP48 A, M)
+//   Db  product register  (DSP48 P)
 //   Dc  scale step by qP/6 -> d (dq_*)
+// Qs / Qe and Db are timing stages (cp24: qd_p -> shift -> clamp -> negate
+// -> TotalCoeff was one clock; DSP M -> fabric scale step another): don't
+// merge them back (hand-over 4.2).
 // Modes (s2_func.vh): M_AC quantises and dequantises a block row (lane 0
 // of row 0 forced to 0 when the DC goes to a DC path); M_LQ/M_CQ quantise
 // a DC row (MF(qP%6,0,0), qbits + 1, 2f), no dequant; M_LD/M_CD pass the
@@ -88,6 +92,7 @@ module s2_quant (
     reg  [3:0]  qc_neg, qd_neg;
     reg  [24:0] qc_rnd;
     reg  [4:0]  qc_sh, qd_sh;
+    reg  [17:0] qd_msk;             // ~0 << qd_sh: the bits that survive the shift
     reg         qc_byp, qd_byp;
     reg  [31:0] qc_m [0:3];
     reg  [32:0] qd_p [0:3];
@@ -96,76 +101,101 @@ module s2_quant (
         qd_v <= !rst && qc_v;
         qc_tag <= qb_tag; qc_neg <= qb_neg; qc_rnd <= qb_rnd; qc_sh <= qb_sh; qc_byp <= qb_byp;
         qd_tag <= qc_tag; qd_neg <= qc_neg; qd_sh <= qc_sh; qd_byp <= qc_byp;
+        qd_msk <= 18'h3ffff << qc_sh;
         for (i2 = 0; i2 < 4; i2 = i2 + 1) begin
             qc_m[i2] <= qb_ax[i2] * qb_mf[i2];
             qd_p[i2] <= qc_m[i2] + qc_rnd;
         end
     end
 
-    // ---------------------------------------------------------------- Qe
+    // ---------------------------------------------------------------- Qs
     // |level| = (|x| MF + f) >> (15 + qP/6 [+ 1 for DC]): a fixed >> 15,
-    // then a 10-way shift of an 18-bit value; bypass rows skip both.
-    reg  [71:0] zs;                 // 4 x shifted, before the clamp
+    // then a 10-way shift of an 18-bit value; bypass rows skip both (their
+    // shift is 0, mask all ones). Nonzero flag: a bit at or above the shift.
+    reg         qs_v;
+    reg  [19:0] qs_tag;
+    reg  [3:0]  qs_neg, qs_nz;
+    reg         qs_byp;
+    reg  [71:0] qs_z;               // 4 x shifted, before the clamp
     reg  [17:0] t18;
-    reg  [2:0]  nz;
-    reg  [4:0]  tc_acc;             // nonzero count of the rows so far
-    wire [2:0]  qd_mode = `T_MODE(qd_tag);
-    wire        qd_last = qd_mode == M_CQ || qd_mode == M_CD || `T_ROW(qd_tag) == 2'd3;
-    always @* begin
-        nz = 3'd0;
+    always @(posedge clk) begin
+        qs_v <= !rst && qd_v;
+        qs_tag <= qd_tag; qs_neg <= qd_neg; qs_byp <= qd_byp;
         for (iz = 0; iz < 4; iz = iz + 1) begin
             t18 = qd_byp ? qd_p[iz][17:0] : qd_p[iz][32:15];
-            zs[18*iz +: 18] = t18 >> qd_sh;
-            nz = nz + (t18 >> qd_sh != 18'd0);
-        end
-    end
-    reg  [17:0] zc;
-    always @(posedge clk) begin
-        qe_v <= !rst && qd_v;
-        qe_tag <= qd_tag;
-        qe_last <= qd_last;
-        for (i4 = 0; i4 < 4; i4 = i4 + 1) begin
-            zc = (!qd_byp && zs[18*i4 +: 18] > LMAX) ? 18'd2063 : zs[18*i4 +: 18];
-            qe_val[18*i4 +: 18] <= qd_neg[i4] ? -zc : zc;
-        end
-        if (qd_v) begin
-            qe_tc <= (`T_ROW(qd_tag) == 2'd0 ? 5'd0 : tc_acc) + nz;
-            tc_acc <= (`T_ROW(qd_tag) == 2'd0 ? 5'd0 : tc_acc) + nz;
+            qs_z[18*iz +: 18] <= t18 >> qd_sh;
+            qs_nz[iz] <= qd_byp ? |qd_p[iz][17:0] : |(qd_p[iz][32:15] & qd_msk);
         end
     end
 
-    // ---------------------------------------------------------------- Da, Dc
+    // ---------------------------------------------------------------- Qe
+    reg  [4:0]  tc_acc;             // nonzero count of the rows so far
+    wire [2:0]  qs_mode = `T_MODE(qs_tag);
+    wire        qs_last = qs_mode == M_CQ || qs_mode == M_CD || `T_ROW(qs_tag) == 2'd3;
+    wire [2:0]  nz = qs_nz[0] + qs_nz[1] + qs_nz[2] + qs_nz[3];
+`ifdef S2_BROKEN_QSNEG
+    // deliberately broken: the sign is taken one stage early (not carried through Qs)
+    wire [3:0]  qe_neg_in = qd_neg;
+`else
+    wire [3:0]  qe_neg_in = qs_neg;
+`endif
+    reg  [17:0] zc;
+    always @(posedge clk) begin
+        qe_v <= !rst && qs_v;
+        qe_tag <= qs_tag;
+        qe_last <= qs_last;
+        for (i4 = 0; i4 < 4; i4 = i4 + 1) begin
+            zc = (!qs_byp && qs_z[18*i4 +: 18] > LMAX) ? 18'd2063 : qs_z[18*i4 +: 18];
+            qe_val[18*i4 +: 18] <= qe_neg_in[i4] ? -zc : zc;
+        end
+        if (qs_v) begin
+            qe_tc <= (`T_ROW(qs_tag) == 2'd0 ? 5'd0 : tc_acc) + nz;
+            tc_acc <= (`T_ROW(qs_tag) == 2'd0 ? 5'd0 : tc_acc) + nz;
+        end
+    end
+
+    // ---------------------------------------------------------------- Da, Db, Dc
     wire [2:0] qe_mode = `T_MODE(qe_tag);
-    reg         da_v;
-    reg  [19:0] da_tag;
+    reg         da_v, db_v;
+    reg  [19:0] da_tag, db_tag;
     reg  signed [23:0] da_x [0:3];
+    reg  signed [23:0] db_x [0:3];
     reg  signed [17:0] lv;
     reg  [4:0]  vv;
     always @(posedge clk) begin
         da_v <= !rst && qe_v && (qe_mode == M_AC || qe_mode == M_LD || qe_mode == M_CD);
         da_tag <= qe_tag;
+        db_v <= !rst && da_v;
+        db_tag <= da_tag;
         for (i5 = 0; i5 < 4; i5 = i5 + 1) begin
             lv = qe_val[18*i5 +: 18];
             vv = f_v(`T_M6(qe_tag), qe_mode == M_AC ? f_cls(`T_ROW(qe_tag), i5[1:0]) : 2'd0);
             da_x[i5] <= lv * $signed({1'b0, vv});
+            db_x[i5] <= da_x[i5];
         end
     end
 
     // AC: d = x << qP/6; luma DC: ((x << qP/6) + 2) >> 2 (equals the
     // 8.5.10 forms: x << (qP/6 - 2) for qP/6 >= 2, (x + 2^(1 - qP/6)) >>
     // (2 - qP/6) below); chroma DC: (x << qPc/6) >> 1. |x| < 2^23.
+`ifdef S2_BROKEN_DBTAG
+    // deliberately broken: the scale step reads the tag one stage early (not carried through Db)
     wire [2:0] da_mode = `T_MODE(da_tag);
     wire [3:0] da_q6 = `T_Q6(da_tag);
+`else
+    wire [2:0] da_mode = `T_MODE(db_tag);
+    wire [3:0] da_q6 = `T_Q6(db_tag);
+`endif
     reg signed [31:0] dl, dr;
 `ifdef SIM
     reg [31:0] n_err;
     initial n_err = 0;
 `endif
     always @(posedge clk) begin
-        dq_v <= !rst && da_v;
-        dq_tag <= da_tag;
+        dq_v <= !rst && db_v;
+        dq_tag <= db_tag;
         for (i6 = 0; i6 < 4; i6 = i6 + 1) begin
-            dl = da_x[i6] <<< da_q6;
+            dl = db_x[i6] <<< da_q6;
             if (da_mode == M_LD)
                 dr = (dl + 32'sd2) >>> 2;
             else if (da_mode == M_CD)
@@ -174,7 +204,7 @@ module s2_quant (
                 dr = dl;
             dq_d[20*i6 +: 20] <= dr[19:0];
 `ifdef SIM
-            if (da_v && (dr < -32'sd524288 || dr > 32'sd524287)) begin
+            if (db_v && (dr < -32'sd524288 || dr > 32'sd524287)) begin
                 $display("%0t ps: s2_quant: ERROR: dequantised value %0d exceeds 20 bits", $time, dr);
                 n_err = n_err + 1;
             end

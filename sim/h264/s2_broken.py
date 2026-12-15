@@ -18,6 +18,10 @@ Variants (defines in the RTL, simulation self-test only):
   LDCREP=k  s2_ldc: fanout copy k of hcol / hrow / rnd held at 0 (k = 0-14,
           see s2_ldc_rep; closure plan A4). The default set runs one copy
           of each group; name others on the command line.
+  QSNEG   s2_quant: the sign is taken from Qd, not carried through the
+          Qs stage (a side signal not delayed with the new stage)
+  DBTAG   s2_quant: the dequant scale step reads the Da tag, not the Db
+          one (tag not carried through the product register stage)
 Builds go to build/h264/cocotb/s2_broken_<variant>/. Exit status 0 iff
 every variant fails at least one test.
 """
@@ -32,7 +36,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from run import BENCHES, BUILD_ROOT, ROOT, RTL  # noqa: E402
 
-VARIANTS = ["QP48", "ARB", "CREDIT", "SLOT", "GEN", "LDCREP=0", "LDCREP=7", "LDCREP=8", "LDCREP=11"]
+VARIANTS = ["QP48", "ARB", "CREDIT", "SLOT", "GEN", "LDCREP=0", "LDCREP=7", "LDCREP=8", "LDCREP=11", "QSNEG", "DBTAG"]
 TESTS = "t2_ac_all_qp|t3_i16_all_qp|t5_mixed_overlap"
 
 
