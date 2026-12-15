@@ -45,15 +45,20 @@ module fe_afifo #(
 	(* ASYNC_REG = "TRUE" *) reg [AW:0] wg2 = 0;
 	reg  [AW:0] rptr_w = 0;
 
+	localparam integer LIM = BUG == 8 ? (1 << AW) + 2 : (1 << AW) - 1;
 	wire        wr      = push && !full && !wrst;
 	wire [AW:0] wused   = wptr - rptr_w;
-	wire [AW:0] wused_n = wused + wr;
 	wire [AW:0] wnext   = wptr + 1'b1;
+	// full <= (wused + wr) >= LIM, mod 2^(AW+1). Both outcomes come from registers only and
+	// wr picks one at the end (timing: push -> wused + wr -> compare -> full was cp25's
+	// worst clk_px path). `!&wused` keeps the wrap of wused + 1, so it is the same function.
+	wire        full_nw = wused >= LIM;
+	wire        full_w  = wused >= LIM - 1 && !(&wused);
 	always @(posedge wclk) begin
 		rg1    <= rgray;
 		rg2    <= rg1;
 		rptr_w <= g2b(rg2);
-		full   <= wused_n >= (BUG == 8 ? (1 << AW) + 2 : (1 << AW) - 1);
+		full   <= wr ? full_w : full_nw;
 		if (wr)
 			mem[wptr[AW-1:0]] <= din;
 		if (wrst)
