@@ -2095,6 +2095,11 @@ Netlist `build/areafix/cp23_dsp` (bb30642, 82 DSP, 33,648 LUT); P0: region `b.`/
   started at ~90k and never got past iteration 2); iterations take ~2 h each on the host.
 - If `aclk` routes below 90.91: FCLK0 is set by the pump at boot (`fdd2c12`), so 83.33 MHz (IO PLL / 12)
   needs no new place and route, only `FCLK0_HZ` and the divider.
+- A0 (default router on P0, after E0 was stopped by the 180-min watchdog at iteration 5): overused
+  84,181 → 34,278 → 17,800 → 13,584 → 12,523 → 12,168 → 12,366 (iterations 1–7, ~1 h each): it
+  plateaus at ~12k like the draft design's default-router floor (~13.9k). The remaining overuse is the
+  core's 80–100 % bins; next: the fork's legaliser honouring `-o lut-density` (agent D, branch
+  `lut-density-legalise`).
 
 ### Area pass (agent C), 2026-12-13
 
