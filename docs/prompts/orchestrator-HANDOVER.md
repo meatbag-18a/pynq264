@@ -7,6 +7,16 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-14 20:05:** cp23's A0 plateaued at ~12k overused wires (iterations 5–7). Agent D is
+making HeAP's strict legaliser and SA refinement honour `-o lut-density` (fork branch
+`lut-density-legalise`, WIP commits 3355fecf..3157e1d1; capture-top evidence: tiles with ≥ 7 of 8 LUT
+positions 617 → 158, router iterations 21 → 10, fasm identical without the option). **User decision:
+cp24 waits for `~/projects/parallel-nextpnr`** (router2 speed-ups, master = 4af8fe5 + 69 commits, 2.77×
+on a cp23 checkpoint, partitioning still in progress) **and uses that nextpnr**; its master merges
+cleanly into D's branch (trial in build/tmp/npmerge; only xilinx.cc shared). D prepares
+`lut-density-on-fast` (merge, not rebase) and holds the host build until the user says that project is
+done. Never write to or build in that repo (another session works there).
+
 **Update 2026-12-14 12:45:** cp23 P0 after placement: `clk_core` 84.03, **`clk_px` 187.44**, `clk_sys`
 172.12, `aclk` 95.45 (worst; FCLK0 83.33 via the pump is the fallback, no new P&R). E0 converged
 85,321 → 53,661 → 34,101 → 23,060 overused wires (iterations 1–4, ~2 h+ each) and was **stopped by the
