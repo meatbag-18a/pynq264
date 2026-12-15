@@ -2135,6 +2135,30 @@ Results snapshot of 08:31 in `build/results-cp25-0833/`.
   band above it (u_x). Core blocks are spread over the whole chip (u_x.u_inv x 53–138 / y 1–154, u_p.u_me x 30–147 / y 5–154, u_s1.u_sad x 39–158,
   u_p.u_mc x 13–110). Next lever: a core floorplan (soft regions per block group), not density.
 
+### cp26: core floorplans A/B on d7996ee (host, 2026-12-15), partial
+
+Netlist `build/areafix/cp26_dsp` (d7996ee), binary and chipdb as cp25; plans from "cp26 core floorplan"
+below. Snapshot of 11:42 in `build/results-cp26/` (EB routing, P0 placing).
+- **PA (plan A) failed** in HeAP's first strict legalisation after 931 s: "Unable to find legal placement for
+  cell … SLICE_FFX in its region `enc.core.u_p.` (X59..97 Y1..129) after 272,721 attempts", with 14,660 of
+  24,000 FF sites free and 8,316 held by another region's cells. Plan A's S2 rectangle encloses P's, so S2
+  cells take sites inside P first; the free FF sites left are in slices whose control sets (clock, CE,
+  SR) don't match. Nested regions of different rectangles are a fork legaliser limitation; plans that only
+  share identical rectangles (B) place. EA had no placement (exit 125).
+- **PB (plan B) placed in 1,812 s** (HeAP 1,615 s; cp25's P0 5,895 s). After placement: `clk_px` **200.24**
+  (the afifo fix; cp25 138.48), `clk_sys` 157.11, `clk_core` **79.67** (cp25 76.42; gate 86), `aclk`
+  **80.83 (fails 90.91, and 83.33)**, `tclk_g` 597. 34,937 LUT positions (65 %); a few cells per region
+  outside their rectangles (≤ 17).
+- `aclk`: the worst paths are all `ps.cap` (`cap_audio.v` `sent_w` → `room`/`big`/`blen` → `avail_r`, 19
+  hops, 333 tiles of wire, a 133-tile hop, 8 reversals; cp25 had them at +2 ns). `ps.cap` is unconstrained;
+  cp25 kept it compact at x 133–172 by the capture side, PB spread it over x 57–129 across the core
+  regions.
+- `clk_core` worst: `enc.seq.st` → `u_win` (`p_refwin.v:254/291`), 6–7 levels, an 89-tile hop: enc.seq
+  (unconstrained, median x 128 beside enc.regs) drives u_win at x ≈ 77.
+- EB: 82,674 overused wires after iteration 1 (cp25 E0 89,622).
+- Next (cp27, `make_cp27.sh`): plan C = B + `ps.cap.` in the capture rectangle + `enc.seq.` in the P
+  cluster's rectangle (both identical to existing rectangles; matched in the fork, `check.sh C`).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

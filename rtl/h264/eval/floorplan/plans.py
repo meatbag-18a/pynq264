@@ -34,3 +34,8 @@ PLANS['B'] = (grp([C + 'u_s1.'], (0, 105, 57, 156))
               + grp([C + 'u_ip.'], (58, 105, 118, 156))
               + grp([C + 'u_mbw.', C + 'u_pk.', C + 'u_arb.'], (119, 104, 150, 156))
               + grp([C + 'u_cavlc.', C + 'u_feed.', C + 'u_sh.'], (143, 104, 186, 156)))
+# Plan C (cp27): plan B plus two regions for unconstrained logic that cp26 PB pulled apart (07-results "cp26"):
+# ps.cap (FCLK0 audio capture DMA; PB spread it over x 57-129 and aclk fell to 80.8 MHz, worst path in
+# cap_audio's avail/sent_w logic) back into the capture rectangle, where cp25 had it (aclk 112 MHz); enc.seq
+# (clk_core's worst PB path, enc.seq.st -> u_win, an 89-tile hop) into the P cluster's rectangle, beside u_win.
+PLANS['C'] = PLANS['B'] + [('ps.cap.', (119, 0, 183, 103)), ('enc.seq.', (58, 0, 97, 124))]

@@ -27,7 +27,10 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   chipdb (6a519eeb…) as cp25. Floorplans from 07-results "cp26 core floorplan" (e1d513f; both matched
   in the fork with no region warnings, not placed). Jobs: PA (plan A) alone, then EA (4 threads), PB,
   P0 (no core plan, control), EB, E0 (2 threads), up to 4 at once. `STALL_ROUTE_MIN=1440 ./run.sh`.
-  Not yet handed to the user's host (cp25 E0/A0 still occupy it).
+  Ran 12-15 10:43: PA failed to legalise (nested regions), PB placed (clk_px 200, clk_core 79.7, aclk
+  80.8 from a spread ps.cap), EB routing; see 07-results "cp26".
+- **cp27 built** (`build/handoff/cp27.tgz`, sha256 d3a4d1d3…, `make_cp27.sh`): plan C (B + ps.cap + enc.seq
+  regions), P1 alone, then E1 (4 threads), P2 (B + ps.cap) and E2.
 - cp24 `E0n`: status not reported by the user yet.
 
 
