@@ -313,6 +313,84 @@ attributed to meatbag-18a, set in the submodule's local git config.
   Not tested with this binary: the carry test with `-o carry-trim=on` (done
   with `46c629a` alone), the H.264 core, the combined design.
 
+## Branch `lut-density-legalise` (not pinned yet)
+
+Seven commits on top of `4af8fe5`, branch `lut-density-legalise` of the
+fork, last `b8c6c35c` (`3355fec` … `68c1e9f` are checkpoints of one change;
+`b8c6c35` only rewords the `-o lut-density` help text and carries the
+summary). Not pushed (needs the user's OK). The pin moves once, to the
+merge below, when cp24 is built.
+
+- **Why.** `-o lut-density=F` (`95024cd`) steered HeAP's spreader only; the
+  strict legaliser and the SA refinement placed where they liked. On cp23 P0
+  (0.72) many 8×8 bins stayed at 80–100 % of their LUT positions, router
+  iteration 1 started at ~85–90k overused wires (half on LUT input pins) and
+  stalled near 12k.
+- **What.** The same target is now a per-tile limit:
+  - `placer_heap` (StrictLegaliser): `PlacerHeapCfg::get_density_room(ctx,
+    bel)` gives a tile's room (target less what it holds). A cell under the
+    limit does not take a new unit in a tile at its target (pairing into a
+    unit in use is free); its search starts at the nearest ring of tiles
+    with room, it takes control-set candidates only that far out, and it
+    gives the limit up past `density_max_radius` (16), after the attempts
+    that radius takes (1,530), or with no room in its region. One log line
+    per pass: `density limit: N legalisations ...; M cells placed without
+    the limit`.
+  - `placer1` (refinement): swaps and chain swaps that push a tile over its
+    target are rejected.
+  - `xilinx.cc`: target `F × 8` LUT positions per CLB tile, rounded per tile
+    in the spreader's dither pattern; everything in the tile counts (carry
+    LUTs, fixed cells). New options:
+    `-o lut-density-limit=off|singles|all` (default `singles`: LUT cells
+    outside clusters; `off` is `95024cd`'s behaviour; `all` also limits
+    LUT+FF and LUT6_2 clusters, never carry chains) and
+    `-o lut-density-spread=G` (spreader aims at G × F, default 1).
+  - Without `-o lut-density` nothing changes.
+- **Why `singles`.** Limiting clusters spreads flip-flop control sets thin:
+  capture top, region A below at 0.70: legal wirelength ~424k against ~330k,
+  routed `clk_px` 133 MHz (FAIL); region B at 0.72 with spread 0.9: the
+  first legalisation failed (an FF found no legal site among 17,729 free
+  ones). Before the radius/attempt bound (`defeeb9`) that case did not end
+  (17 min without progress; a cell saw room it could not use and searched
+  the whole device).
+- **Checks** (2026-12-14, VM, binary sha256 `2099a08f…` from `68c1e9f`, the
+  same build flags as the installed one; seed 1, `--freq 90.91`,
+  `-o heap-patience=8`, capture test top `build/pktfix/syn3/flat.json`,
+  regions `b.` and `fe.`; runs and logs in `build/nextpnr-ld/runs/`,
+  statistics `build/nextpnr-ld/tools/bins.py` (8×8 bins at least 25 % full,
+  CLB tiles by positions used) and `summ.sh`):
+  - bit-identity without the option: `hdmi_passthrough_top` fasm identical
+    to `4af8fe5`'s binary; capture top in region A fasm identical, all three
+    checksums equal (`0xdcae3ed7`, `0xd54975d7`, `0xc5613862`).
+  - region A (`110,0,183,103`, ~57 % full):
+
+    | | median bin | bins >80 / >90 % | max | tiles ≥7 of 8 (8) | HeAP | router it. 1 → 0 at | routed clk_sys / clk_px / aclk / tclk_g |
+    |---|---:|---:|---:|---:|---:|---:|---|
+    | old, no option | 73 % | 31 / 17 | 100 % | 782 (659) | 418 s | 17,050 → 18 | 142.19 / 157.26 / 109.34 / 366 |
+    | old, 0.70 | 56 % | 6 / 1 | 95 % | 617 (439) | 446 s | 14,571 → 21 | 135.19 / 152.21 / 114.69 / 520 |
+    | new, 0.70 | 55 % | 0 / 0 | 77 % | 270 (150) | 248 s | 14,631 → 12 | 136.22 / 163.59 / 118.44 / 612 |
+
+  - region B (`110,0,183,88`, ~67 % full, like the core at 0.72):
+
+    | | median bin | bins >80 / >90 % | max | tiles ≥7 of 8 (8) | HeAP | router it. 1 → 0 at | routed clk_sys / clk_px / aclk / tclk_g |
+    |---|---:|---:|---:|---:|---:|---:|---|
+    | old, 0.72 | 66 % | 18 / 10 | 96 % | 719 (526) | 1,662 s | 15,478 → 24 | 125.22 / 153.59 / 107.18 / 517 |
+    | new, 0.72 | 65 % | 1 / 0 | 81 % | 305 (185) | 1,182 s | 15,234 → 49 | 134.16 / 160.62 / 114.46 / 567 |
+
+    The new B run sat at 2 overused wires from iteration ~22 to 48 (the old
+    one at 2 from ~15 to 23).
+  - Router iteration 1 hardly moves on this design (it is not LUT-pin
+    bound like the core); the effect on the core is the host's to measure.
+    On the core expect more cells "placed without the limit": at 0.72 it
+    has ~8 % slack.
+- **Merge with parallel-nextpnr.** Branch `lut-density-on-fast`, `f7f92939`:
+  a `--no-ff` merge of the local project `~/projects/parallel-nextpnr`
+  `master` (`c8a59fa2`, `4af8fe5` + 69 commits, router2 speed-ups) into
+  `68c1e9f`; no conflicts (`xilinx.cc` merged automatically). Its new build
+  defaults: `NPNR_TCMALLOC` on (links tcmalloc_minimal itself),
+  `NPNR_NATIVE_ARCH` off. The pin will be a later merge of their final
+  `master` (and `b8c6c35`).
+
 ## Status
 
 - Pinned: `4af8fe5` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
