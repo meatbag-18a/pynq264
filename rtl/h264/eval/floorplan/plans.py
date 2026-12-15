@@ -1,0 +1,36 @@
+# Floorplans for plan.py / region_args.py: prefix -> (x0, y0, x1, y1), tile grid, inclusive.
+# 'blocks' and 'sub': census only (whole device), for the per-block demand table.
+PLANS['blocks'] = [(p, (0, 0, 186, 156)) for p in (
+    'enc.core.u_s1.', 'enc.core.u_ip.', 'enc.core.u_win.', 'enc.core.u_win.cb', 'enc.core.u_psad.', 'enc.core.u_p.u_me.',
+    'enc.core.u_p.u_mc.', 'enc.core.u_p.u_mvp.', 'enc.core.u_p.', 'enc.core.u_x.u_inv.', 'enc.core.u_x.u_fwd.',
+    'enc.core.u_x.u_ldc.', 'enc.core.u_x.u_q.', 'enc.core.u_x.', 'enc.core.u_wr.', 'enc.core.u_cb.', 'enc.core.u_mbw.',
+    'enc.core.u_cavlc.', 'enc.core.u_pk.', 'enc.core.u_feed.', 'enc.core.u_sh.', 'enc.core.psad_', 'enc.core.ly_',
+    'enc.core.s1a_', 'enc.core.', 'enc.')]
+PLANS['sub'] = [(p, (0, 0, 186, 156)) for p in (
+    'enc.core.u_s1.u_sad.', 'enc.core.u_s1.u_pacc.', 'enc.core.u_s1.', 'enc.core.u_win.cb', 'enc.core.u_win.lb', 'enc.core.u_win.',
+    'enc.core.u_ip.', 'enc.core.u_p.u_me.', 'enc.core.u_p.u_mc.', 'enc.core.u_p.u_mvp.', 'enc.core.u_p.u_co', 'enc.core.u_p.u_dec.', 'enc.core.u_p.',
+    'enc.core.u_x.u_ro.', 'enc.core.u_x.u_co.', 'enc.core.u_x.u_cdc', 'enc.core.u_x.u_arb.', 'enc.core.u_x.',
+    'enc.core.s1f', 'enc.core.cx', 'enc.core.c_data', 'enc.core.m_', 'enc.core.cb_rdata', 'enc.core.st_', 'enc.core.',
+    'enc.nalwr.', 'enc.regs.', 'enc.feeder.', 'enc.seq.', 'enc.idx.', 'enc.refrd.', 'enc.recwr.', 'enc.', 'ps.cap.', 'ps.')]
+C = 'enc.core.'
+S3 = [C + 'u_mbw.', C + 'u_cavlc.', C + 'u_pk.', C + 'u_sh.', C + 'u_feed.', C + 'u_arb.']
+def grp(prefixes, r): return [(p, r) for p in prefixes]
+# Plan A (coarse): pipeline stages. P (window cache, both SAD consumers, ME/MC/MV prediction) is bound by its 42.5
+# BRAM36 to columns 59 and 93 over y 0-129; S1 (intra) takes the pocket under the PS and its DSP columns 28/39;
+# S2 (intra prediction, transform, recon writer, coefficient buffer) the rest of the middle band (it encloses P and
+# shares its slack); S3 (entropy) the bottom right under the capture region.
+PLANS['A'] = (grp([C + 'u_win.', C + 'u_psad.', C + 'u_p.', C + 'ly_', C + 'psad_'], (58, 0, 97, 129))
+              + grp([C + 'u_s1.'], (0, 105, 57, 156))
+              + grp([C + 'u_ip.', C + 'u_x.', C + 'u_wr.', C + 'u_cb.'], (58, 0, 122, 156))
+              + grp(S3, (123, 104, 186, 156)))
+# Plan B (finer): one region per large block; the P cluster (window, ly_data, psad_a/b, the SAD array, ME, MC: 512-bit
+# buses between them) stays one region; u_x split into its forward half (fwd, q, ldc: q's DSPs in column 68) and the
+# rest (s2_xform top, inv, ro, co, cdc), overlapping where the s2_xform hub talks to both; u_wr and u_cb left free.
+PLANS['B'] = (grp([C + 'u_s1.'], (0, 105, 57, 156))
+              + grp([C + 'u_win.', C + 'u_psad.', C + 'u_p.u_me.', C + 'u_p.u_mc.', C + 'ly_', C + 'psad_'], (58, 0, 97, 124))
+              + grp([C + 'u_p.'], (58, 95, 97, 140))
+              + grp([C + 'u_x.u_q.', C + 'u_x.u_fwd.', C + 'u_x.u_ldc.'], (68, 0, 118, 60))
+              + grp([C + 'u_x.'], (81, 30, 118, 104))
+              + grp([C + 'u_ip.'], (58, 105, 118, 156))
+              + grp([C + 'u_mbw.', C + 'u_pk.', C + 'u_arb.'], (119, 104, 150, 156))
+              + grp([C + 'u_cavlc.', C + 'u_feed.', C + 'u_sh.'], (143, 104, 186, 156)))
