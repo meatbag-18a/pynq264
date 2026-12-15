@@ -3,8 +3,10 @@
 `pynq/src/nextpnr` is a git submodule: the project's fork
 https://github.com/meatbag-18a/nextpnr of https://github.com/openXC7/nextpnr,
 with the full upstream history. Our changes are commits on the branch
-**`carry-di-bypass`** of the fork. This repository pins a commit of that
-branch, and `pynq/install.sh` builds it like any other pin.
+**`carry-di-bypass`** of the fork, then `lut-density-legalise` and the merge
+branch **`lut-density-on-fast`** (below). This repository pins a commit of
+`lut-density-on-fast` (since 2026-12-14; before: `carry-di-bypass` `4af8fe5`),
+and `pynq/install.sh` builds it like any other pin.
 
 - Base: openXC7 `12b4fb47e13de471fe434ef957baebbf2c090545` (merge of
   openXC7/nextpnr#288, 2026-12-05), the commit that toolchain-installer pins
@@ -313,13 +315,12 @@ attributed to meatbag-18a, set in the submodule's local git config.
   Not tested with this binary: the carry test with `-o carry-trim=on` (done
   with `46c629a` alone), the H.264 core, the combined design.
 
-## Branch `lut-density-legalise` (not pinned yet)
+## Branch `lut-density-legalise`
 
 Seven commits on top of `4af8fe5`, branch `lut-density-legalise` of the
 fork, last `b8c6c35c` (`3355fec` … `68c1e9f` are checkpoints of one change;
 `b8c6c35` only rewords the `-o lut-density` help text and carries the
-summary). Not pushed (needs the user's OK). The pin moves once, to the
-merge below, when cp24 is built.
+summary). Not pushed (needs the user's OK). Pinned through the merge below.
 
 - **Why.** `-o lut-density=F` (`95024cd`) steered HeAP's spreader only; the
   strict legaliser and the SA refinement placed where they liked. On cp23 P0
@@ -388,12 +389,41 @@ merge below, when cp24 is built.
   `master` (`c8a59fa2`, `4af8fe5` + 69 commits, router2 speed-ups) into
   `68c1e9f`; no conflicts (`xilinx.cc` merged automatically). Its new build
   defaults: `NPNR_TCMALLOC` on (links tcmalloc_minimal itself),
-  `NPNR_NATIVE_ARCH` off. The pin will be a later merge of their final
-  `master` (and `b8c6c35`).
+  `NPNR_NATIVE_ARCH` off. Checks of `f7f92939` (VM build): passthrough
+  without the option and the capture top in region B at 0.72 give the same
+  checksums and fasm as `4af8fe5` / `68c1e9f` (apart from the fasm's first
+  line, the version comment); Router2 time 55.4 → 23.1 s and 38.5 → 20.6 s.
+
+## Branch `lut-density-on-fast` (pinned: `b3f3ee59`)
+
+- `6ae4d4b7`: merge of `lut-density-legalise` `b8c6c35c` (help text) into
+  `f7f92939`; `b3f3ee59`: `--no-ff` merge of parallel-nextpnr `master`
+  `80a8320b` (code as their `37f36c71`: the rip-up race fix, opt-in router2
+  partitioning). No conflicts. Not pushed (needs the user's OK); the commits
+  exist in this machine's submodule checkout only, which is where
+  `pynq/install.sh` checks the pin out from.
+- Why: cp24 is placed with the density limit and routed with the faster
+  router2 (their docs/perf/PLAN.md: 2.77× on a cp23 checkpoint, identical
+  results).
+- Checks (2026-12-14, VM build `cf9a19c3…`, the install flags):
+  `hdmi_passthrough_top` without options: checksums and fasm identical to
+  `4af8fe5`'s binary apart from the fasm's version line; Router2 25.5 s
+  (55.4 s).
+- **Host binary** (`rtl/h264/eval/handoff/build_host_nextpnr.sh`, unchanged:
+  `-march=skylake`, LTO, `-O3 -g`, TCMalloc, empty device list, -j2, under
+  the heavy lock): `build/nextpnr-skl/obj/nextpnr-himbaechel`, sha256
+  `721fc6634d60beb66127e80b72ef5e3791cb965c238c9f1b825191c156ddd6c4`,
+  "with debug_info, not stripped", version `1.0.0-634-gb3f3ee59`;
+  `--help` lists `--router2-stale-skip` and `--threads`. The previous host
+  binary (`4af8fe5`, `19c02a68…`) is kept as
+  `build/nextpnr-skl/nextpnr-himbaechel.4af8fe5`. Their CMake now links
+  tcmalloc itself (`NPNR_TCMALLOC` on); the script's own
+  `-ltcmalloc_minimal` is redundant and stays. `NPNR_NATIVE_ARCH` stays off.
 
 ## Status
 
-- Pinned: `4af8fe5` (submodule and `NEXTPNR_FORK_HASH`), pushed to the
+- Pinned: `b3f3ee59` on `lut-density-on-fast` (submodule and
+  `NEXTPNR_FORK_HASH`), not pushed yet. Before: `4af8fe5`, pushed to the
   fork's `carry-di-bypass`. Its default behaviour in the full flow is
   `dce200b`'s (carry-trim, regions, the LUT density target and the HeAP
   patience are opt-in).
