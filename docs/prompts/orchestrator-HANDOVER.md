@@ -7,6 +7,17 @@ context of the sessions of 2026-12-12/13. Read it with `CLAUDE.md`, PLAN.md
 `build/handoff/` before relying on a state. Older versions of this note are
 in git history (`git log -- docs/prompts/orchestrator-HANDOVER.md`).
 
+**Update 2026-12-15 00:15:** cp24's P0 (density legaliser + DSP-timed chipdb): core bins now mostly
+50–80 %; `clk_core` **45.99** after placement (DSP paths now timed: 80 of the 200 worst start at
+`s2_quant.v:100`'s multipliers, 23.2 ns), `clk_px` 155.16, `clk_sys` 162.02, `aclk` 98.61. Results in
+build/cp24res/. Agent G pipelines s2_quant and maps the other worst core paths; agent F builds
+per-configuration DSP timing (fork branch `dsp-sdf-timing`). The user decided parallel-nextpnr's new
+router2 defaults (pop, pins partitioning L2, spec-batch 8) for cp24: binary from fork branch
+`lut-density-on-fast2` e9726a39 (= b3f3ee59 + their master 0ebe08db; router files only) in
+`build/handoff/cp24mig.tgz` (sha 0f547875…), with `rerun_e0.sh` (kept as
+rtl/h264/eval/handoff/cp24mig_rerun_e0.sh) to re-route P0's placement into out/E0n, and their
+checkpoint tools. The main repo's pin stays at b3f3ee59 for now.
+
 **Update 2026-12-14 22:15: cp24 is built** (`build/handoff/cp24.tgz`, sha 47ad0ddb…, `make_cp24.sh`): cp23's
 netlist (bb30642, SAD_DSP + PACC_DSP); nextpnr = fork `lut-density-on-fast` b3f3ee59 (pinned, 6934ed5;
 host binary 721fc663…, debug info kept for parallel-nextpnr's checkpoint migration); **DSP-timed chipdb**
