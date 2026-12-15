@@ -239,6 +239,14 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   utilisation line only. Combined-design numbers:
   docs/phases/07-results.md, "Area: combined design".
 
+- **yosys: `xilinx_dsp` asserts in the abc9 + flatten flow (TODO).** Found 2026-12-15 (agent F,
+  DSP timing work): synthesising a small test design with an inferred `a*b` through
+  `synth_xilinx -flatten -abc9` makes the `xilinx_dsp` pass hit an assertion, so the test
+  instantiated the DSP48E1 directly. The real top still infers its multipliers (s2_quant,
+  p_refwin, …), so the crash depends on the design or options. To do: a minimal reproducer
+  (build/dspsdf/ has F's test), find whether it is a yosys bug or our flow, fix or report it, and
+  check that no inferred multiplier in mode_a_top falls back to fabric.
+
 ### Later TODOs (timing: from the ~72 MHz group-average target to 91 MHz per frame)
 Phase 6b closes at the group-average clock (≈ 72 MHz). Reaching the
 per-frame 1080p60 clock (≈ 91 MHz, every frame in 1/60 s) needs both a
