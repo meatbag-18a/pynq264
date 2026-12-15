@@ -2101,6 +2101,35 @@ Netlist `build/areafix/cp23_dsp` (bb30642, 82 DSP, 33,648 LUT); P0: region `b.`/
   core's 80–100 % bins; next: the fork's legaliser honouring `-o lut-density` (agent D, branch
   `lut-density-legalise`).
 
+### cp25: P0 → E0 on bea944a, precise DSP timing (host, 2026-12-15), partial
+
+Netlist `build/areafix/cp25_dsp` (bea944a, SAD_DSP + PACC_DSP); fork 286bb6a6 (density legaliser,
+router2 defaults, DSP48E1 timing from X-Ray's SDF: the log says "168 fragments, slow-corner derate
+1.070", 82 cells in 15 configurations). P0 as cp23 (region `b.`/`fe.` from x 119, `-o lut-density=0.72`).
+Results snapshot of 08:31 in `build/results-cp25-0833/`.
+- P0 placement 5,895 s (HeAP 5,645 s), peak RSS 1.2 GB; 34,657 LUT positions (65.1 %).
+- After placement, **the first figures with every DSP path timed**: `clk_core` **76.42** (target 71.67,
+  gate 86; cp24's 45.99 was the stopgap DSP table), `clk_px` **138.48 (fails 148.5)**, `clk_sys` 159.95,
+  `aclk` 111.97, `tclk_g` 499.
+- `clk_px` fails on one path family only: `fe_ds.y_sof` → `fe_pack` → `fe_afifo` `full` (12 hops,
+  −0.537 ns; next −0.025 ns from the same start); every other `clk_px` path has ≥ 1.17 ns. Fixed in
+  `d7996ee` (`fe_afifo`: `full` from registered `wused` only, `push` selects at the end; formally
+  equivalent, yosys equiv_induct, BUG 0 and 8; afifo/pack/video/video_ovf benches pass). Depth
+  (wsta.py, `fe_video`): worst 2,851 → 2,672 ps, `l_full` 2,851 → 2,048; `lfifo.rptr` 2,323 → 2,390 is
+  abc9 remapping (unchanged read-side RTL; `fe_afifo` alone: `rptr` 2,009 → 1,513).
+- Worst core paths after placement are long hops, not depth: `p_s1` `c4` → `p_pdec` SR (90-tile hop,
+  detour 12–25), `u_ip.kx` → `u_mc.lm` BRAM address (110-tile hop), `p_recwr` `b_n` → `s2_ipred` CE.
+- E0 (box-budget router + router2 defaults, 4 threads): overused wires 89,622 → 62,243 → 41,023 →
+  29,587 → 21,494 (it. 5) → 13,201 (7) → 8,033 (10) → 6,061 (13) → 5,485 (16) → **5,055 (20)**,
+  ~13 min/iteration; below cp23's ~12k plateau but down only ~100 per iteration at the end. Peak RSS
+  2.3 GB.
+- **Where the overuse is** (iterations 5/6/20 heatmaps, cells assigned to blocks through their named
+  nets, `build/results-cp25-0833/hotmap*.py`): the core at x 8–64, y 56–112, on short wires (doubles,
+  singles, LUT inputs; not the DSP buses suspected after cp23). That rectangle is only 40–60 % LUT-full
+  (4,198 cells: u_p, u_psad, u_ip, u_win, u_wr): through-traffic. Core blocks are spread over the
+  whole chip (u_x.u_inv x 53–138 / y 1–154, u_p.u_me x 30–147 / y 5–154, u_s1.u_sad x 39–158,
+  u_p.u_mc x 13–110). Next lever: a core floorplan (soft regions per block group), not density.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
