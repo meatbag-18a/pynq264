@@ -2156,8 +2156,20 @@ below. Snapshot of 11:42 in `build/results-cp26/` (EB routing, P0 placing).
 - `clk_core` worst: `enc.seq.st` → `u_win` (`p_refwin.v:254/291`), 6–7 levels, an 89-tile hop: enc.seq
   (unconstrained, median x 128 beside enc.regs) drives u_win at x ≈ 77.
 - EB: 82,674 overused wires after iteration 1 (cp25 E0 89,622).
-- Next (cp27, `make_cp27.sh`): plan C = B + `ps.cap.` in the capture rectangle + `enc.seq.` in the P
-  cluster's rectangle (both identical to existing rectangles; matched in the fork, `check.sh C`).
+- Plan C (B + `ps.cap.` in the capture rectangle + `enc.seq.` in the P cluster's rectangle) was packaged
+  as the first cp27 and never run (superseded below).
+- **EB (plan B) final state** (`build/results-cp26b/`, 12:41): 82,674 → 50,532 → 29,548 → 18,182 → 11,763
+  (it. 5) → 3,027 (9) → 1,251 (14) → 882 (20) → **691 (27)**, then 710–840 (28–35); ~6 min/iteration
+  early, ~2 min late, 2 threads. Seven times lower than cp25's floor (5,055). The rest is local: x 72–96,
+  y 64–96 (peak x 80–88, y 80–88), doubles/singles and LUT-input pins; the bins there are 70–85 %
+  LUT-full. It is the overlap of B's P-cluster rectangle (x 58–97) with u_x's (x 81–118, y 30–104): 3,131
+  cells, u_mc and u_x.u_inv. High-fanout nets cross it: `u_mc.psel` (68 sinks at y 75–101, driver at
+  y 121), `u_ip.p0_blk[0]` (70 sinks, driver at (115, 132)), `u_win.l5_c[4]`, `ly_rot_rep`/`ly_tag_rep`.
+- Plan D (u_x's rest at x 98–118) does not fit (93 %, no BRAM site); **plan D93** (x 93–118, y 10–104:
+  overlap only on the BRAM column 93–97) does: 63 % own fill, BRAM 19 % spare, no tile above 80 %
+  projected; matched in the fork (`check.sh D93`, 5,711 u_x cells, no warnings).
+- cp27 (second build, `make_cp27.sh`): R1–R3 route PB's placement (shipped) with congestion growth 2.0 +
+  box budget, 1.0 + box budget, 0.5 without box budget; P4/E4 place and route plan D93.
 
 ### Area pass (agent C), 2026-12-13
 

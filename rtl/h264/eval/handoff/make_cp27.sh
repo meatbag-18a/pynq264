@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Package cp27: cp26's netlist (master d7996ee), binary and chipdb; core floorplan plan C = cp26's plan B
-# (PB placed in 30 min: clk_px 200, clk_core 79.7) plus ps.cap in the capture rectangle (PB spread it, aclk
-# 80.8) and enc.seq beside u_win (clk_core's worst PB path). Plan A (nested regions) failed to legalise in cp26.
-#   P1 (plan C)                  group 0, alone
-#   E1 (router on P1, 4 threads) group 1
-#   P2 (plan B + ps.cap only)    group 1, then E2 on it (2 threads): separates the enc.seq region's effect
+# Package cp27 (second build, 2026-12-15 ~13:00; the first cp27, plan C, was never run): cp26's netlist
+# (master d7996ee), binary and chipdb. cp26 EB (plan B) routed 82,674 -> 691 overused wires (iteration 27) and
+# then rose (840 at 35): the rest sits where B's P-cluster region (x 58-97) and u_x's region (x 81-118)
+# overlap (x 72-96, y 64-96; u_mc + u_x.u_inv, short wires and LUT-input pins). Two lines of attack:
+#   R1-R3: other router settings on cp26's PB placement (shipped as out/PB/placed.json; start at once)
+#   P4/E4: plan D93 = B + ps.cap + enc.seq regions + u_x's region moved to x 93-118 (overlap only on the
+#          BRAM column 93-97); E4 with EB's router settings
 # Derived from make_cp26.sh; its header follows.
 # Package cp26: master d7996ee (fe_afifo `full` fix for cp25's only failing clk_px path), SAD_DSP + PACC_DSP,
 # the same nextpnr (cp25-nextpnr 286bb6a6) and DSP-SDF chipdb as cp25, plus the core floorplans of
@@ -47,47 +48,50 @@ RG='-o region=b.:110,0,183,103 -o region=fe.:110,0,183,103'
 RG119='-o region=b.:119,0,183,103 -o region=fe.:119,0,183,103'   # P0 only: between cp19's x 128 and cp20-cp21's x 110
 E='--router2-cong-mult 0.5 --router2-bb-budget'
 H0='# name<TAB>clock MHz (-)<TAB>stop rule<TAB>router args (-)<TAB>placer args (-)<TAB>expected iteration-1 overuse (-)<TAB>placement<TAB>group'
-FC='-o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_win.:58,0,97,124 -o region=enc.core.u_psad.:58,0,97,124 -o region=enc.core.u_p.u_me.:58,0,97,124 -o region=enc.core.u_p.u_mc.:58,0,97,124 -o region=enc.core.ly_:58,0,97,124 -o region=enc.core.psad_:58,0,97,124 -o region=enc.core.u_p.:58,95,97,140 -o region=enc.core.u_x.u_q.:68,0,118,60 -o region=enc.core.u_x.u_fwd.:68,0,118,60 -o region=enc.core.u_x.u_ldc.:68,0,118,60 -o region=enc.core.u_x.:81,30,118,104 -o region=enc.core.u_ip.:58,105,118,156 -o region=enc.core.u_mbw.:119,104,150,156 -o region=enc.core.u_pk.:119,104,150,156 -o region=enc.core.u_arb.:119,104,150,156 -o region=enc.core.u_cavlc.:143,104,186,156 -o region=enc.core.u_feed.:143,104,186,156 -o region=enc.core.u_sh.:143,104,186,156 -o region=ps.cap.:119,0,183,103 -o region=enc.seq.:58,0,97,124'
-FB2='-o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_win.:58,0,97,124 -o region=enc.core.u_psad.:58,0,97,124 -o region=enc.core.u_p.u_me.:58,0,97,124 -o region=enc.core.u_p.u_mc.:58,0,97,124 -o region=enc.core.ly_:58,0,97,124 -o region=enc.core.psad_:58,0,97,124 -o region=enc.core.u_p.:58,95,97,140 -o region=enc.core.u_x.u_q.:68,0,118,60 -o region=enc.core.u_x.u_fwd.:68,0,118,60 -o region=enc.core.u_x.u_ldc.:68,0,118,60 -o region=enc.core.u_x.:81,30,118,104 -o region=enc.core.u_ip.:58,105,118,156 -o region=enc.core.u_mbw.:119,104,150,156 -o region=enc.core.u_pk.:119,104,150,156 -o region=enc.core.u_arb.:119,104,150,156 -o region=enc.core.u_cavlc.:143,104,186,156 -o region=enc.core.u_feed.:143,104,186,156 -o region=enc.core.u_sh.:143,104,186,156 -o region=ps.cap.:119,0,183,103'
-SP='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8'
+FD='-o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_win.:58,0,97,124 -o region=enc.core.u_psad.:58,0,97,124 -o region=enc.core.u_p.u_me.:58,0,97,124 -o region=enc.core.u_p.u_mc.:58,0,97,124 -o region=enc.core.ly_:58,0,97,124 -o region=enc.core.psad_:58,0,97,124 -o region=enc.core.u_p.:58,95,97,140 -o region=enc.core.u_x.u_q.:68,0,118,60 -o region=enc.core.u_x.u_fwd.:68,0,118,60 -o region=enc.core.u_x.u_ldc.:68,0,118,60 -o region=enc.core.u_x.:93,10,118,104 -o region=enc.core.u_ip.:58,105,118,156 -o region=enc.core.u_mbw.:119,104,150,156 -o region=enc.core.u_pk.:119,104,150,156 -o region=enc.core.u_arb.:119,104,150,156 -o region=enc.core.u_cavlc.:143,104,186,156 -o region=enc.core.u_feed.:143,104,186,156 -o region=enc.core.u_sh.:143,104,186,156 -o region=ps.cap.:119,0,183,103 -o region=enc.seq.:58,0,97,124'
+SP='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 2'
 printf '%s\n' "$H0" \
-	"P1"$'\t-\tplace\t-\t'"$PL $RG119 -o lut-density=0.72 $FC"$'\t-\t-\t0' \
-	"E1"$'\t-\trule\t'"$E $SP --threads 4"$'\t-\t-\tP1\t1' \
-	"P2"$'\t-\tplace\t-\t'"$PL $RG119 -o lut-density=0.72 $FB2"$'\t-\t-\t1' \
-	"E2"$'\t-\trule\t'"$E $SP --threads 2"$'\t-\t-\tP2\t1' > "$T/variants"
-GP="0 1"; PAR=3
+	"R1"$'\t-\trule\t'"--router2-bb-budget $SP"$'\t-\t-\tPB\t1' \
+	"R2"$'\t-\trule\t'"--router2-cong-mult 1.0 --router2-bb-budget $SP"$'\t-\t-\tPB\t1' \
+	"R3"$'\t-\trule\t'"--router2-cong-mult 0.5 $SP"$'\t-\t-\tPB\t1' \
+	"P4"$'\t-\tplace\t-\t'"$PL $RG119 -o lut-density=0.72 $FD"$'\t-\t-\t1' \
+	"E4"$'\t-\trule\t'"$E $SP"$'\t-\t-\tP4\t1' > "$T/variants"
+GP=""; PAR=4
 printf '%s\n' 'clk_px 155' 'clk_sys 130' 'clk_core 86' 'clk_rd 95' > "$T/gates"
 cat > "$T/readme.md" <<EOT
-# $TAG: place and route the real mode A design, core floorplan plan C
+# $TAG: finish routing cp26's plan B; plan D93
 
-**What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\`, nextpnr and chipdb as cp25/cp26
-(\`$("$BIN" --version 2>/dev/null | grep -o 'Version [^)]*')\`). cp26's plan B (one soft region per large core
-block; PB placed in 30 min) plus regions for ps.cap (capture rectangle) and enc.seq (beside u_win).
+**What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\`, nextpnr and chipdb as cp25/cp26. cp26 EB (plan B)
+got to 691 overused wires and then rose; the rest is where two core regions overlap.
 
-| job | group | what |
-|---|---|---|
-| P1 | first, alone | plan C (B + ps.cap + enc.seq) |
-| E1 | then | box-budget router + router2 flags on P1, 4 threads |
-| P2, E2 | with E1 | plan B + ps.cap only; router on it, 2 threads |
+| job | what |
+|---|---|
+| R1 | cp26's PB placement (shipped), router2 default congestion growth (2.0) + box budget |
+| R2 | PB, congestion growth 1.0 + box budget |
+| R3 | PB, congestion growth 0.5 (EB's) without the box budget |
+| P4 | placement, plan D93 (B + ps.cap + enc.seq regions, u_x's region off the P cluster) |
+| E4 | EB's router settings on P4 (starts when P4 has finished and a slot is free) |
+
+All routers 2 threads; up to 4 jobs at once. cp26's EB can be stopped: R1-R3 replace it.
 
 \`\`\`bash
 sha256sum -c $TAG.tgz.sha256
 tar xzf $TAG.tgz && cd $TAG
 STALL_ROUTE_MIN=1440 ./run.sh      # screen session cp-$TAG; or NO_SCREEN=1 ...
 tail -f run.log
-./collect.sh                       # after P1, during routing, and at the end
+./collect.sh                       # during routing, and at the end, and at the end
 \`\`\`
 
-Up to 3 jobs at once after P1 (peak RSS: placement ~1.3 GB, router ~2.3 GB). The binary keeps its debug
+Peak RSS: placement ~1.3 GB, router ~2.3 GB. The binary keeps its debug
 info; keep \`bin/\` unchanged during the run. Clock targets: clk_core 71.67, clk_px 148.5, tclk_g 148.5,
 clk_sys 125, FCLK0 90.91 MHz (83.33 acceptable). Bring back \`results-$TAG.tgz\` into \`build/handoff/\` on the VM.
 EOT
-CHIPDB=${CHIPDB:-build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin} \
+PLACED="PB=build/results-cp26/out/PB/placed.json" PLACED_NOTE="cp26 PB (plan B), d7996ee" CHIPDB=${CHIPDB:-build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin} \
 	PLACER_ARGS="" ROUTE_ARGS="-o carry-trim=on --timing-allow-fail" FREQ=90.91 FLOW=reload STALL_MIN=300 PARALLEL=$PAR GROUP_PARALLEL="$GP" \
 	VARIANTS_FILE="$T/variants" GATES="$T/gates" README_EXTRA="$T/readme.md" \
 	$H/make_package.sh $TAG $N/top.json $N/top.xdc "$BIN"
 P=build/handoff/$TAG
 echo 1 > $P/SKIP_PLACE   # no job P: every placement is a variant
-(cd $P && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
+(cd $P && sha256sum inputs/* chipdb/* out/PB/placed.json bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
 tar czf build/handoff/$TAG.tgz -C build/handoff $TAG
 (cd build/handoff && sha256sum $TAG.tgz > $TAG.tgz.sha256); ls -la build/handoff/$TAG.tgz

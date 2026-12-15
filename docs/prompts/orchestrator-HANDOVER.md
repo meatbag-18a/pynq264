@@ -32,8 +32,10 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
 - **Gates relaxed (user, 12-15, PLAN §13):** FCLK0 down to 71.43 MHz (IO PLL / 14; bitstream.sh names the
   pump divider), clk_core down to 63.31 MHz (1080p60, no margin). cp26 EB (plan B) is routing fast (11,763
   overused at iteration 5, ~6 min/iteration) and is now a bitstream candidate; P0 stopped by the user.
-- **cp27 built** (`build/handoff/cp27.tgz`, sha256 d3a4d1d3…, `make_cp27.sh`): plan C (B + ps.cap + enc.seq
-  regions), P1 alone, then E1 (4 threads), P2 (B + ps.cap) and E2.
+- **cp26 EB** reached 691 overused wires (iteration 27), then rose: the overlap of plan B's P-cluster and
+  u_x regions (07-results "cp26"). **cp27 rebuilt** (`build/handoff/cp27.tgz`, sha256 b0e130bb…): R1–R3
+  route PB's shipped placement with other router settings; P4/E4 = plan D93 (u_x region off the P
+  cluster). Any job that routes: `rtl/top/bitstream.sh` (relaxed gates).
 - cp24 `E0n`: status not reported by the user yet.
 
 

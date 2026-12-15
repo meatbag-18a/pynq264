@@ -39,3 +39,11 @@ PLANS['B'] = (grp([C + 'u_s1.'], (0, 105, 57, 156))
 # cap_audio's avail/sent_w logic) back into the capture rectangle, where cp25 had it (aclk 112 MHz); enc.seq
 # (clk_core's worst PB path, enc.seq.st -> u_win, an 89-tile hop) into the P cluster's rectangle, beside u_win.
 PLANS['C'] = PLANS['B'] + [('ps.cap.', (119, 0, 183, 103)), ('enc.seq.', (58, 0, 97, 124))]
+# Plan D (cp27): plan C without the overlap of the P cluster (x 58-97) and the rest of u_x (B/C: x 81-118,
+# y 30-104). cp26 EB (plan B) plateaued at ~700 overused wires in that overlap (x 72-96, y 64-96: u_mc,
+# u_x.u_inv, short wires and LUT-input pins). u_x's rest moves right of the P cluster's BRAM column 93.
+PLANS['D'] = [r if r[0] != C + 'u_x.' else (C + 'u_x.', (98, 30, 118, 104)) for r in PLANS['C']]   # too small: 93 %, no BRAM
+def _ux(rect): return [r if r[0] != C + 'u_x.' else (C + 'u_x.', rect) for r in PLANS['C']]
+PLANS['D88'] = _ux((88, 30, 118, 104))
+PLANS['D90'] = _ux((90, 20, 118, 104))
+PLANS['D93'] = _ux((93, 10, 118, 104))
