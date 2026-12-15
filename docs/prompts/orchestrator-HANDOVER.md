@@ -19,8 +19,12 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
 - **Congestion is core through-traffic**, not density (hot rectangle x 8–64, y 56–112 is 40–60 % full;
   core blocks spread over the whole chip). Lever chosen: a **core floorplan** (soft regions); an agent
   is designing two variants (coarse A, finer B) in rtl/h264/eval/floorplan/ with a pack-only check.
-- **cp26** (to build): netlist `build/areafix/cp26_dsp` (master d7996ee, SAD_DSP + PACC_DSP), same binary
-  and chipdb as cp25; jobs P0 (cp25's P0 args, baseline for the afifo fix) plus the floorplan variants.
+- **cp26 built** (`build/handoff/cp26.tgz`, sha256 d6899b3d…, `rtl/h264/eval/handoff/make_cp26.sh`): netlist
+  `build/areafix/cp26_dsp` (master d7996ee, SAD_DSP + PACC_DSP; 33,728 LUT), same binary (ab23b1cd…) and
+  chipdb (6a519eeb…) as cp25. Floorplans from 07-results "cp26 core floorplan" (e1d513f; both matched
+  in the fork with no region warnings, not placed). Jobs: PA (plan A) alone, then EA (4 threads), PB,
+  P0 (no core plan, control), EB, E0 (2 threads), up to 4 at once. `STALL_ROUTE_MIN=1440 ./run.sh`.
+  Not yet handed to the user's host (cp25 E0/A0 still occupy it).
 - cp24 `E0n`: status not reported by the user yet.
 
 

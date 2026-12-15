@@ -2124,10 +2124,12 @@ Results snapshot of 08:31 in `build/results-cp25-0833/`.
   ~13 min/iteration; below cp23's ~12k plateau but down only ~100 per iteration at the end. Peak RSS
   2.3 GB.
 - **Where the overuse is** (iterations 5/6/20 heatmaps, cells assigned to blocks through their named
-  nets, `build/results-cp25-0833/hotmap*.py`): the core at x 8–64, y 56–112, on short wires (doubles,
-  singles, LUT inputs; not the DSP buses suspected after cp23). That rectangle is only 40–60 % LUT-full
-  (4,198 cells: u_p, u_psad, u_ip, u_win, u_wr): through-traffic. Core blocks are spread over the
-  whole chip (u_x.u_inv x 53–138 / y 1–154, u_p.u_me x 30–147 / y 5–154, u_s1.u_sad x 39–158,
+  nets, `build/results-cp25-0833/hotmap*.py`): the core at **x 48–80, y 48–104** plus the corner under
+  the PS7 at x 24–64, y 104–120 (corrected by the floorplan agent: the coordinate CSVs have one row
+  per x; hotmap3.py's rectangle x 8–64 / y 56–112 mostly covers the PS7 hole), on short wires (doubles,
+  singles, LUT inputs; not the DSP buses suspected after cp23). The bins there are 40–70 % LUT-full:
+  through-traffic between the pocket under the PS7 (u_ip, u_mc, u_psad DSPs, window BRAMs) and the
+  band above it (u_x). Core blocks are spread over the whole chip (u_x.u_inv x 53–138 / y 1–154, u_p.u_me x 30–147 / y 5–154, u_s1.u_sad x 39–158,
   u_p.u_mc x 13–110). Next lever: a core floorplan (soft regions per block group), not density.
 
 ### Area pass (agent C), 2026-12-13
