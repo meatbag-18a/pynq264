@@ -50,6 +50,11 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   user to approve the upstream control-set legaliser PR work; on a yes, send
   `docs/prompts/upstream-ctrlset-legaliser-PR-brief.md` to one parallel-nextpnr session. Not before.
 
+- **TV drop-out fix (12-15, user decisions in PLAN §13):** the survey agent implements §7 of
+  docs/phases/03-dropout-survey.md on master (99 ms HPD qualification, lock filter, TX reset split, diag),
+  builds the passthrough bitstream on the VM and the mode A netlist build/areafix/cp29_dsp; the orchestrator
+  packages cp29 (mode A with the fixes) from it.
+
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
   the first package whose post-placement timing is trustworthy for DSP paths. Netlist

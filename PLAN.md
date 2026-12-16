@@ -736,6 +736,14 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 - clk_core may route down to 63.31 MHz (2026-12-15, user): 1080p60 with no
   margin (after the s2_quant stages); 71.67 (1080p60 + 10 %) stays the aim.
   `rtl/top/bitstream.sh` passes 63.31–71.67 with a warning.
+- Passthrough TV drop-outs (2026-12-15, user): fix on master, in one
+  bitstream with runtime switches (docs/phases/03-dropout-survey.md §7):
+  sink HPD qualified for 99 ms before it starts the 200 ms source drop,
+  RX/TX reset from the clock supervisor instead of the raw MMCM lock, a
+  separate TX reset, sticky diagnostics; all on at power-up. Goes straight
+  into mode A (no separate passthrough board test first); the passthrough
+  bitstream is built on the VM with the original nextpnr. MMCM bandwidth
+  (T4) only on counter evidence.
 - Mode A timing/area rules (2026-12-13, user): a timing fix never deepens
   logic (no LUT-level regression against master). Area work lowers LUTs
   with no delay increase on critical and near-critical paths and only a
