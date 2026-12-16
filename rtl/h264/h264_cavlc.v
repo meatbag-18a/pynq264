@@ -46,7 +46,7 @@
 //      every piece alone; the run piece appended to the last one or
 //      sent after it) -> output FIFO (4 words) -> out
 //   run walker: concatenates total_zeros and the emitted run_before
-//      codes, two per cycle, into a 4-entry FIFO read by S. Its input is
+//      codes, four per cycle, into a 4-entry FIFO read by S. Its input is
 //      a one-block queue (loaded at the A -> C move), so the next block
 //      can enter C while the walker still works on the previous one.
 // in_ready and the pipeline's advance depend only on registered state
@@ -976,105 +976,121 @@ module h264_cavlc #(
     end
 
     // =====================================================================
-    // run walker: total_zeros, then the emitted run_before codes, 2/cycle
+    // run walker: total_zeros, then the emitted run_before codes, 4/cycle
     // =====================================================================
+    // Code i of a block's run piece is total_zeros (i = 0) or the
+    // run_before of the emitted nonzero of rank i (the emitted nonzeros
+    // are the top ones, so their rank among the emitted equals a_sa, 1..15;
+    // positions that emit nothing get rank 0). Step k takes codes 4k..4k+3:
+    // lane m selects the position whose rank is {k, m} (one LUT per
+    // position and lane, from registers), then a 16-way AND-OR of 7 bits.
+    // The block's last step is popcount(emask)[3:2]. W1 joins the four
+    // codes in two pairs, the accumulator adds both pairs per cycle.
     // Input queue (one block): loaded at the A -> C move, taken by the
     // walker when it is idle or on its last step. The next block can move
     // to C while the walker still works on this one (its codes are
     // needed only when the block's last token reaches S).
     reg         wq_valid;
-    reg  [15:0] wq_emask;
+    reg  [3:0]  wq_rk [0:15];
     reg  [6:0]  wq_rbc [0:15];
     reg  [6:0]  wq_tzc;
-    reg  [4:0]  wq_left;
-    reg         r_busy, r_first;
-    reg  [15:0] r_emask;
+    reg  [1:0]  wq_lst;
+    reg         r_busy;
+    reg  [3:0]  r_rk [0:15];
     reg  [6:0]  r_rbc [0:15];
     reg  [6:0]  r_tzc;
-    reg  [4:0]  r_left;             // codes still to issue (incl. total_zeros)
+    reg  [1:0]  r_k, r_lst;         // current step, last step
     reg         q1_valid, q1_end;
-    reg  [3:0]  q1_l0, q1_l1;
-    reg  [2:0]  q1_c0, q1_c1;
+    reg  [3:0]  q1_l [0:3];
+    reg  [2:0]  q1_c [0:3];
+    reg         q2_valid, q2_end;
+    reg  [13:0] q2_p01, q2_p23;     // a pair: <= 3 + 11 value bits
+    reg  [4:0]  q2_l23;
+    reg  [5:0]  q2_ls;              // all four codes
     reg  [31:0] r_acc;
     reg  [5:0]  r_alen;
     wire        rf_full;
-    wire        r_adv = !(q1_valid && q1_end && rf_full);
+    wire        r_adv = !(q2_valid && q2_end && rf_full);
     wire        r_issue = r_busy && r_adv;
-    wire        r_end = (r_left <= 5'd2);
+    wire        r_end = (r_k == r_lst);
     wire        r_busy_end = !r_busy || (r_issue && r_end);  // walker idle or on its last step
     wire        wq_take = wq_valid && r_busy_end;
     assign      wq_free = !wq_valid || wq_take;
 
-    wire [15:0] re1 = hsb(r_emask);
-    wire [15:0] re2 = hsb(r_emask & ~re1);
-    reg  [6:0]  rc1, rc2;
-    integer     rj;
+    wire [4:0]  wq_npc = popc16(a_emask);   // run_before codes (<= 15)
+    reg  [6:0]  rc [0:3];
+    integer     rj, rm;
     always @* begin
-        rc1 = 7'd0;
-        rc2 = 7'd0;
-        for (rj = 0; rj < 16; rj = rj + 1) begin
-            rc1 = rc1 | (r_rbc[rj] & {7{re1[rj]}});
-            rc2 = rc2 | (r_rbc[rj] & {7{re2[rj]}});
+        for (rm = 0; rm < 4; rm = rm + 1) begin
+            rc[rm] = 7'd0;
+            for (rj = 0; rj < 16; rj = rj + 1)
+                if (r_rk[rj] == {r_k, rm[1:0]})
+                    rc[rm] = rc[rm] | r_rbc[rj];
         end
+        if (r_k == 2'd0)            // rank 0 is never a position's: lane 0 of step 0
+            rc[0] = r_tzc;
     end
-    wire [6:0]  ri0 = r_first ? r_tzc : rc1;
-    wire [6:0]  ri1 = (r_left >= 5'd2) ? (r_first ? rc1 : rc2) : 7'd0;
 
     integer wi;
     always @(posedge clk) begin
         if (rst) begin
             r_busy   <= 1'b0;
             q1_valid <= 1'b0;
+            q2_valid <= 1'b0;
             wq_valid <= 1'b0;
         end else begin
             if (r_adv) begin
                 q1_valid <= r_issue;
                 q1_end   <= r_end;
-                q1_l0    <= ri0[6:3];
-                q1_c0    <= ri0[2:0];
-                q1_l1    <= ri1[6:3];
-                q1_c1    <= ri1[2:0];
+                for (wi = 0; wi < 4; wi = wi + 1) begin
+                    q1_l[wi] <= rc[wi][6:3];
+                    q1_c[wi] <= rc[wi][2:0];
+                end
+                q2_valid <= q1_valid;
+                q2_end   <= q1_end;
+                q2_p01   <= ({11'd0, q1_c[0]} << q1_l[1]) | {11'd0, q1_c[1]};
+                q2_p23   <= ({11'd0, q1_c[2]} << q1_l[3]) | {11'd0, q1_c[3]};
+                q2_l23   <= {1'b0, q1_l[2]} + {1'b0, q1_l[3]};
+                q2_ls    <= {2'd0, q1_l[0]} + {2'd0, q1_l[1]} + {2'd0, q1_l[2]} + {2'd0, q1_l[3]};
                 if (r_issue) begin
-                    r_first <= 1'b0;
-                    r_left  <= r_left - 5'd2;
-                    r_emask <= r_first ? (r_emask & ~re1) : (r_emask & ~re1 & ~re2);
+                    r_k <= r_k + 2'd1;
                     if (r_end)
                         r_busy <= 1'b0;
                 end
             end
             if (wq_take) begin
-                r_busy  <= 1'b1;
-                r_first <= 1'b1;
-                r_emask <= wq_emask;
-                r_left  <= wq_left;
-                r_tzc   <= wq_tzc;
-                for (wi = 0; wi < 16; wi = wi + 1)
+                r_busy <= 1'b1;
+                r_k    <= 2'd0;
+                r_lst  <= wq_lst;
+                r_tzc  <= wq_tzc;
+                for (wi = 0; wi < 16; wi = wi + 1) begin
+                    r_rk[wi]  <= wq_rk[wi];
                     r_rbc[wi] <= wq_rbc[wi];
+                end
             end
             if (wq_take)
                 wq_valid <= 1'b0;
             if (a2c && a_need_run) begin
                 wq_valid <= 1'b1;
-                wq_emask <= a_emask;
-                wq_left  <= popc16(a_emask) + 5'd1;
+                wq_lst   <= wq_npc[3:2];
                 wq_tzc   <= a_tzc;
-                for (wi = 0; wi < 16; wi = wi + 1)   // run_before table here
+                for (wi = 0; wi < 16; wi = wi + 1) begin   // run_before table here
+                    wq_rk[wi]  <= a_emask[wi] ? a_sa[wi] : 4'd0;
                     wq_rbc[wi] <= cavlc_rb(a_zl[wi], a_run[wi]);
+                end
             end
         end
     end
-
-    wire [4:0]  l01 = {1'b0, q1_l0} + {1'b0, q1_l1};
-    wire [31:0] acc_next = (r_acc << l01) | ({29'd0, q1_c0} << q1_l1) | {29'd0, q1_c1};
-    wire [5:0]  alen_next = r_alen + {1'b0, l01};
-    wire        rf_push = q1_valid && q1_end && r_adv;
+    wire [31:0] acc_next = (r_acc << q2_ls) | ({18'd0, q2_p01} << q2_l23) | {18'd0, q2_p23};
+    wire [5:0]  alen_next = r_alen + q2_ls;
+    wire        rf_push = q2_valid && q2_end && r_adv;
     always @(posedge clk) begin
         if (rst) begin
             r_acc  <= 32'd0;
             r_alen <= 6'd0;
-        end else if (q1_valid && r_adv) begin
-            r_acc  <= q1_end ? 32'd0 : acc_next;    // restart for the next block
-            r_alen <= q1_end ? 6'd0 : alen_next;
+        end else if (q2_valid && r_adv) begin
+            r_acc  <= q2_end ? 32'd0 : acc_next;    // restart for the next block
+            r_alen <= q2_end ? 6'd0 : alen_next;
         end
     end
 
@@ -1104,6 +1120,7 @@ module h264_cavlc #(
     // =====================================================================
 `ifdef SIM
     wire busy_any = lfull || a_full || (pst != P_IDLE) || t_valid || w_valid || q_valid || u_valid || g_valid || wq_valid || r_busy
+                    || q1_valid || q2_valid
                     || v_valid || x_valid || s_valid || out_valid;
     wire [31:0] e_in, e_out, e_live;
     vr_check #(.W(71), .NAME("h264_cavlc.in")) u_chk_in (
