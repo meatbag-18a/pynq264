@@ -47,3 +47,9 @@ def _ux(rect): return [r if r[0] != C + 'u_x.' else (C + 'u_x.', rect) for r in 
 PLANS['D88'] = _ux((88, 30, 118, 104))
 PLANS['D90'] = _ux((90, 20, 118, 104))
 PLANS['D93'] = _ux((93, 10, 118, 104))
+# Plan D93e (cp32): D93 plus one region for the encoder's four AXI masters (HP2: refrd, nalwr; HP3: feeder,
+# recwr), unconstrained in D93 and pulled apart: cp31 E7's routed limit was enc.nalwr's issue chain with hops of
+# 56-80 tiles (one through the capture rectangle). The CLB columns 53, 54, 57 between the PS and BRAM column 59
+# (nalwr's data FIFO) for y 0-100, where P7 put most of their cells next to the PS7's HP pins; overlaps the
+# P cluster only on BRAM column 59.
+PLANS['D93e'] = PLANS['D93'] + grp(['enc.nalwr.', 'enc.feeder.', 'enc.recwr.', 'enc.refrd.'], (53, 0, 59, 100))
