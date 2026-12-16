@@ -17,7 +17,8 @@ with open(path) as f:
             section = 'cells'
             continue
         if line.startswith('      "netnames"'):
-            break
+            section = None
+            continue
         if section != 'cells':
             continue
         m = cell_re.match(line.rstrip('\n'))
@@ -56,7 +57,7 @@ def xy(bel):
 
 rows = []
 for n, c in sorted(cells.items()):
-    if c.get('type') != 'OSERDESE2_OSERDESE2':
+    if c.get('type') not in ('OSERDESE2_OSERDESE2', 'OSERDESE2'):
         continue
     for p in ['D%d' % i for i in range(1, 9)] + ['RST']:
         for b in c['conns'].get(p, []):

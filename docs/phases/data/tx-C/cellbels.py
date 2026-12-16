@@ -22,7 +22,8 @@ with open(path) as f:
             in_cells = True
             continue
         if in_cells and line.startswith('      "netnames"'):
-            break
+            in_cells = False
+            continue
         if not in_cells:
             continue
         m = cell_re.match(line.rstrip('\n'))
