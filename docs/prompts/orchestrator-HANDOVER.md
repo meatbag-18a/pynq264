@@ -66,6 +66,10 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   100.63 after placement); E5 alone, then S1–S4 on it. Branches `sa-region-window` and `region-legalise-fallback`
   are local only.
 
+- **FIRST BITSTREAM (12-15 21:38):** cp29 E5 routed (0 overused at iteration 34); clk_core 74.88, aclk 83.02 →
+  FCLK0 / 13 = 76.92 MHz (pump updated). `build/bit/results-cp29-E5/mode_a_top.bit` (fc2f4f87…). Next: board
+  bring-up (§6 item 6). The standing trigger below (upstream PR) is now due: ask the user.
+
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
   the first package whose post-placement timing is trustworthy for DSP paths. Netlist

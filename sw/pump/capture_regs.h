@@ -115,7 +115,7 @@
 #define HP0P_MAGIC          0x00u       /* RO 0x48503050 "HP0P" */
 #define HP0P_CTRL           0x04u       /* [1] HP0 to the capture engine, [2] source on, [7:4] AWCACHE */
 #define HP0P_TS_RATE        0x28u       /* clocks (FCLK0) per word: HP0P_TS_RATE_48K = 48 kHz words */
-#define HP0P_TS_RATE_48K    ((FCLK0_HZ + 24000u) / 48000u)   /* 1894 at 90.91 MHz (FCLK0_HZ: clk.h) */
+#define HP0P_TS_RATE_48K    ((FCLK0_HZ + 24000u) / 48000u)   /* 1603 at 76.92 MHz (FCLK0_HZ: clk.h) */
 #define HP0P_TS_BLK         0x2Cu       /* [7:0] samples per block, [31:16] PTS step */
 #define HP0P_TS_WORDS       0x30u
 #define HP0P_CTRL_CAP       (1u << 1)

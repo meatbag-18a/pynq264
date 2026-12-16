@@ -2192,6 +2192,20 @@ Faster congestion growth and dropping the box budget both converge worse.
 - Next: cp28 (`make_cp28.sh`): growth 0.25 / 0.35 / 0.5 (EB repeated, spread) / 0.5 with a 40-tile
   loosest box, all with the box budget, on PB.
 
+### cp29: first routed mode A design (host, 2026-12-15)
+
+Netlist `build/areafix/cp29_dsp` (3244b68: mode A + the TV drop-out fixes, no diagnostic counters), fork
+`sa-region-window` 4ed0f189. Placement: cp29's first P5 (plan D93), which hung in placer1's refinement
+(fixed in 6241cf2d), read from the user's core dump and refined on the VM with `-o place-from` (clk_core
+85.11, clk_px 201.37, clk_sys 163.37, aclk 100.63 after placement). Results `build/results-cp29/`.
+- **E5** (router2, congestion growth 0.5 + box budget, 4 threads): 79,964 overused wires after iteration 1,
+  **0 at iteration 34**, 1,013 s, peak RSS 2.6 GB.
+- Routed: clk_core **74.88** (target 71.67), clk_px 174.67, clk_sys 133.46, tclk_g 457.88, aclk **83.02**
+  (fails 90.91 and / 12 = 83.33; passes / 13 = 76.92, allowed by PLAN §13).
+- Bitstream: `rtl/top/bitstream.sh build/results-cp29 E5` → `build/bit/results-cp29-E5/mode_a_top.bit`,
+  sha256 fc2f4f87128a5193643504d6c7faf17239982d8e7a16bf0a23057c93bc23bd47. The pump runs FCLK0 at IO PLL / 13
+  (sw/pump/clk.h, `make pump-test` 474 checks pass; build/pump/pump.bin sha256 3d9f78cb…).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

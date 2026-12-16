@@ -18,11 +18,12 @@ struct ps_clocks {
 /* FCLK0, the PL's register / AXI clock (both register blocks, cap_audio, fe_video's FCLK0
  * side, S_AXI_HP0 / HP1, M_AXI_GP0). ps7_init (vendored, not modified) programs
  * FPGA0_CLK_CTRL to IO PLL / 5 / 2 = 100 MHz; the pump reprograms it at boot (main.c
- * fclk0_init) to IO PLL / 11 / 1 = 90.91 MHz, the PL's timing target. Every FCLK0 cycle
+ * fclk0_init) to IO PLL / 13 / 1 = 76.92 MHz: the first routed mode A bitstream (cp29 E5) times
+ * aclk at 83.02 MHz, below / 12 (83.33); PLAN §13 allows down to / 14 (71.43). Every FCLK0 cycle
  * count in the pump derives from FCLK0_HZ. */
-#define FCLK0_DIV0      11u
+#define FCLK0_DIV0      13u
 #define FCLK0_DIV1      1u
-#define FCLK0_HZ        90909091u            /* 1000 MHz / 11, rounded */
+#define FCLK0_HZ        76923077u            /* 1000 MHz / 13, rounded */
 
 /* Register values in, Hz out */
 uint32_t clk_pll_hz(uint32_t ps_clk, uint32_t pll_ctrl);
