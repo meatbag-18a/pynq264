@@ -2206,6 +2206,26 @@ Netlist `build/areafix/cp29_dsp` (3244b68: mode A + the TV drop-out fixes, no di
   sha256 fc2f4f87128a5193643504d6c7faf17239982d8e7a16bf0a23057c93bc23bd47. The pump runs FCLK0 at IO PLL / 13
   (sw/pump/clk.h, `make pump-test` 474 checks pass; build/pump/pump.bin sha256 3d9f78cb…).
 
+### First board run end to end (user's host, 2026-12-15): Phase 7 gate, `v0.1`
+
+`tools/boardtest` package bt29 (cp29 E5 bitstream, pump 96a331c, FCLK0 / 13), board 192.168.2.254,
+host 192.168.2.100; results `build/results-bt29b/`, recording `build/handoff/rec.mkv`. (The first attempt
+received no frames: the host's firewall.)
+- HDMI IN 1080p60 locked (TMDS 148.504 MHz, lanes/deskew locked, no errors); passthrough on the TV.
+- `mirrorctl record`, mode A, `bitrate=20M` CBR, 60 s: 24.40 Mb/s on the wire, 137,392 datagrams, 0 lost,
+  0 CC errors. Board status: 1,795 frames encoded, 181 IDRs, enc_drop_in 0, enc_aborts 0, AXI errors 0,
+  audio late 0. `check_ts.py --video --ffmpeg`: PASS; 1,791 frames decode with no messages; audio
+  bit-exact against ffmpeg's decode (one gap, allowed); H.264 1920×1080 Baseline L5.1, full range, BT.709.
+- The user judged the Phase 7 gate passed; tagged `v0.1` (`releases/v0.1/`). Not yet run: the 1-hour
+  A/V-sync recording, x265 recordings, CBR across content types.
+- **Quality / "popping":** per-frame slice QPs (`build/popping/`) show IDR QP bang-bang: an IDR at QP 23
+  (183 KB, 2.2× the per-frame budget) is followed one period later by an IDR at **QP 51**, then P frames
+  decay 47 → 23 by RC_QP_STEP; 8 IDRs at QP 51 in the minute, QP floor 23 (the scene-cut guard at 20 Mb/s)
+  while ~45 % of the TS was null padding. The rate control's guard, frame cap and buffer-room loops
+  override the step limit (`rc.c` `rc_next_qp`). Fix in progress (agent).
+- Next package bt30: `frames=all` (encoder `FE_CFG[1]`: every frame of the 60 fps source, 1080p60) at
+  100 Mb/s; openFPGALoader bundled.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
