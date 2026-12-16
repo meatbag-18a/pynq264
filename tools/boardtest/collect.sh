@@ -3,5 +3,6 @@
 # results-<tag>.tgz, the one file to bring back to the dev VM.
 cd "$(dirname "$0")"
 T=$(cat TAG)
-tar czf "results-$T.tgz" --exclude='out/rec.mkv' --exclude='out/rec.ts' --exclude='out/rec.wav' out TAG
+D=$(ls -d out out_* 2>/dev/null)
+tar czf "results-$T.tgz" --exclude='rec.mkv' --exclude='rec.ts' --exclude='rec.wav' --exclude='rec.src.mkv' $D TAG
 ls -l "results-$T.tgz"
