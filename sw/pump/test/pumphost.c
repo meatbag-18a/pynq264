@@ -21,6 +21,8 @@
  *       n idr qp bits rate-control fill, the fill as of the frame before) --check-cbr TOL
  *       (exit 1 unless every scenario segment not padded averages within TOL % of the
  *       target, its 1 s windows within 2 TOL %, and no AU is late, no overflow, no drops)
+ *       --check-qp-jumps N (exit 1 if the QP of any coded frame differs from the one before
+ *       it by more than N; this includes an IDR vs the P frames on either side)
  *       Prints "rcsim:" lines: rate per 1 s window vs the target, padding, buffer, QPs.
  *   pumphost udp [--ctrl-port 15000] [--bind 127.0.0.1] [--loss P] [--nack-loss P]
  *                [--seed N] [--once]
@@ -80,7 +82,7 @@ static uint32_t ts_rate_used;
 #define HIDX 32u
 #define TR_QP 52
 #define TR_CLIPS 8
-#define TR_FR 16
+#define TR_FR 24
 #define SCN_MAX 16
 
 struct tclip {
@@ -130,6 +132,10 @@ static struct hostenc {
 	uint64_t last_pad;
 	unsigned qp_min;
 	double check_tol;                 /* --check-cbr: tolerance in % (0 = no check) */
+	int check_jump;                   /* --check-qp-jumps: max |dQP| allowed (-1 = no check) */
+	unsigned prev_qp, prev_idr;       /* QP steps between consecutive coded frames */
+	unsigned max_dqp, max_idr_dqp, n_idr_dqp, n_hiqp, n_jumps;
+	int sum_idr_dqp;
 } he;
 static struct venc venc;
 
@@ -195,6 +201,9 @@ static void he_reset(uint64_t t0, unsigned idr_interval, unsigned fps, unsigned 
 	he.sum_p_bits_n = 0;
 	memset(he.qp_hist, 0, sizeof he.qp_hist);
 	memset(he.floor_frames, 0, sizeof he.floor_frames);
+	he.prev_qp = 0xFF;
+	he.max_dqp = he.max_idr_dqp = he.n_idr_dqp = he.n_hiqp = he.n_jumps = 0;
+	he.sum_idr_dqp = 0;
 }
 
 static void he_poll(uint64_t now)
@@ -280,6 +289,23 @@ static void he_poll(uint64_t now)
 			he.sum_p_bits_n++;
 		}
 		he.qp_hist[he.cur_qp < 52 ? he.cur_qp : 51]++;
+		if (he.prev_qp <= 51) {
+			int d = (int)he.cur_qp - (int)he.prev_qp;
+			unsigned ad = (unsigned)(d < 0 ? -d : d);
+			if (ad > he.max_dqp)
+				he.max_dqp = ad;
+			if (he.check_jump >= 0 && ad > (unsigned)he.check_jump)
+				he.n_jumps++;
+			if (he.cur_idr && !he.prev_idr) {       /* IDR vs the P frame before it */
+				if (ad > he.max_idr_dqp)
+					he.max_idr_dqp = ad;
+				he.sum_idr_dqp += d;
+				he.n_idr_dqp++;
+			}
+		}
+		he.prev_qp = he.cur_qp;
+		he.prev_idr = he.cur_idr;
+		he.n_hiqp += he.cur_qp >= 45;
 		/* a frame at qp_min, or one after which the rate control padded (the content
 		 * cannot fill the budget at the QPs allowed: floor or scene-cut guard) */
 		if (he.trace && (he.cur_qp <= he.qp_min || venc.rc.st.pad_bits != he.last_pad)) {
@@ -494,6 +520,14 @@ static int rc_report(const struct ctrl_cfg *c, unsigned fps)
 		}
 	}
 	fprintf(stderr, "rcsim: scene-cut guard raised %u frames\n", (unsigned)st->guarded);
+	fprintf(stderr, "rcsim: QP steps: max |dQP| frame to frame %u, IDR - previous P: max |dQP| "
+	        "%u, mean %+.2f; frames at QP >= 45: %u\n", he.max_dqp, he.max_idr_dqp,
+	        he.n_idr_dqp ? (double)he.sum_idr_dqp / he.n_idr_dqp : 0.0, he.n_hiqp);
+	if (he.check_jump >= 0 && he.n_jumps) {
+		fprintf(stderr, "rcsim: CHECK FAILED: %u QP steps larger than %d\n", he.n_jumps,
+		        he.check_jump);
+		bad = 1;
+	}
 	fprintf(stderr, "rcsim: TS %u b/s: %llu packets, %llu video, %llu null (%.2f %%), %llu nulls "
 	        "dropped (VBR); video AUs %u, late %u, min PTS - PCR at an AU's end %d ms, max at its "
 	        "start %d ms\n", ts_rate_used, (unsigned long long)m->pkts,
@@ -505,7 +539,7 @@ static int rc_report(const struct ctrl_cfg *c, unsigned fps)
 		fprintf(stderr, "rcsim: CHECK FAILED: late AUs, buffer overflow or input drops\n");
 		bad = 1;
 	}
-	if (he.check_tol > 0)
+	if (he.check_tol > 0 || he.check_jump >= 0)
 		fprintf(stderr, "rcsim: check %s\n", bad ? "FAIL" : "PASS");
 	return bad;
 }
@@ -794,6 +828,7 @@ static int video_opts(int argc, char **argv, int *i, struct ctrl_cfg *vc, int *m
 	else if (!strcmp(o, "--enc-pct")) *enc_pct = (unsigned)atoi(v);
 	else if (!strcmp(o, "--frame-log")) he.log = fopen(v, "w");
 	else if (!strcmp(o, "--check-cbr")) he.check_tol = atof(v);
+	else if (!strcmp(o, "--check-qp-jumps")) he.check_jump = atoi(v);
 	else return 0;
 	(*i)++;
 	return 1;
@@ -813,6 +848,7 @@ static int setup_video(const char *video, const char *trace, const char *scenari
 int main(int argc, char **argv)
 {
 	slots = calloc(NSLOTS, DGRAM_STRIDE);
+	he.check_jump = -1;
 	capture_host_init(ring, sizeof ring, now90);
 	struct ctrl ctl0;
 	static const struct ctrl_ops nops = { 0, 0, 0, 0, 0 };
