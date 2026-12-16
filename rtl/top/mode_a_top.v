@@ -1,8 +1,9 @@
 // Mode A top (Phase 7): the functional integration that mode_a_draft_top.v stands in for.
 //   hdmi_rx_board  passthrough repeater, audio, EDID proxy (rtl/hdmi), DEBUG = 0,
 //                  STATUS_GP0 = 1, MSYS_CORE = 1 (clk_core 71.67 MHz from msys), CAPTURE = 2
-//                  (capture engine and PS7 outside); drop-out fixes on and hdmi_diag on
-//                  BSCANE2 USER3 (the only JTAG user chain in this top; hdmi_status.py --diag)
+//                  (capture engine and PS7 outside); drop-out fixes on (FIX_MODES, fixed at
+//                  build time), DIAG = 0: no hdmi_diag counters (user 2026-12-15: +747 FF too
+//                  many for mode A); the passthrough top keeps them
 //   ps7_mode_a     PS7 (GP0, HP0-3, IRQF2P[1:0]), GP0 split, audio capture engine (rtl/ps7)
 //   fe_video       video half of the front end (rtl/fe): tap -> YCbCr 4:2:0, MB-tiled input
 //                  frames in DDR through S_AXI_HP1
@@ -32,7 +33,7 @@ module mode_a_top (
 	wire [32:0]  pts_gray, pts_now;
 	wire [127:0] gp0_st;
 	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(2), .DEBUG(0), .MSYS_CORE(1),
-		.STATUS_GP0(1)) b (
+		.STATUS_GP0(1), .DIAG(0)) b (
 		.sysclk(sysclk), .hdmi_in_clk_p(hdmi_in_clk_p), .hdmi_in_clk_n(hdmi_in_clk_n),
 		.hdmi_in_data_p(hdmi_in_data_p), .hdmi_in_data_n(hdmi_in_data_n), .hdmi_in_hpd(hdmi_in_hpd),
 		.hdmi_in_scl(hdmi_in_scl), .hdmi_in_sda(hdmi_in_sda), .hdmi_out_hpd(hdmi_out_hpd),
