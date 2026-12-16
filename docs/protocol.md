@@ -111,6 +111,7 @@ Clients must ignore unknown keys; more will be added.
 | mode A: `qp`, `qp_avg`, `qp_lo`, `qp_hi` | last QP written, mean and range of the QPs used |
 | mode A: `rc_fill_kbit`, `rc_buf_kbit`, `rc_max_fill_kbit`, `rc_pad_pct`, `rc_capped`, `rc_floor`, `rc_overflow` | rate control: virtual buffer fill, size and peak; budget left unused (padding) in %; frames raised by the frame cap / buffer room, at `qp_min`, over the buffer |
 | mode A: `v_max_cycles`, `enc_frames`, `enc_drop_in`, `enc_aborts`, `enc_axi_err`, `enc_fill` | encoder: largest frame time in core cycles; the PL's counters (docs/encoder-interface.md) |
+| mode A: `fe_err`, `fe_in`, `fe_in_range`, `fe_mbs` | video front end (FE_STATUS): sticky errors; the input format of the last frame taken, `rgb`/`ycbcr` and `full`/`limited`, i.e. the colour conversion used (from the source's AVI InfoFrame, CEA-861 defaults); its size in macroblocks |
 | test stream: `dst`, `len`, `seq`, `bytes`, `mbps`, `last_mbps` | as in Phase 0 |
 | then the settings | `port format source ts_rate rtx_mbps delay_ms synth_fs mode bitrate rc qp_min qp_max idr range` |
 

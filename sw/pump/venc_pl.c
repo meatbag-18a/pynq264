@@ -123,10 +123,18 @@ void venc_pl_stop(void)
 
 unsigned venc_pl_status(char *buf, unsigned cap)
 {
+	/* FE_STATUS: the front end's errors and its verdict on the last frame taken: the frame
+	 * flags (frontend-interface.md frm_flags: [1] input YCbCr, [2] input range limited) say
+	 * which colour conversion fe_csc used (from the source's AVI InfoFrame) */
+	uint32_t fe = encr(ENC_FE_STATUS);
+	unsigned fl = (unsigned)(fe >> 24);
 	int n = fmt_snprintf(buf, cap, "enc_frames=%u enc_drop_in=%u enc_aborts=%u enc_axi_err=%u "
-	                     "enc_fill=%u", (unsigned)encr(ENC_FRAMES), (unsigned)encr(ENC_DROP_IN),
+	                     "enc_fill=%u fe_err=%u fe_in=%s fe_in_range=%s fe_mbs=%ux%u",
+	                     (unsigned)encr(ENC_FRAMES), (unsigned)encr(ENC_DROP_IN),
 	                     (unsigned)encr(ENC_ABORTS), (unsigned)encr(ENC_AXI_ERR),
-	                     (unsigned)encr(ENC_FILL));
+	                     (unsigned)encr(ENC_FILL), (unsigned)(fe & 0xFu), (fl & 2u) ? "ycbcr" : "rgb",
+	                     (fl & 4u) ? "limited" : "full", (unsigned)((fe >> 8) & 0xFFu),
+	                     (unsigned)((fe >> 16) & 0xFFu));
 	return n < 0 ? 0 : (unsigned)n < cap ? (unsigned)n : cap - 1;
 }
 #endif
