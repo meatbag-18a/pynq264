@@ -2171,6 +2171,27 @@ below. Snapshot of 11:42 in `build/results-cp26/` (EB routing, P0 placing).
 - cp27 (second build, `make_cp27.sh`): R1–R3 route PB's placement (shipped) with congestion growth 2.0 +
   box budget, 1.0 + box budget, 0.5 without box budget; P4/E4 place and route plan D93.
 
+### cp27: router settings on PB, plan D93 (host, 2026-12-15)
+
+`build/results-cp27/`. Every router on cp26's PB placement (2 threads), stopped by run.sh's rule (overuse
+rising 8 iterations):
+
+| job | congestion growth | box budget | iteration 1 | minimum (iteration) | stopped at |
+|---|---:|---|---:|---:|---:|
+| cp26 EB | 0.5 | yes | 82,674 | **691 (27)** | (35, 840) |
+| R1 | 2.0 | yes | 82,674 | 2,762 (8) | 16 (4,088) |
+| R2 | 1.0 | yes | 82,674 | 1,935 (16) | 24 (2,722) |
+| R3 | 0.5 | no | 83,129 | 2,935 (15) | 30 (4,582) |
+
+Faster congestion growth and dropping the box budget both converge worse.
+- **P4 (plan D93) failed** after 5,533 s (HeAP iteration ~9) in the fork's strict legaliser, as cp26 PA:
+  one SLICE_FFX of `enc.core.u_x.` (X93..110 Y10..103) not placed after 217,489 attempts with 7,243 of
+  10,192 FF sites free (29 FFs of the region left). A fork bug, not capacity: the search treats legal
+  sites over the tile density limit as illegal (`density_rejects`) and has no fallback for a region
+  cell. Fix in progress on fork branch `region-legalise-fallback`. E4 had no placement.
+- Next: cp28 (`make_cp28.sh`): growth 0.25 / 0.35 / 0.5 (EB repeated, spread) / 0.5 with a 40-tile
+  loosest box, all with the box budget, on PB.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

@@ -32,6 +32,11 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
 - **Gates relaxed (user, 12-15, PLAN §13):** FCLK0 down to 71.43 MHz (IO PLL / 14; bitstream.sh names the
   pump divider), clk_core down to 63.31 MHz (1080p60, no margin). cp26 EB (plan B) is routing fast (11,763
   overused at iteration 5, ~6 min/iteration) and is now a bitstream candidate; P0 stopped by the user.
+- **cp27** (12-15 12:52–14:53): R1–R3 router variants on PB all worse than EB (best 1,935); P4 (plan D93)
+  failed in the fork's region legaliser (FF not placed with 7,243 free sites). An agent is fixing the
+  legaliser on fork branch `region-legalise-fallback` and building build/nextpnr-cp28/. **cp28 built**
+  (`build/handoff/cp28.tgz`, sha256 bd78ccb4…): S1–S4 router variants on PB (growth 0.25/0.35/0.5/0.5 +
+  40-tile box). Next package after the fix: plan D93 (and C) with the new binary.
 - **cp26 EB** reached 691 overused wires (iteration 27), then rose: the overlap of plan B's P-cluster and
   u_x regions (07-results "cp26"). **cp27 rebuilt** (`build/handoff/cp27.tgz`, sha256 b0e130bb…): R1–R3
   route PB's shipped placement with other router settings; P4/E4 = plan D93 (u_x region off the P
