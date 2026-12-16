@@ -522,3 +522,378 @@ here in detail:
 8. TV model and its HDMI input settings (enhanced/UHD colour, game mode,
    CEC/"Anynet+"/"SimpLink" on or off). CEC and standby features can pulse
    HPD.
+
+## 7. Fix plan (2026-12-15; plan only, implementation needs the user's approval)
+
+### 7.1 New facts and the revised ranking
+
+The user reported two facts after the survey:
+
+- The board runs `ba3a4533…`, built from 890a1d7 with the original nextpnr.
+- With the NUC wired straight to the TV, there are **no drop-outs**.
+
+The revised ranking:
+
+1. **M10, TX→TV link margin.** This is now the strongest candidate. The
+   direct test takes out the source's link to the TV and the TV's receiver
+   on a good signal, but not the board's output.
+2. **M6, sink HPD edge → 200 ms source drop (with the M10 cascade).** The
+   direct test removes the board's HPD amplification. A TV that pulses HPD
+   now and then is harmless when wired directly, if the source debounces it.
+   It is fatal through the board.
+3. **M3/M4, RX lock glitch or IDELAYCTRL loss resetting the TX
+   serialisers.** This is the board's own path. The soak (0 RX resets) argues
+   against it, but the soak ran with the TV off.
+4. **M1, RX lane error burst → 14 ms blank.** Visible in counters; the soak
+   argues against it.
+5. **M11 residual.** Through the board the source sees the *filtered* EDID:
+   RGB 8 bpc, 2-ch LPCM, no HF-VSDB. So it may drive the link differently
+   than when wired directly (audio format, colour format). This is weak but
+   not zero. If needed, test it with the fallback `edid.hex`.
+6. **Fork-built image.** It does not apply to the loaded image. The
+   toolchain A/B stays, as a secondary check (§7.6).
+
+What this changes in the A/B order (§7.9): cable and lower-rate tests
+first, together with the new image's counters. PC-side tests (audio
+suspend, AVI) are dropped unless the counters point there.
+
+### 7.2 Base: current master (recommended) vs 890a1d7
+
+| | 890a1d7 + fixes | master + fixes (recommended) |
+|---|---|---|
+| Passthrough RTL on the board | soaked 2.6 h (TV off) | adds ad268cd/0b166b8 (eye map in LUT-RAM; board-checked for alignment in the eye-map images, `07-capture-area.md`) and 8480785, 7105949, dcb9852/bb30642, `hpd_seq.vh` (never on a board) |
+| Evidence for the new commits | n/a | benches: `lane_align_eq.sh` clock-for-clock against the old aligner; bb30642 cycle-identical to the pre-dcb9852 deskew; 7105949 delays `dsk_rst` by one clock; `hpd_seq` proven equivalent with yosys `equiv_induct` (4f5b274) |
+| Where the fixes must end up | needs a branch from an old commit and a later port to master (twice the work and review) | directly in the RX path that mode A uses |
+| Risk | lowest RTL risk | a regression in the never-boarded commits could add *new* blanks. The diag counters (§7.5) would show them as lane, deskew or blank events with a cause, and the 890a1d7 image stays the reference for an A/B |
+
+**Recommendation: master.** The fixes go into the code that ships. Every
+fix also has a runtime off-switch (§7.3), so "all fixes off" reproduces
+master's behaviour. The 890a1d7 image remains the known-good reference.
+**Decision needed: the user.**
+
+### 7.3 Switchability: runtime mode bits, not rebuilds
+
+A parameter per fix needs one P&R per variant. Instead there is one
+bitstream, in which each fix is:
+
+- **built in** by a Verilog parameter (default 1; 0 removes it); and
+- **enabled** by a runtime mode bit. The default comes from the parameter
+  `FIX_DEFAULT`, recommended all on. Bits are set over JTAG with
+  `hdmi_status.py --modes hpdq=0,lockf=1,txsplit=1`. Modes are latched only
+  by a scan that sets the "write modes" bit, so the status reads (ctrl = 0)
+  never change them. They survive until reconfiguration.
+
+The modes live in the new USER3 diag register (§7.5), so the USER1 map and
+`hdmi_status.py`'s existing fields stay unchanged. With all modes 0 the
+design behaves exactly as master today. This is proven per fix by a bench
+(§7.7) and, for the HPD and reset logic, by yosys `equiv_induct` as in
+4f5b274.
+
+### 7.4 The fixes
+
+**F1 `hpdq`: sink-HPD qualification before the source drop.** Changes go in
+`rtl/hdmi/hpd_seq.vh` and the HPD wiring in `hdmi_rx_board.v`.
+
+- A qualified level `sink_hpd_q` follows the synchronised pin only after it
+  has been stable for `HPD_QUAL` = **50 ms** (parameter; runtime on/off).
+- The 200 ms drop triggers on a change of `sink_hpd_q` instead of the raw
+  `sink_hpd != sink_hpd_d` (`hpd_seq.vh:22`).
+- `edid_proxy` gets `sink_hpd_q` as its `sink_hpd`. Its own 20 ms debounce
+  stays, so a re-read starts 70 ms after a real change.
+- Unchanged: `hpd_kick` (BTN2 / `--hpd`), `edid_replug`, `edid_hold`,
+  HPD_AUTOKICK, the 1 s low after configuration and `HPD_DROP` 200 ms.
+- Why 50 ms:
+  - A sink signals an EDID change or a re-plug with HPD low for
+    **≥ 100 ms** (HDMI 1.4b, the HPD rules of §8.5) [from memory, not
+    checked here: no HDMI or DVI spec is in the repo]. Sources treat shorter
+    lows as no disconnect, which is why the direct NUC→TV link survives the
+    TV's pulses while the board does not.
+  - 50 ms is half that minimum, so every compliant event still passes with
+    margin. It is well above contact bounce and noise: ms, and ns for
+    noise. The proxy's 20 ms debounce was chosen for bounce.
+  - The extra latency on a real unplug or re-plug is 50 ms, which no
+    source notices.
+  - The diag register records the actual pulse widths (§7.5), so the
+    constant can be re-chosen from data. It is a parameter: 10–90 ms is
+    sensible.
+- Proxy needs: the proxy reads the TV only on a real HPD change (EDID
+  readable once HPD is high), so delaying the event by 50 ms changes
+  nothing for it. `hold` still covers the whole read, and the bank switch
+  still happens only while the source HPD is low (`edid_proxy.v:609`).
+
+**F2 `lockf`: qualified RX MMCM lock for the resets.** Changes go in
+`hdmi_rx_board.v:138`, as a small new module `rx_rst_ctrl.v` so it can be
+benched.
+
+- Today `reset_sync rrs (.arst(~rx_locked | ~idc_rdy))` resets the ISERDES,
+  the aligners, the deskew, the capture tap **and the TX OSERDES**
+  (`hdmi_rx_board.v:300`) on any LOCKED glitch.
+- New: the RX/TX reset source is the supervisor's decision,
+  `rx_clock_ctrl.cls_valid` (sysclk, registered, glitch-free), instead of
+  raw LOCKED. `cls_valid` falls in the same sysclk clock in which
+  `rx_clock_ctrl` asserts `hold_rst`:
+  - S_LOCKED → S_PULSE after lock lost > 1 ms;
+  - S_NOCLK (clock gone or class change);
+  - S_PROG/S_WAIT around every DRP reprogramming (`rx_clock_ctrl.v:99-151`).
+
+  So **every MMCM reset is still covered**, asynchronously asserted before
+  or with the MMCM RST. Release stays synchronous in `rx1`: `reset_sync`,
+  16 clocks after the qualified lock.
+- A LOCKED low shorter than 1 ms no longer resets anything. It is counted,
+  with its length, in the diag register.
+- Why it is safe:
+  - The MMCM's outputs are not gated by LOCKED. LOCKED falls when the phase
+    detector's error passes a threshold [inference from UG472 behaviour,
+    to be confirmed on the board by the raw-glitch counter].
+  - If a real glitch did slip the ISERDES word, the gearbox and lane
+    monitor already recover without a reset (any bit offset; re-scan on
+    errors, `rx_lane_align.v:215-221`).
+  - The residual risk is an OSERDES whose internal 10:1 phase was upset by
+    a real clock glitch and is not reset: wrong bit order on the output,
+    invisible to the FPGA until the next reset. Mitigation: mode bit
+    `txresync` (default **off**). It gives the OSERDES alone a 16-clock
+    reset after each counted glitch: a ~0.1 µs TMDS clock gap instead of
+    today's ~15 ms outage.
+- The bit-exact rule is untouched: the data path `s0..s2` → repeater →
+  OSERDES is unchanged. Passthrough never depends on capture: the capture
+  tap (`hdmi_audio` `rst_px`, the decoder) keeps getting the RX reset, and
+  nothing in the reset path reads the tap.
+
+**F3 `txsplit`: separate TX reset.**
+
+- `tx_rst` is the qualified lock only (F2). `rx_rst` keeps `~idc_rdy` as
+  well.
+- An IDELAYCTRL or `msys` (sysclk MMCM) loss then resets only the RX side.
+  The ISERDES/IDELAY need it; the OSERDES do not.
+- During that RX outage the repeater sends blanking tokens with the TMDS
+  clock running (M4 becomes M1-like).
+- Safe for the same reasons as F2. With `txsplit` = 0, `tx_rst = rx_rst`
+  as today.
+
+**F4: the TX output on this board (what can and cannot change).**
+
+- I/O: HDMI OUT is in an HR 3.3 V bank (TMDS_33,
+  `constraints/pynq_z1_hdmi.xdc:25-26`). In 7-series HR banks TMDS_33 is
+  the only TMDS-compatible standard. It is a differential driver:
+  - no DRIVE or SLEW attribute;
+  - no pre-emphasis;
+  - no ODELAYE2 (HP banks only), so no per-lane output skew trim.
+
+  **Nothing useful can change in the XDC** [7-series SelectIO facts from
+  memory (UG471); not checked against a document in the repo]. The board's
+  parts between the FPGA and the connector (ESD, any series parts) are not
+  documented in the repo: unverified, and nothing to buy anyway (no
+  hardware purchases).
+- DS187 rating: the claim that 1.485 Gb/s per lane exceeds the -1 HR-bank
+  OSERDES/TMDS_33 rating could not be checked. DS187 is not in the repo or
+  docs. **Unverified**; the plan does not depend on it.
+- What can change:
+  - **Keep the TX clock running** through RX events: F2 + F3.
+  - **OSERDES reset sequencing:** assert with or before every MMCM reset;
+    release only after the qualified lock + 16 `rx1` clocks, synchronous
+    to CLKDIV (`reset_sync`, unchanged). With `txsplit`, never reset for
+    RX-only events.
+  - **Jitter passed to the TV (option T4, a second build, only if the
+    counters stay flat during drop-outs).** The TX clock is the RX MMCM's
+    output, `BANDWIDTH("OPTIMIZED")` (`xil_mmcm.v:30`). A `MMCM_BW`
+    parameter ("LOW"/"HIGH") changes how much of the source's jitter reaches
+    the TV, at the cost of RX tracking.
+    - It needs the matching LOCK and FILTER DRP values per class in
+      `gen_tables.py` (today `filter_lookup_optimized` only,
+      `gen_tables.py:132-163`) and `check_mmcm_drp.py` against the
+      FASM.
+    - Compile-time only, because the class tables are compile-time.
+    - The diag counters on the RX side show at once whether LOW costs RX
+      margin.
+    - Not in the first image.
+  - **Physical (user, no purchases):** a shorter or better cable from the
+    ones at hand, and 1080p30/720p60 as a margin probe (half the bit rate).
+- Not in this plan: freewheeling syncs during RX outages. It is not
+  bit-exact, it is a large change, and it only matters if M1 shows up.
+
+### 7.5 F5 `diag`: sticky diagnostics on BSCANE2 USER3
+
+New module `hdmi_diag.v`; instantiated when `DEBUG = 1` (mode A has no JTAG).
+
+- It reads only single-bit status levels, so it is read-only towards both
+  the repeater and the capture path.
+- It is a 512-bit DR on USER3 (IR 0x22) with ctrl in the last 32 bits:
+  diag-clear, write-modes plus the mode bits.
+- Counting happens in sysclk from synchronised levels. The raw MMCM LOCKED
+  feeds an **asynchronously set** sticky flop, so ns glitches are caught.
+- Counters saturate. None is cleared by BTN1, `--clear` or an RX reset;
+  only diag-clear clears them.
+- A 32-bit seconds-since-configuration counter, plus a "last seen" seconds
+  stamp per event class, dates every event even at a 60 s poll.
+
+| Field | Width | Domain / source |
+|---|---|---|
+| uptime seconds | 32 | sysclk |
+| sink HPD raw edges | 16 | sysclk, after the 2-flop sync |
+| sink HPD shortest / longest pulse (either level), µs, saturating | 2 × 24 | sysclk |
+| sink HPD qualified events (F1) | 8 | |
+| source HPD drops started, by cause: sink / BTN2+JTAG / replug / hold only | 4 × 8 | `hpd_seq.vh` |
+| repeater blank events (`s_valid` falling) | 16 | synchronised `s_valid` |
+| longest blank, µs | 24 | |
+| lane unlock events per lane (sticky, unlike `scans`) | 3 × 8 | synchronised `lane_locked` |
+| deskew unlocks (all causes, incl. `dsk_rst`) | 8 | |
+| raw RX MMCM LOCKED-low events | 16 | async-set flop |
+| longest raw LOCKED low, µs | 24 | |
+| RX resets applied / TX resets applied | 2 × 8 | after F2/F3 |
+| `msys` lock loss / `idc_rdy` low events | 2 × 8 | |
+| BTN0 / BTN1 / BTN2 edges | 3 × 8 | |
+| last-seen seconds: HPD edge, source drop, blank, lock glitch, RX reset, button | 6 × 32 | |
+| modes in force, parameters built in (`HPD_QUAL`, `FIX_DEFAULT`) | 16 | |
+
+About 440 bits.
+
+- Estimated cost [inference]: ~600 LUT and ~1,000 FF. The passthrough top
+  is at 28 % LUT.
+- `sw/jtag/hdmi_status.py`:
+  - `--diag` prints the register;
+  - `--json` and `--watch` include it as `diag_*`;
+  - `--diag-clear` clears it;
+  - `--modes k=v,...` sets the mode bits.
+- `sw/jtag/dropout_log.py` replaces the paste-in script of §4: it prints
+  every change with its timestamp, plus the frames-vs-PTS check.
+
+### 7.6 Toolchain: original vs fork nextpnr
+
+- `rtl/hdmi/build.sh` calls the `nextpnr-xilinx` shim. The shim runs
+  `nextpnr-himbaechel` from PATH, which **is now the fork**, unless
+  `NEXTPNR_HIMBAECHEL_BIN` is set (`pynq/opt/bin/nextpnr-xilinx`). A plain
+  `build.sh` today would therefore produce a fork image.
+- **Default for the passthrough board image: the original openXC7 binary,**
+  `NEXTPNR_HIMBAECHEL_BIN=$PWD/pynq/opt/bin/nextpnr-himbaechel.orig`.
+  - Every original-built image has a clean board history.
+  - The one image seen dropping out at the TV with a clean input was a
+    fork build.
+  - `pt_X_eyemap_orig` was built this way.
+- A/B: the same commit built with the fork as pinned (`nextpnr-himbaechel`)
+  → `…_fork.bit`, after the original build. Board order: §7.9, secondary.
+- Read-only side check (no P&R): diff the TX-path FASM features of the two
+  builds. That means the repeater register and deskew mux slices, carry DI
+  bypass pins and FF D-bypass. This is the PLAN.md "Later TODOs" item.
+
+### 7.7 Verification before the board
+
+All benches run under `sim/hdmi/run.py`. Targeted benches first, then the
+full suite once.
+
+| Gate | Bench | What it must show |
+|---|---|---|
+| bit-exact (gate) | `repeater` (existing) | unchanged: bit-exact serial in → out, cut/re-lock; plus a new test: `rx_rst_ctrl` in the bench, a LOCKED glitch (2 ns, 1 µs, 0.9 ms) with `lockf` = 1 → the output stays bit-exact and the clock lane never stops; with `lockf` = 0 → today's blank and re-lock |
+| bit-exact | `rx_chain`, `island_e2e`, `audio_e2e` (existing) | unchanged (`audio_e2e` mode-change recovery still resets the tap) |
+| HPD | `hpd_seq` (extended) | raw sink pulses of 1 clock, 10 µs, 10 ms and 49 ms → no source drop with `hpdq` = 1; 51 ms, 100 ms and a real unplug → one 200 ms drop; BTN2 / replug / hold / autokick timings unchanged; `hpdq` = 0 → every edge as today |
+| HPD + proxy | `edid_proxy` (existing, with `sink_hpd_q`) | hot-plug sequence unchanged apart from the 50 ms shift; no switch with the source HPD high |
+| reset | `rx_rst_ctrl` (new) | the reset is asserted no later than the MMCM RST in every supervisor path (pulse, no clock, class change, DRP), released 16 `rx1` clocks after the qualified lock; `idc_rdy` → RX only with `txsplit`; `txresync` pulse length |
+| supervisor | `rx_clock_ctrl` (existing) | unchanged |
+| equivalence | yosys `equiv_induct` | modes all 0 ≡ master for `hpd_seq` and the reset logic |
+| diag | `diag` (new) | every counter, saturation, pulse-width min/max, timestamps, mode latching (ctrl = 0 reads never change modes), read through the BSCAN model with `hdmi_status.py`'s own field map |
+| aligner | `lane_align_eq.sh` seeds 1-8 | unchanged |
+| all | `sim/hdmi/run.py` | all benches pass (~25 min) |
+
+Build (VM):
+- One P&R at a time, `flock build/todo_heavy.lock`, `MemAvailable` ≥ 2 GB
+  checked first. The mode A core is not placed on the VM.
+- Command:
+  `NEXTPNR_HIMBAECHEL_BIN=$PWD/pynq/opt/bin/nextpnr-himbaechel.orig nice -n 19 rtl/hdmi/build.sh hdmi_passthrough_top`
+  → copy to `build/h3/hdmi_passthrough_top_<commit>_orig.bit` and record its
+  sha256. Then the fork build `…_fork.bit` (A/B).
+- Timing gates, all PASS:
+  - `clk_px` ≥ 148.5 MHz (890a1d7 had 150.40; target ≥ 150);
+  - sysclk ≥ 125;
+  - `tclk_g` ≥ 148.5;
+  - TCK USER1/2/3 ≥ 100.
+- No logic-depth regression on the existing critical paths. A miss is fixed
+  in RTL (registering), not by seed shopping.
+- `check_mmcm_drp.py` on the FASM: all classes match. Utilisation is
+  recorded.
+
+### 7.8 Board test procedure (user's host)
+
+Setup: the same source, cables, TV and settings as the drop-out runs.
+Ethernet stays as it was.
+
+```bash
+sha256sum build/h3/hdmi_passthrough_top_<commit>_orig.bit        # record it
+openFPGALoader -c digilent build/h3/hdmi_passthrough_top_<commit>_orig.bit
+sw/jtag/hdmi_status.py                     # locks, eyes, EDID proxy "ok, serving the proxied EDID"
+sw/jtag/hdmi_status.py --diag              # modes hpdq=1 lockf=1 txsplit=1 txresync=0, counters 0
+sw/jtag/hdmi_status.py --hpd               # BTN2 equivalent: one drop, cause "BTN2+JTAG", picture returns
+sw/jtag/hdmi_status.py --diag-clear --clear
+sw/jtag/hdmi_status.py --watch 5 --json > soak-fix-$(date +%F-%H%M).jsonl
+```
+
+In a second terminal, an Enter at every black on the TV:
+`while read -r _; do date '+%s %T'; done | tee -a blackouts.txt`.
+
+- **Session 1, attended, 2-3 h, TV on.** The old rate was roughly one
+  drop-out every few minutes to ~5 min, so ≥ ~20 are expected in 2 h
+  without a fix [inference from the user's estimate].
+- **Session 2, overnight ≥ 8 h, TV on and showing a moving picture.** The
+  counters run unattended. If a phone or webcam that the user already owns
+  can record the TV, recording lets the blacks be counted afterwards. No
+  purchases.
+- **Pass:**
+  - **0 blacks** in session 1, and none in the recording or the morning
+    check;
+  - `diag` blank events, RX resets and TX resets = 0 (no RX-side outage);
+  - USER1 errors 0 and `scans` 1/1/1;
+  - any sink-HPD glitches, raw lock glitches or qualified events counted
+    are recorded with their widths and times. They are suppressed causes,
+    so the cause is identified.
+- `sw/jtag/dropout_log.py soak-fix-*.jsonl` lists every event. Commit the
+  logs to `docs/phases/data/`.
+
+### 7.9 A/B order (after the new facts)
+
+1. **New image, all fixes on** (session 1).
+   - Drop-outs gone → step 2 (attribution).
+   - Drop-outs persist with **all diag counters flat** → M10 (TX link) →
+     step 3.
+   - Drop-outs persist and coincide with diag events → that cause, which
+     the fix did not cover. Report it; a new plan follows.
+2. **Attribution, runtime and no reload**, ~1 h attended each: `--modes
+   hpdq=0` (expect blacks again at each counted HPD glitch). Then `hpdq=1
+   lockf=0 txsplit=0`. The counters show which suppressed cause occurred;
+   the mode that brings the blacks back is the fix. Then the overnight soak
+   with all on.
+3. **TX link (M10):**
+   - another HDMI OUT cable from those at hand, shortest;
+   - 1080p30 or 720p60 at the source (half the rate): blacks gone → margin;
+   - then the T4 MMCM-bandwidth build (a decision and a P&R).
+4. **Toolchain A/B (secondary):** the `_fork.bit` of the same commit, one
+   attended session, compared with `_orig`.
+5. **Residual M11:** only if 1-3 leave blacks with flat counters and a good
+   cable/rate result: load `build/h3/hdmi_passthrough_top_d2b13.bit` (no
+   proxy, fixed `edid.hex`; same repeater path) for one session, to see
+   whether the EDID the source sees changes its behaviour.
+
+### 7.10 Effort and ETA (agent time; board time is the user's)
+
+| Step | Effort |
+|---|---|
+| F1 HPD qualification + `hpd_seq` / `edid_proxy` benches + equivalence | ~2 h |
+| F2/F3 `rx_rst_ctrl` + bench + repeater glitch test | ~3 h |
+| F5 `hdmi_diag` + USER3 + `hdmi_status.py` (`--diag`, `--modes`, JSON) + `dropout_log.py` + bench | ~5 h |
+| Full suite + docs (README, 03 docs, this file) | ~1.5 h |
+| Build, original binary (one P&R, ~10-20 min) + timing review; fork build | ~1 h |
+| **Total before the board** | **~1.5 working days** |
+| Board: session 1 (2-3 h attended), overnight soak, attribution sessions | user: 1-3 days elapsed |
+| T4 (MMCM bandwidth tables, build) only if needed | ~4 h + a P&R |
+
+Checkpoint commits per fix, each with its benches.
+
+### 7.11 Decisions for the user
+
+1. Base: **master** (recommended) or 890a1d7.
+2. Mode defaults at configuration: **all fixes on** (recommended); and
+   `txresync` off.
+3. `HPD_QUAL` = **50 ms** (recommended; 10-90 ms possible).
+4. Accept F2's residual risk (an OSERDES not reset after a short real lock
+   glitch), with `txresync` as the fallback.
+5. Approve the two P&R runs (original, then fork) on the VM.
+6. T4 (MMCM bandwidth) only on counter evidence: a later decision.
+7. Whether the fixes go into the mode A top afterwards. F1-F3 apply there;
+   F5 needs JTAG, so it is DEBUG builds only.
