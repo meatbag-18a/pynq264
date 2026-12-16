@@ -22,6 +22,8 @@
 #                                    enc_top + ps7_mode_a; rtl/fe and rtl/enc from the working tree)
 #                                    instead of the draft; FE_STANDIN / STATUS_GP0 do not apply; default
 #                                    OUT=build/mode_a_top. Default TOP=mode_a_draft_top
+#   DIAG=0|1                         mode_a_top only: the hdmi_diag counters (BSCANE2 USER3). Default 0;
+#                                    1 for diagnostic images (cp33d). Recorded in synth.rev
 #   FE_ROOT=<dir>                    rtl/fe from <dir>/rtl/fe (default: the working tree)
 #   CORE_DEFS="-DSAD_DSP"            defines for rtl/h264 (SAD_DSP: s1_sad64's DSP48E1 variant); recorded
 #                                    in synth.rev. Default none
@@ -71,7 +73,7 @@ if [[ ${STAGE:-all} != pack ]]; then
 		TF=""
 		for f in "$FER"/rtl/fe/*.v; do TF="$TF $f"; done
 		for f in rtl/enc/*.v rtl/top/mode_a_top.v; do TF="$TF $R/$f"; done
-		HIER="hierarchy -top mode_a_top"
+		HIER="hierarchy -top mode_a_top -chparam DIAG ${DIAG:-0}"
 		FE=-; SG=1
 	else
 		TF="$R/rtl/top/fe_standin.v $R/rtl/top/mode_a_draft_top.v"
@@ -88,7 +90,7 @@ check
 tee -o synth.stat stat
 write_json top.json
 EOT
-	echo "$TOP, rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG, CORE_DEFS='${CORE_DEFS:-}'" >"$B/synth.rev"
+	echo "$TOP, rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG, CORE_DEFS='${CORE_DEFS:-}'$([[ $TOP == mode_a_top ]] && echo " DIAG=${DIAG:-0}")" >"$B/synth.rev"
 	wait_mem
 	t0=$(date +%s)
 	(cd "$B" && nice -n 19 yosys -q -l synth.log -s synth.ys)
