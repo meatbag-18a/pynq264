@@ -2460,6 +2460,41 @@ Confirmed on the board along the way:
   without the lock); check_ts PASS with a decodable audio track.
 - `aud_late` 0 everywhere; one audio discontinuity flag per step with real audio (its start).
 
+### cp30: the input range override netlist, not routed (host, 2026-12-16)
+
+Package `build/handoff/cp30.tgz` (`make_cp30.sh`): netlist `build/areafix/cp30_dsp` (v0.1 + `FE_CFG[3:2]`),
+fork 4ed0f189, the DSP-SDF chipdb. Results `build/results-cp30/` (run 01:15–04:42 host time).
+
+| Job | What | Time | After placement (clk_core / clk_px / clk_sys / aclk) | Router: overused wires |
+|---|---|---:|---|---|
+| P6 | plan D93 (cp29 P5's floorplan), seed 1 | 1,862 s | 81.11 / 192.94 / 171.50 / 121.43; LUT positions 65.5 % | – |
+| E6 | router growth 0.5 + box budget, 4 threads, on P6 | 5,518 s | – | 83,300 → **1,450** (it. 27) → 2,338 (it. 35): stopped, rising 8 in a row |
+| PC | plan C (`u_x` at x 81–118), seed 1 | 2,622 s | 76.65 / 164.91 / 162.92 / 121.20; 65.1 % | – |
+| EC | the same router, 2 threads, on PC | 2,334 s | – | 84,328 → **271** (it. 36) → 605 (it. 58): stopped |
+
+- **Neither routed**, so there is no cp30 bitstream. All post-placement clocks pass their gates except
+  clk_core (86 is the "routes to ≥ 71.67" margin; P6 81.11, cp29 P5 85.11).
+- **E6's hot spot** (iteration 35 heatmap): x 48–111, y 40–80, the D93 P cluster (`u_win`, `u_psad`,
+  `u_me`, `u_mc`, `ly_`, `psad_`, `enc.seq`, x 58–97) and the left of `u_x`; the worst nets are `u_win`'s
+  `l5_c` / `l4_sc`, `enc.regs.ra`, `ly_tag_rep`. That region is 72 % LUT-occupied in P6 (76 % in PC), over
+  the ~70 % rule (pnr-tips §4.2). SINGLE/DOUBLE wires and LUT inputs carry half the overuse.
+- **EC's hot spot**: x 56–103, y 72–112, the plan-C overlap of the P cluster with `u_x` (as cp26 EB).
+- cp29 P5 used the same plan and seed on a netlist that differs in a handful of cells (−33 LUT, +4 FF);
+  it routed to 0 in 34 iterations. So the plan is not the problem: one placement routes and the next
+  doesn't. A re-synthesis renames every anonymous cell (35,348 of 76,847 names survive), so `-o
+  place-from` cannot reuse P5.
+- **Seeding from P5** (VM trial, `build/cp31_seed/trial/`): `rtl/h264/eval/handoff/seed_from_placement.py`
+  writes P5's tile for each surviving name and the median of the seeded neighbours for the rest (41,467;
+  32 unseeded); the fork's `--placer-heap-seed` reads it. With `--placer-heap-legalise-only` (legalise those
+  positions, no solve) the result is poor: legal wirelength 3.62 M, 2.71 M after refinement (P6 1.57 M),
+  clk_core 45.66 / clk_px 120.55 / clk_sys 93.85 / aclk 62.19 after placement. Not shipped.
+
+**Next: cp31** (`make_cp31.sh`, `build/handoff/cp31.tgz`, sha256 9a7f0a01…): the same netlist, binary
+and chipdb as cp30. Group 0 alone: P7 (D93, a fresh random seed `-r`, logged) → E7 (E5's router, 4
+threads). Group 1, 4 at a time: PH (D93 with HeAP solving from `inputs/P5.seed`) → EH; P8 (D93,
+lut-density 0.68, `-r`) → E8; P9 (D93, `-r`) → E9; SC (router growth 0.35 + box budget on cp30's PC,
+shipped). The first route to reach 0 gives the colour-fix bitstream (then a `tools/boardtest` package).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

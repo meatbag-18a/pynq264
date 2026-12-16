@@ -45,9 +45,15 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   runs on the board"; game skipped, A/V sync passed per the user). Confirmed on the board: the rate-control
   fix (QP 23–30 at 20 Mb/s) and the silence + PTS-register clock lock (`cap_clock=1`, `v_lead_ms` 392).
   Standing by for cp30's results to build the colour-fix board package (bt35 with the cp30 bitstream).
+- **2026-12-16 ~08:40: cp30 did not route** (07-results "cp30"): E6 (D93, P6) best 1,450 overused wires,
+  EC (plan C) best 271; both stopped by the rising-overuse rule. Placement noise (cp29 P5, same plan and
+  seed, routed). **cp31 built** (`make_cp31.sh`, `build/handoff/cp31.tgz`, sha256 9a7f0a01…): P7 → E7 (D93,
+  random seed) alone, then PH/EH (HeAP from cp29 P5's positions, `inputs/P5.seed`), P8/E8, P9/E9, SC (router
+  0.35 on cp30 PC). Waiting for `results-cp31.tgz`; then `rtl/top/bitstream.sh build/results-cp31 <job>`
+  and the board package (§0.2 item 2; tags bt35a/b are used, take the next free one).
 
 ### 0.2 What to do next, in order
-1. **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
+1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
    cp30_dsp (range override; −33 LUT, +4 FF vs cp29; changed endpoints not deeper; `fe_frame.m_ok`
    +588 ps in unchanged RTL judged abc9 noise), P6 (plan D93) → E6, then PC/EC backup. Was: a host package
    for cp30: the netlist changed, so P5's placement can't be reused as is (`-o place-from` needs

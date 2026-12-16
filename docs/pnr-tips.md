@@ -165,6 +165,15 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
 - Worst paths: `-o place-metrics=FILE -o place-metrics-paths=200` (detour ratio, long hops,
   reversals); map anonymous `$auto$ff.cc:…slice$N` cells to source through the synthesised netlist's
   `src` attributes (`build/qfix/map.py`).
+- **Placement noise is large.** cp29 P5 (plan D93) routed to 0; cp30 P6, the same plan and seed on a
+  netlist only a few cells different, stopped at 1,450 overused wires. One failed placement of a plan
+  that has routed is not evidence against the plan: try other seeds (`-r` picks a random one and logs it;
+  `--seed` is fixed in run.sh's `DEV` and can't be given twice).
+- **Re-using a placement after re-synthesis:** the anonymous names change (cp29 → cp30: 46 % survive), so
+  `-o place-from` can't be used. `rtl/h264/eval/handoff/seed_from_placement.py OLD NEW OUT` writes a
+  `--placer-heap-seed` file (old tile per surviving name, neighbours' median for the rest). Legalising it
+  as it is (`--placer-heap-legalise-only`) gave a poor placement (wirelength 2.71 M vs 1.57 M fresh,
+  clk_core 45.66 after placement); a full HeAP solve from the seed is cp31 PH (untested).
 
 ## 5. Routing
 
