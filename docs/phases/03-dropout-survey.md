@@ -897,3 +897,184 @@ Checkpoint commits per fix, each with its benches.
 6. T4 (MMCM bandwidth) only on counter evidence: a later decision.
 7. Whether the fixes go into the mode A top afterwards. F1-F3 apply there;
    F5 needs JTAG, so it is DEBUG builds only.
+
+## 8. Implementation (2026-12-15, approved by the user)
+
+### 8.1 Decisions applied
+
+The user decided:
+
+- base: master;
+- `HPD_QUAL` = **99 ms**;
+- **all fixes on at configuration**: hpdq, lockf, txsplit and diag, with
+  txresync off but available at run time;
+- passthrough P&R on the VM with the original nextpnr, and the fork as
+  the A/B;
+- T4 (MMCM bandwidth) held in reserve;
+- the fixes go into mode A through the shared `hdmi_rx_board`.
+
+### 8.2 What changed
+
+| Change | Files |
+|---|---|
+| F1 sink HPD qualification: `sink_q` follows the synchronised pin after 99 ms stable; with `hpdq` the 200 ms drop and `edid_proxy` use it. BTN2/JTAG/replug/hold/autokick unchanged | `rtl/hdmi/hpd_seq.vh`, `hdmi_rx_board.v` |
+| F2/F3 resets: `rx_rst_ctrl` (lockf = `cls_valid`, txsplit, txresync); `hdmi_tx_phy` on `tx_rst` | `rtl/hdmi/rx_rst_ctrl.v`, `hdmi_rx_board.v` |
+| F5 diagnostics + mode bits on BSCANE2 USER3 (320 bits) | `rtl/hdmi/hdmi_diag.v`, `sw/jtag/hdmi_status.py` (`--diag`, `--diag-clear`, `--modes`, `diag_*` in JSON) |
+| Timing of the passthrough build (clk_px): snapshot enable registered (`snap_go`, DEBUG only); RX core reset from a local register (`core_rst`) | `hdmi_rx_board.v` |
+| `build.sh`: `OUT=` (keeps the known-good image in `build/hdmi/hdmi_passthrough_top/`), nextpnr choice documented | `rtl/hdmi/build.sh` |
+
+Parameters (`hdmi_rx_board`):
+
+- `HPD_QUAL` = 12,375,000 (99 ms);
+- `FIX_MODES` = 4'b0111;
+- `DIAG` = 1.
+
+**Mode A** (`DEBUG = 0`) has no USER1 or USER2 chain, so **USER3 is free
+there**. It gets the same `hdmi_diag` and the same fixes, through
+`hdmi_rx_board`. `mode_a_top.v` changed only in its header comment.
+
+### 8.3 Verification
+
+- Targeted benches, then the full suite: `sim/hdmi/run.py`, 19 benches, all
+  pass.
+  - `hpd_seq` (new `sink_glitches`; the broken variant `HPDQ = 0` fails
+    it);
+  - `rx_rst_ctrl` (new, 3 tests);
+  - `hdmi_diag` (new);
+  - `repeater` (new `lock_glitch`: bit-exact across 2 ns and 1 µs LOCKED
+    glitches with lockf; the old reset still blanks);
+  - `rx_chain`, `island_e2e`, `audio_e2e` and the rest unchanged.
+- `hpd_seq.vh` with `hpdq_en = 0` is proven equivalent to the old code
+  (yosys `equiv_induct`, 32/32 `$equiv` cells).
+- Not benched: the `hdmi_rx_board` glue (`snap_go`, `core_rst`, the
+  muxes). There is no board-level bench. Both registers are one-clock
+  delays of existing signals.
+- `lane_align_eq.sh` not rerun: `rx_lane_align` is unchanged.
+- **Bench note, pre-existing, not investigated.** In the `repeater` bench
+  (WIN_LOG2 = 8), if the receive side leaves reset 8 clocks after the
+  source, lanes 0/1 lock and then unlock repeatedly (eye 6 taps found, the
+  lock monitor then sees errors). The bench now releases both together, as
+  before `rx_rst_ctrl`. Reproduced with the old reset wiring by delaying
+  only the RX start.
+  - Likely an artefact of the 256-clock windows.
+  - On the board the windows are 2^16 clocks and the RX start is
+    arbitrary; the 2.6 h soak and every hot-plug relocked.
+  - Worth a look later: an aligner whose lock depends on start phase
+    would be a real problem [inference: not one].
+
+### 8.4 Passthrough bitstream (original openXC7 nextpnr, seed 1)
+
+| Run | clk_px (148.5) | sysclk (125) | Worst path | Fix |
+|---|---|---|---|---|
+| 1 (547ddd4) | 141.52 FAIL | 147.17 | `scnt == 0` decode → ~400-flop snapshot CE, 4.78 ns route | `snap_go` |
+| 2 | 140.88 FAIL | 143.29 | `rx_rst_ctrl` reset_sync output → lane aligner `t` resets, 4.78 ns route | `core_rst` |
+| 3 (0314962) | **162.23 PASS** | **132.75 PASS** | | |
+
+Run 3, all clocks PASS:
+
+- `tclk_g` 492.37 MHz;
+- TCK USER1 / USER2 / USER3: 425.35 / 148.61 / 646.83 MHz.
+
+Utilisation: LUT 14,486 (27 %), FF 12,195, CARRY4 890, 3 BSCAN.
+`check_mmcm_drp.py`: class A matches.
+
+**Image:** `build/h3/hdmi_passthrough_top_0314962_orig.bit`, sha256
+`369d0320f542d1360e4f06c7cf9e4dad7816f8b20905decc7d8ad316e5e5ada6`. The
+known-good 890a1d7 image stays in `build/hdmi/hdmi_passthrough_top/`.
+
+**Fork A/B build** (pinned fork `pynq/opt/bin/nextpnr-himbaechel`, same RTL,
+seed 1, `build/hdmi/pt_fix_fork/`): clk_px 144.26 MHz **FAIL**, sysclk
+118.47 MHz **FAIL**, so there is no bitstream. Not pursued. The original-binary image
+is the board image, as planned. The fork image, if wanted, needs its own
+timing pass.
+
+### 8.5 Mode A (synthesis only, `mode_a_top`, `CORE_DEFS='-DSAD_DSP -DPACC_DSP'`)
+
+`build/areafix/cp29_dsp` (0314962) against `build/areafix/cp29_base_dsp`
+(master before the fixes, 5db905a, worktree `build/areafix/wt_cp29_base`);
+`top.xdc` written in both.
+
+| | base | fixes | delta |
+|---|---:|---:|---:|
+| LUT | 33,728 | 34,111 | **+383** |
+| FF | 30,098 | 30,845 | **+747** |
+| CARRY4 | 3,223 | 3,290 | +67 |
+| BSCANE2 / BUFG | 0 / 7 | 1 / 8 | +1 / +1 (TCK) |
+| MUXF7 / MUXF8 | 37 / 3 | 53 / 8 | +16 / +5 |
+
+Most of it is `hdmi_diag`: the 320-bit USER3 shift register and the
+counters. With `DIAG = 0` mode A would carry only F1-F3: about 30 FF and
+a few LUTs [inference, not synthesised].
+
+**Depth per endpoint** (`rtl/h264/eval/fanout/wsta.py`, cells' `specify`
+delays, no routing; DUMP comparison of the two synths):
+
+- **Noise reference.** The unchanged encoder/front-end logic, 2,527
+  common endpoints, moved −1,305 … +467 ps between the two synths: abc9
+  re-mapping the whole flattened netlist. A separate control synth was not
+  run; these unchanged endpoints serve as the control.
+- **HDMI endpoints** (`b.*`, 525 common): 53 deeper, 81 shallower, at most
+  +298 ps (`b.gp0_st_clr`, `edid_proxy` `sup_c` / `outm` write data:
+  unchanged logic). Within the noise.
+  - Worst HDMI endpoint 2,640 → 2,660 ps (`edid_proxy` `w`, unchanged).
+  - `b.hpd_low`, the one existing endpoint whose logic F1 touches:
+    1,862 → 1,862 ps.
+  - Lane aligner `tap` / `t` / `st` 1,957 → 1,968 ps (unchanged logic).
+- **New endpoints** are shallow:
+  - `hdmi_diag` worst 1,948 ps;
+  - `sq_cnt` 1,928 ps;
+  - `sink_q` 1,633 ps;
+  - `rx_rst_ctrl` 934 ps;
+  - `core_rst` 303 ps.
+
+  All are on clk_sys or clk_px, whose periods are 8.0 / 6.73 ns.
+- Whole design worst: 5,200 → 5,231 ps, in the encoder (`u_s1.dbm`,
+  unchanged logic).
+- No endpoint on clk_px, clk_sys or tclk_g got deeper beyond noise.
+  tclk_g logic is untouched.
+
+### 8.6 Board procedure (user's host)
+
+```bash
+sha256sum build/h3/hdmi_passthrough_top_0314962_orig.bit    # 369d0320...e5ada6
+openFPGALoader -c digilent build/h3/hdmi_passthrough_top_0314962_orig.bit
+sw/jtag/hdmi_status.py                 # locked, eyes, EDID proxy ok; "diag:" line with modes hpdq=1 lockf=1 txsplit=1 txresync=0
+sw/jtag/hdmi_status.py --hpd           # BTN2 equivalent: picture blanks and returns; --diag shows "drops by ... BTN2/JTAG 1"
+sw/jtag/hdmi_status.py --diag-clear --clear
+sw/jtag/hdmi_status.py --watch 5 --json > soak-fix-$(date +%F-%H%M).jsonl
+```
+
+In a second terminal, an Enter at every black on the TV:
+`while read -r _; do date '+%s %T'; done | tee -a blackouts.txt`.
+
+1. **Session 1:** 2-3 h attended, TV on. **Session 2:** overnight, TV on
+   with a moving picture.
+2. **Pass:**
+   - no blacks;
+   - `diag_blanks`, `diag_rx_resets`, `diag_tx_resets` and `diag_lane_unlocks`
+     all 0;
+   - USER1 errors 0.
+
+   Any `diag_hpd_edges`, `diag_lock_lows` or qualified changes are causes
+   the fixes absorbed: note their counts, shortest widths and times.
+3. **Attribution** (no reload), if session 1 has no blacks: `--modes
+   hpdq=0` for an attended hour, then `--modes hpdq=1,lockf=0,txsplit=0`.
+   The mode whose removal brings the blacks back is the fix.
+4. **Blacks persisting with all diag counters flat:** M10, the TX link.
+   Try another HDMI OUT cable, then 1080p30/720p60 at the source (§7.9
+   step 3).
+5. The known-good reference stays `build/hdmi/hdmi_passthrough_top/hdmi_passthrough_top.bit`
+   (890a1d7).
+
+The same `--diag` / `--modes` commands work on a mode A bitstream over
+JTAG (USER3 only). Use `--diag`: the plain reading needs USER1.
+
+### 8.7 Not done
+
+- **Fork image:** it fails timing, so there is none (above).
+- **T4:** held in reserve.
+- **Board-level bench:** none exists for the `hdmi_rx_board` glue.
+- **`lane_align_eq.sh`:** not rerun (aligner unchanged).
+- **Repeater-bench start-phase note (§8.3):** not investigated.
+- **Mode A:** synthesis only; not placed on the VM. The orchestrator
+  packages it.
