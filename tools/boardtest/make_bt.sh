@@ -20,10 +20,11 @@ python3 tools/boardtest/pattern.py gen "$P/tools/pattern.png"
 [[ -f build/avsync/sync60.mkv ]] || { mkdir -p build/avsync; nice python3 tools/boardtest/avsync.py gen build/avsync/sync60.mkv --seconds 60; }
 cp build/avsync/sync60.mkv "$P/tools/sync.mkv"
 cp tools/boardtest/run.sh tools/boardtest/exit.sh tools/boardtest/collect.sh "$P/"
+mkdir -p "$P/jtag_sw" && cp sw/jtag/hdmi_status.py sw/jtag/audcap.py sw/jtag/pynq_z1.cfg "$P/jtag_sw/"   # HDMI status / drop-out counters (--diag) over JTAG
 sed "s/bt35/$TAG/g" tools/boardtest/README.md > "$P/README.md"   # the README's examples name the package
 echo "$TAG" > "$P/TAG"
 { echo "bitstream $(sha256sum "$BIT" | cut -c1-64) $BIT"; echo "pump $(sha256sum "$PUMP" | cut -c1-64) $PUMP";
   echo "repo $(git rev-parse --short HEAD)"; } > "$P/MANIFEST"
-(cd "$P" && sha256sum bit/* pump/* jtag/* bin/* lib/* tools/* run.sh exit.sh collect.sh > SHA256SUMS)
+(cd "$P" && sha256sum bit/* pump/* jtag/* jtag_sw/* bin/* lib/* tools/* run.sh exit.sh collect.sh > SHA256SUMS)
 tar czf "build/handoff/$TAG.tgz" -C build/handoff "$TAG"
 (cd build/handoff && sha256sum "$TAG.tgz" > "$TAG.tgz.sha256"); ls -l "build/handoff/$TAG.tgz"; cat "build/handoff/$TAG.tgz.sha256"
