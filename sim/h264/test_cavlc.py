@@ -1,4 +1,4 @@
-"""cocotb bench of rtl/h264/h264_cavlc.v (Phase 6b R1, S3 CAVLC engine, K = 2).
+"""cocotb bench of rtl/h264/h264_cavlc.v (Phase 6b R1, S3 CAVLC engine, K = 4).
 
 Reference: the independent CAVLC model sim/hardh264/cocotb/cavlc_model.py
 (through sim/h264/models/bitstream.py). Every block's output words are
@@ -15,11 +15,17 @@ drives on the falling edge and checks, after the signals settle, what
 transfers the next rising edge will make. The in-RTL checkers
 (vr_check on both ports, liveness) must report 0 errors.
 
+Test slmap: the composed suffixLength maps (stage Q) end to end: every
+start suffixLength 0..6 of a token times every magnitude class of its 1..4
+levels (classes split at the thresholds 3 << (s - 1)), ~11k blocks.
+
 Broken-variant self-test (must FAIL): build with the DUT parameter BUG=1
-(suffixLength escalation capped at 3) or BUG=2 (a stalled coeff_token
-word is overwritten by the next token), e.g. with
+(suffixLength escalation capped at 3), BUG=2 (a stalled coeff_token
+word is overwritten by the next token), ... BUG=6 (lane 3 gets lane 2's
+suffixLength), BUG=7 (a split token loses its last piece), e.g. with
 sim/h264/run_variant.py cavlc BUG=1. CAVLC_BLOCKS sets the block count.
 """
+import itertools
 import os
 import random
 import sys
@@ -328,4 +334,59 @@ async def throughput(dut):
                 continue
             print(f"  {tc:2d} {'big' if big else 'small':5s} {words:6.2f}       {cpb:6.2f}"
                   f"                         {tout1[0] - tin1[0] - (len(got1[0]) - 1)}")
+    check_errors(dut)
+
+
+def sl_after(mags, init):
+    """suffixLength after coding levels of these magnitudes (9.2.2.1)."""
+    sl = init
+    for a in mags:
+        if sl == 0:
+            sl = 1
+        if a > (3 << (sl - 1)) and sl < 6:
+            sl += 1
+    return sl
+
+
+MAG_CLASSES = [(2, 3), (4, 6), (7, 12), (13, 24), (25, 48), (49, 200)]
+
+
+@cocotb.test()
+async def slmap(dut):
+    """Every token start suffixLength 0..6 x every magnitude class of the
+    token's 1..4 levels (the composed maps of stage Q, end to end)."""
+    await setup(dut)
+    rng = random.Random(11)
+    reps = [lo for lo, _ in MAG_CLASSES] + [hi for _, hi in MAG_CLASSES]
+    prefixes = {}           # (start, init, length) -> prefix magnitudes
+    for _ in range(20000):
+        n = rng.choice((0, 4, 8))
+        mags = [rng.choice(reps) for _ in range(n)]
+        for init in (0, 1):
+            prefixes.setdefault((sl_after(mags, init), init, n), mags)
+    blocks, seen = [], set()
+    for start in range(7):
+        for nt in range(1, 5):
+            for cls in itertools.product(range(len(MAG_CLASSES)), repeat=nt):
+                pre = None
+                for n in (0, 4, 8):
+                    init = 1 if n + nt > 10 else 0
+                    if (start, init, n) in prefixes:
+                        pre = prefixes[(start, init, n)]
+                        break
+                if pre is None:
+                    continue
+                mags = pre + [rng.randint(*MAG_CLASSES[c]) for c in cls]
+                lv = [0] * 16
+                for i, a in enumerate(mags):        # highest frequency first, no trailing ones
+                    lv[15 - i] = rng.choice((1, -1)) * a
+                nc = rng.choice(NC_CHOICES)
+                if codable(lv, nc):
+                    blocks.append((0, nc, lv, beats(0, lv, rng)))
+                    seen.add((start, nt))
+    assert len(seen) == 28, f"starts x lane counts covered: {sorted(seen)}"
+    got, _, _ = await run(dut, blocks, 0.9, 0.7, rng)
+    bad = compare(blocks, got)
+    print(f"cavlc slmap: {len(blocks)} blocks, {bad} mismatches")
+    assert bad == 0
     check_errors(dut)
