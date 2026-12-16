@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Package cp29: mode A at 0314962 with the HDMI drop-out fixes (547ddd4/0314962: 99 ms sink-HPD qualification,
-# qualified-lock resets, separate TX reset, USER3 sticky diagnostics; all on), SAD_DSP + PACC_DSP; nextpnr from
+# Package cp29: mode A at 3244b68 with the HDMI drop-out fixes (547ddd4/0314962: 99 ms sink-HPD qualification,
+# qualified-lock resets, separate TX reset; all on) without the diagnostic counters (3244b68, DIAG = 0), SAD_DSP + PACC_DSP; nextpnr from
 # fork region-legalise-fallback 87b44d4c (as cp28's rebuild). cp28 was never run.
 #   P5 (plan D93) group 0, alone; E5 (EB's router on P5, 4 threads) group 0, alone after P5;
 #   then PC (plan C = B + ps.cap + enc.seq: cp26 PB's placement no longer fits the netlist) and S1-S4 on PC.
@@ -81,9 +81,9 @@ printf '%s\n' 'clk_px 155' 'clk_sys 130' 'clk_core 86' 'clk_rd 95' > "$T/gates"
 cat > "$T/readme.md" <<EOT
 # $TAG: mode A with the HDMI drop-out fixes; plan D93 first, then plan C with router settings
 
-**What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\`: master 0314962 = mode A plus the TV drop-out fixes
-(99 ms sink-HPD qualification, qualified-lock resets, separate TX reset, sticky diagnostics on JTAG USER3; all on
-at power-up). nextpnr from fork branch region-legalise-fallback (\`87b44d4c\`, the fixed legaliser).
+**What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\`: master 3244b68 = mode A plus the TV drop-out fixes
+(99 ms sink-HPD qualification, qualified-lock resets, separate TX reset; on, fixed at build time). No diagnostic
+counters in mode A (DIAG = 0: +44 LUT / +41 FF over cp26 instead of +383 / +747). nextpnr from fork branch region-legalise-fallback (\`87b44d4c\`, the fixed legaliser).
 
 | job | when | what |
 |---|---|---|
