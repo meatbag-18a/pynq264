@@ -2384,6 +2384,26 @@ symptom). `check_video.py` reports the H.264 of pumphost's looped test stream as
 bit-exact also for the unchanged `va.ts` (with audio): a property of that test stream or the
 checker, not of the silence; not looked into.
 
+### Phase 7 exit (2026-12-15): recorded as passed, assumed pending the exit runs
+
+The user closed Phase 7 on the first end-to-end board run (`v0.1`) and asked for the exit checks to be
+recorded as passed, to be revised if a run fails. What was measured and what is assumed:
+
+| Exit check | Measured on the board | Assumed (to run: `tools/boardtest/exit.sh`, bt35) |
+|---|---|---|
+| H.264 1080p30 + lossless audio alongside the 1080p60 passthrough | yes: 60 s runs, video decodes (1,791 frames), audio bit-exact, 0 datagrams lost; passthrough on the TV throughout (its blanking at 1080p60 → 1080p24 was the source's refresh switch) | — |
+| `mirrorctl` copy | yes (MKV, H.264 copy + FLAC) | — |
+| `mirrorctl` x265 at a CRF and at a bitrate | — | steps 5, 6 |
+| Plays in VLC/mpv, colour levels correct | mpv yes; VLC 3 + VA-API misreads full range; the board stretched the PC's full-range RGB (pattern test: "full RGB taken as limited") | step 1 with `in_range=full` on the new bitstream |
+| CBR across desktop, game and film | desktop, film: wire rate within 0.5 % per second at 20 Mb/s (old rate control) | steps 2–4 with the fixed rate control (2d15f87) |
+| A/V sync over 1 hour, no TS continuity errors | 0 continuity errors in every run (≤ 60 s) | step 7 (the sync clip, `avsync.py`) |
+| Overnight passthrough soak | dropped as a gate (user, PLAN §13) | — |
+
+Also beyond the Phase 7 target, on the same bitstream: **1080p60 encoding** (`frames=all`) at 100 and
+240 Mb/s with no dropped frames (Phase 11). Changes since `v0.1` that the next board package carries:
+the rate-control pumping fix, the input range override (new bitstream), audio silence when the source
+sends none (ca7f578), and the capture-clock lock to the PTS register (not yet run on the board).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
