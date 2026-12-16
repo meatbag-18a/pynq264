@@ -10,7 +10,7 @@ quality problems the first board recordings showed.
 - [x] **IDR QP pumping ("popping")** at low rates: IDRs alternated QP 23 / 51. Cause: the IDR size
   prediction (P slope fitted from one odd frame, ×150 too large) and the frame cap overriding the
   ±4 step limit; plus an IDR counted twice in the in-flight list. Fixed in the pump (2d15f87); host
-  matrix all pass; not yet confirmed on the board (07-results "Rate control: IDR pumping fix").
+  matrix all pass; **confirmed on the board** 2026-12-16 (QP 23–30 at 20 Mb/s, no IDR at 51).
 - [x] **Colour range:** full-range RGB from a PC taken as limited (crushed blacks, clipped
   highlights). `in_range=auto|full|limited` override (b2eafb6, b01069f; needs the new bitstream).
 - [x] **Quality floor at high rates:** `qp_min` (default 10) is what bounded quality at 100–240 Mb/s

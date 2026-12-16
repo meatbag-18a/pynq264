@@ -19,7 +19,8 @@
   - resolution, refresh or colour-format changes mid-stream (seen on the board: the PC switched
     1080p60 → 1080p24 during playback; the encoder followed, 3 audio discontinuities; make the
     TS signal it cleanly and the recording keep going);
-  - [x] no audio from the source: the pump sends 302M silence (ca7f578; not yet run on the board);
+  - [x] no audio from the source: the pump sends 302M silence (ca7f578; on the board 2026-12-16:
+    59.9 s of silence, no jumps, capture clock locked to the PTS register);
   - TV drop-outs on the passthrough: fixes F1–F3 are in the mode A and passthrough bitstreams
     (03-dropout-survey §7–8); the passthrough build's sticky counters (`hdmi_status.py --diag`)
     classify any that remain;

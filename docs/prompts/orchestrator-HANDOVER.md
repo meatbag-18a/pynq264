@@ -41,6 +41,11 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   `cp25-nextpnr`, `region-legalise-fallback`, `sa-region-window` exist only in this machine's
   submodule; the main repo pins 4ed0f189. Push as meatbag-18a only with the user's OK.
 
+- **2026-12-16 ~01:15: Phase 7 complete (user).** Exit runs bt35a/bt35b pass (07-results "Phase 7 exit
+  runs on the board"; game skipped, A/V sync passed per the user). Confirmed on the board: the rate-control
+  fix (QP 23–30 at 20 Mb/s) and the silence + PTS-register clock lock (`cap_clock=1`, `v_lead_ms` 392).
+  Standing by for cp30's results to build the colour-fix board package (bt35 with the cp30 bitstream).
+
 ### 0.2 What to do next, in order
 1. **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
    cp30_dsp (range override; −33 LUT, +4 FF vs cp29; changed endpoints not deeper; `fe_frame.m_ok`

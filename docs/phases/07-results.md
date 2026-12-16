@@ -2437,6 +2437,29 @@ The fix for "Colour: full-range RGB taken as limited" above (PLAN "Later TODOs (
   `fe` worst endpoint 2,918 → 2,791 ps, the `enc` worst unchanged (4,738). Not placed (the
   orchestrator packages it; same plan D93 + `-o place-from` flow). Not on the board yet.
 
+### Phase 7 exit runs on the board (2026-12-16, bt35a/bt35b): Phase 7 complete
+
+`tools/boardtest/exit.sh` on the v0.1 bitstream with the pump at b06daff (rate-control fix, silence,
+`in_range`); results `build/results-bt35b/` (`exit_summary.txt`). 1080p30, 20 Mb/s CBR. The user reports
+all tests passed, skipped the game step, and closed Phase 7.
+
+| Step | Result |
+|---|---|
+| 2 desktop, 60 s | PASS: 30.02 fps, wire rate 24.39–24.41 Mb/s (0.1 % spread), QP 23–30, 0 datagrams lost, CC 0 |
+| 3 film, 60 s | PASS: 30.02 fps, 24.40 Mb/s (0.0 %), QP 23–30, 1 datagram lost and recovered by rtx, audio bit-exact |
+| 4 game | skipped (user) |
+| 5 x265 CRF 18, 30 s | PASS: HEVC 1920×1080 decodes cleanly; stream 24.36–24.44 Mb/s |
+| 6 x265 20 Mb/s, 30 s | PASS: HEVC decodes cleanly; 24.23–24.57 Mb/s (1.4 %) |
+| 7 A/V sync, 60 min | user reports PASS (run from bt35a; its results not brought back; bt35b's attempt stopped at once: no desktop session) |
+| 1 colour | needs the cp30 bitstream (`in_range=full`); v0.1 still reports `fe_in_range=limited` |
+
+Confirmed on the board along the way:
+- **The IDR pumping fix** (2d15f87): QP 23–30 at 20 Mb/s in every step, no IDR at 51.
+- **Silence and the capture-clock lock** (ca7f578): in step 2 the PC sent no audio; the pump sent
+  14,975 silence PES (59.9 s), `aud_silence_jumps` 0, `cap_clock=1`, `v_lead_ms` 392 (1,404 in bt31
+  without the lock); check_ts PASS with a decodable audio track.
+- `aud_late` 0 everywhere; one audio discontinuity flag per step with real audio (its start).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
