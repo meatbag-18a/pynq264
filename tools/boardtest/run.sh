@@ -80,9 +80,9 @@ VPID=""
 if [[ $PATTERN == 1 ]]; then
 	[[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] || { log "--pattern: no DISPLAY/WAYLAND_DISPLAY: run this from a terminal on the desktop that feeds the board (not over ssh, not with sudo)"; exit 1; }
 	if command -v mpv >/dev/null; then
-		mpv --fs --no-osc --no-input-default-bindings --image-display-duration=inf ${SCREEN:+--screen=$SCREEN --fs-screen=$SCREEN} tools/pattern.png > out/viewer.log 2>&1 & VPID=$!
+		mpv --fs --ontop --no-osc --no-input-default-bindings --image-display-duration=inf ${SCREEN:+--screen=$SCREEN --fs-screen=$SCREEN} tools/pattern.png > out/viewer.log 2>&1 & VPID=$!
 	elif command -v ffplay >/dev/null; then
-		ffplay -hide_banner -fs -loop 0 tools/pattern.png > out/viewer.log 2>&1 & VPID=$!
+		ffplay -hide_banner -fs -alwaysontop -loop 0 tools/pattern.png > out/viewer.log 2>&1 & VPID=$!
 	elif command -v feh >/dev/null; then
 		feh -F tools/pattern.png > out/viewer.log 2>&1 & VPID=$!
 	else log "--pattern: no mpv, ffplay or feh on this host (e.g. sudo apt install mpv)"; exit 1; fi

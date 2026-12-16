@@ -17,16 +17,16 @@ RJ45 straight to this host).
   and for higher rates raise `net.core.rmem_max` (mirrorctl/README.md "Network setup").
 
 ```bash
-sha256sum -c bt33.tgz.sha256 && tar xzf bt33.tgz && cd bt33
+sha256sum -c bt34.tgz.sha256 && tar xzf bt34.tgz && cd bt34
 ./run.sh          # 60 s, 1080p60 (frames=all), 100 Mb/s; --seconds S --bitrate R --frames half|all --qp-min N
 ./run.sh --pattern --seconds 20   # colour check: shows tools/pattern.png full screen on this host, checks the codes
                                   # (from a terminal on that desktop; --screen N if the board is display N)
 ```
 
 Results: `out/` (run.log, uart.log, status and HDMI status words before/after, record.log,
-check.txt, ffprobe.txt, three frames as PNG, a 10 s clip) and `results-bt33.tgz` (all of out/
+check.txt, ffprobe.txt, three frames as PNG, a 10 s clip) and `results-bt34.tgz` (all of out/
 except the full recording, which stays in out/rec.mkv and out/rec.ts). Bring back
-`results-bt33.tgz`.
+`results-bt34.tgz`.
 
 FCLK0 runs at 76.92 MHz (IO PLL / 13): the pump sets it at boot (cp29 E5 routed aclk at 83.02 MHz).
 To go back to a PL-only bitstream afterwards (e.g. the known-good passthrough), power-cycle the
