@@ -2,8 +2,8 @@
 //   hdmi_rx_board  passthrough repeater, audio, EDID proxy (rtl/hdmi), DEBUG = 0,
 //                  STATUS_GP0 = 1, MSYS_CORE = 1 (clk_core 71.67 MHz from msys), CAPTURE = 2
 //                  (capture engine and PS7 outside); drop-out fixes on (FIX_MODES, fixed at
-//                  build time), DIAG = 0: no hdmi_diag counters (user 2026-12-15: +747 FF too
-//                  many for mode A); the passthrough top keeps them
+//                  build time), DIAG = 0 by default: no hdmi_diag counters (user 2026-12-15: +747 FF too
+//                  many for mode A); DIAG = 1 for diagnostic images only (cp33d, user 2026-12-16)
 //   ps7_mode_a     PS7 (GP0, HP0-3, IRQF2P[1:0]), GP0 split, audio capture engine (rtl/ps7)
 //   fe_video       video half of the front end (rtl/fe): tap -> YCbCr 4:2:0, MB-tiled input
 //                  frames in DDR through S_AXI_HP1
@@ -17,7 +17,9 @@
 //
 // Not timing-closed and not on the board yet (docs/phases/data/enc/encoder-half.md).
 `default_nettype none
-module mode_a_top (
+module mode_a_top #(
+	parameter integer DIAG = 0   // 1: hdmi_diag counters on BSCANE2 USER3 (diagnostic images only, e.g. cp33d)
+) (
 	input wire sysclk, input wire hdmi_in_clk_p, hdmi_in_clk_n, input wire [2:0] hdmi_in_data_p, hdmi_in_data_n,
 	output wire hdmi_in_hpd, inout wire hdmi_in_scl, inout wire hdmi_in_sda, input wire hdmi_out_hpd,
 	inout wire hdmi_out_scl, hdmi_out_sda,
@@ -33,7 +35,7 @@ module mode_a_top (
 	wire [32:0]  pts_gray, pts_now;
 	wire [127:0] gp0_st;
 	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(2), .DEBUG(0), .MSYS_CORE(1),
-		.STATUS_GP0(1), .DIAG(0)) b (
+		.STATUS_GP0(1), .DIAG(DIAG)) b (
 		.sysclk(sysclk), .hdmi_in_clk_p(hdmi_in_clk_p), .hdmi_in_clk_n(hdmi_in_clk_n),
 		.hdmi_in_data_p(hdmi_in_data_p), .hdmi_in_data_n(hdmi_in_data_n), .hdmi_in_hpd(hdmi_in_hpd),
 		.hdmi_in_scl(hdmi_in_scl), .hdmi_in_sda(hdmi_in_sda), .hdmi_out_hpd(hdmi_out_hpd),
