@@ -134,6 +134,11 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
   - **don't overlap** two dense regions (plan B's P-cluster/u_x overlap was where the last 700
     overused wires sat); overlapping on a BRAM column only (D93) is fine;
   - keep each region ≤ ~70 % LUT-full, BRAM/DSP ≥ 15 % spare (plan.py checks both).
+  - **`u_cavlc` must not overlap `u_mbw`** (user, 2026-12-16; it may grow, pre-emptively too, if there are no
+    second-order problems). Note: since plan B (cp26) and in D93/D93e the S3 rectangles already share x 143–150
+    (`u_mbw`/`u_pk`/`u_arb` x 119–150, `u_cavlc`/`u_feed`/`u_sh` x 143–186, both y 104–156); `u_cavlc`'s sits
+    in the device's top-right corner (last CLB column x 186, top row ~155), so it can grow only south (into the
+    capture rectangle, y ≤ 103) or west (into `u_mbw`). Fill after placement: ~58–60 % (cp31 P7/P8).
 
 ### 4.3 Fork fixes you depend on (and their symptoms if missing)
 
