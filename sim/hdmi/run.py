@@ -78,6 +78,9 @@ BENCHES = {
                   "test_hdmi_diag", {}),
     "rx_rst_ctrl": ("rx_rst_ctrl_tb", rtl("rx_rst_ctrl.v", "reset_sync.v", "sync_bits.v") + [HERE / "tb/rx_rst_ctrl_tb.v"],
                     "test_rx_rst_ctrl", {}),
+    "tx_clock_ctrl": ("tx_clock_ctrl_tb", rtl("tx_clock_ctrl.v") + [HERE / "tb/tx_clock_ctrl_tb.v"],
+                      "test_tx_clock_ctrl", {}),
+    "tx_cdc": ("tx_cdc", rtl("tx_cdc.v"), "test_tx_cdc", {}),
 }
 
 

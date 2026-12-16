@@ -55,6 +55,13 @@
 //   txresync (off) a short TX-only reset after a LOCKED glitch that lockf filtered
 //   (rx_rst_ctrl.v); FIX_MODES sets them at configuration, hdmi_diag (DIAG = 1, BSCANE2 USER3,
 //   also with DEBUG = 0) holds them at run time and counts the events (hdmi_status.py --diag).
+// TX_CLEAN = 1 (docs/phases/data/tx-B.md): the TX clocks come from a second clock stage
+//   (hdmi_tx_clk: PLLE2_ADV, BANDWIDTH LOW, in bank 35's CMT, fed by the BUFG'd raw TMDS clock)
+//   instead of the RX MMCM; the repeater's symbols cross into that clock through tx_cdc (16-entry
+//   elastic buffer, Gray pointers, fixed latency once centred). The TX reset then follows the
+//   PLL (tx_clock_ctrl), not rx_rst_ctrl's tx_rst (txsplit / txresync have no effect on the TX).
+//   DEBUG status bits 528-543: {tx_locked, tx_ok, tx_slips[5:0], tx_relocks[7:0]}.
+//   TX_CLEAN = 0: the TX runs on the RX MMCM's clocks as before.
 // ps_clk: the PS's FCLK0 (CAPTURE, else 0), the capture engine's clock, for mode A's
 //   register block and input-frame writer.
 // vid_*: the capture tap's decoded video and the mode detector, in the recovered clock
@@ -78,7 +85,8 @@ module hdmi_rx_board #(
 	// lockf, hpdq}, and the sticky diagnostics on BSCANE2 USER3 (hdmi_diag; also with DEBUG = 0)
 	parameter integer HPD_QUAL    = 12375000,
 	parameter [3:0]   FIX_MODES   = 4'b0111,
-	parameter integer DIAG        = 1
+	parameter integer DIAG        = 1,
+	parameter integer TX_CLEAN    = 0      // TX clocks from the clean-up PLL (see above)
 ) (
 	input  wire       sysclk,
 	input  wire       hdmi_in_clk_p, hdmi_in_clk_n,
@@ -140,13 +148,13 @@ module hdmi_rx_board #(
 	wire [2:0]  dly_ld;
 	wire [14:0] dly_tap;
 	wire [9:0]  raw0, raw1, raw2;
-	wire        tclk_tog, mmcm_rst;
+	wire        tclk_tog, tclk_buf, mmcm_rst;
 	wire [6:0]  drp_addr;
 	wire [15:0] drp_di, drp_do;
 	wire        drp_en, drp_we, drp_rdy;
 	hdmi_rx_phy #(.INIT_CLASS(INIT_CLASS)) rxp (.clk_p(hdmi_in_clk_p), .clk_n(hdmi_in_clk_n),
 		.d_p(hdmi_in_data_p), .d_n(hdmi_in_data_n), .mmcm_rst(mmcm_rst), .clk_x5(rx5), .clk_x1(rx1),
-		.locked(rx_locked), .tclk_tog(tclk_tog), .dclk(sysclk), .den(drp_en), .dwe(drp_we),
+		.locked(rx_locked), .tclk_tog(tclk_tog), .tclk_buf(tclk_buf), .dclk(sysclk), .den(drp_en), .dwe(drp_we),
 		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .drdy(drp_rdy),
 		.rst(rx_rst), .dly_ld(dly_ld), .dly_tap(dly_tap), .raw0(raw0), .raw1(raw1), .raw2(raw2));
 	wire        tx_rst, lk_low, resync;
@@ -326,7 +334,29 @@ module hdmi_rx_board #(
 		tmds_encode #(.CHANNEL(1)) e1 (.clk(rx1), .mode(m), .d(tap_rgb[15:8]),  .c(2'b00), .terc(4'd0), .q(t1));
 		tmds_encode #(.CHANNEL(2)) e2 (.clk(rx1), .mode(m), .d(tap_rgb[23:16]), .c(2'b00), .terc(4'd0), .q(t2));
 	end endgenerate
-	hdmi_tx_phy txp (.clk_x5(rx5), .clk_x1(rx1), .rst(tx_rst), .q0(t0), .q1(t1), .q2(t2),
+	wire        tx5, tx1, txp_rst;     // the TX serialisers' clocks and reset
+	wire [9:0]  u0, u1, u2;            // their symbols (tx1)
+	wire        tx_rst_sel;            // the TX reset hdmi_diag sees
+	wire [15:0] tx_st;                 // TX_CLEAN status (DEBUG bits 528-543)
+	generate if (TX_CLEAN) begin : txc
+		wire       tx_ok, tx_lk;
+		wire [7:0] tx_relocks, tx_slips;
+		hdmi_tx_clk tck (.sysclk(sysclk), .sys_rst(sys_rst), .clkin(tclk_buf), .tmds_khz(rx_khz),
+			.rx_valid(rx_cls_valid), .tx5(tx5), .tx1(tx1), .tx_rst(txp_rst), .tx_ok(tx_ok), .locked(tx_lk),
+			.cls(), .relocks(tx_relocks), .reprograms(), .drp_error());
+		tx_cdc cdc (.wclk(rx1), .wrst(rx_rst), .d({t2, t1, t0}), .rclk(tx1), .rrst(txp_rst),
+			.q({u2, u1, u0}), .run(), .slips(tx_slips));
+		assign tx_rst_sel = txp_rst;
+		assign tx_st = {tx_lk, tx_ok, (tx_slips > 8'd63) ? 6'd63 : tx_slips[5:0], tx_relocks};
+	end else begin : txr
+		assign tx5 = rx5;
+		assign tx1 = rx1;
+		assign txp_rst = tx_rst;
+		assign {u2, u1, u0} = {t2, t1, t0};
+		assign tx_rst_sel = tx_rst;
+		assign tx_st = 16'd0;
+	end endgenerate
+	hdmi_tx_phy txp (.clk_x5(tx5), .clk_x1(tx1), .rst(txp_rst), .q0(u0), .q1(u1), .q2(u2),
 		.clk_p(hdmi_out_clk_p), .clk_n(hdmi_out_clk_n), .d_p(hdmi_out_data_p), .d_n(hdmi_out_data_n));
 
 	// ---------------- EDID + HPD (system clock domain)
@@ -373,7 +403,7 @@ module hdmi_rx_board #(
 			.modes(fix_modes), .sink_hpd(sink_hpd), .sink_q(sink_q), .drop_sink(hpd_sink_ev),
 			.drop_kick(hpd_kick), .drop_replug(edid_replug), .lk_low(lk_low), .resync(resync),
 			.btn0(btn_sys[0] & ~btn_sys_d[0]), .btn2(btn_sys[2] & ~btn_sys_d[2]),
-			.s_valid(s_valid), .lanes_locked(&lane_locked), .rx_rst(rx_rst), .tx_rst(tx_rst),
+			.s_valid(s_valid), .lanes_locked(&lane_locked), .rx_rst(rx_rst), .tx_rst(tx_rst_sel),
 			.clk_ok(l200 & idc_rdy));
 	end else begin : nodg
 		assign fix_modes = FIX_MODES;
@@ -400,7 +430,7 @@ module hdmi_rx_board #(
 	wire [7:0] flags = {interlaced, hpd_out, sink_hpd, tap_hdmi, s_valid, idc_rdy, rx_locked, rx_cls_valid};
 	// bits 53-55: {drp_error, rx clock class[1:0]}; 512-543: RX clock supervisor counters.
 	// bits 544-575: edid_proxy status (0 without EDID_PROXY)
-	assign status = {edid_status, 16'd0, mmcm_relocks, reprograms,
+	assign status = {edid_status, tx_st, mmcm_relocks, reprograms,
 	                 snap[511:96], rx_khz, edid_reads,
 	                 drp_error, rx_cls, h_pol, v_pol, lane_locked, flags,
 	                 AUDIO ? 8'd4 : PASSTHROUGH ? 8'd3 : 8'd2, 32'h48444D49};

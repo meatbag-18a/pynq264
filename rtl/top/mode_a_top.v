@@ -3,7 +3,8 @@
 //                  STATUS_GP0 = 1, MSYS_CORE = 1 (clk_core 71.67 MHz from msys), CAPTURE = 2
 //                  (capture engine and PS7 outside); drop-out fixes on (FIX_MODES, fixed at
 //                  build time), DIAG = 0 by default: no hdmi_diag counters (user 2026-12-15: +747 FF too
-//                  many for mode A); DIAG = 1 for diagnostic images only (cp33d, user 2026-12-16)
+//                  many for mode A); DIAG = 1 for diagnostic images only (cp33, user 2026-12-16);
+//                  TX_CLEAN = 1: the TX clocks from the clean-up PLL in bank 35 (docs/phases/data/tx-B.md)
 //   ps7_mode_a     PS7 (GP0, HP0-3, IRQF2P[1:0]), GP0 split, audio capture engine (rtl/ps7)
 //   fe_video       video half of the front end (rtl/fe): tap -> YCbCr 4:2:0, MB-tiled input
 //                  frames in DDR through S_AXI_HP1
@@ -35,7 +36,7 @@ module mode_a_top #(
 	wire [32:0]  pts_gray, pts_now;
 	wire [127:0] gp0_st;
 	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(2), .DEBUG(0), .MSYS_CORE(1),
-		.STATUS_GP0(1), .DIAG(DIAG)) b (
+		.STATUS_GP0(1), .DIAG(DIAG), .TX_CLEAN(1)) b (
 		.sysclk(sysclk), .hdmi_in_clk_p(hdmi_in_clk_p), .hdmi_in_clk_n(hdmi_in_clk_n),
 		.hdmi_in_data_p(hdmi_in_data_p), .hdmi_in_data_n(hdmi_in_data_n), .hdmi_in_hpd(hdmi_in_hpd),
 		.hdmi_in_scl(hdmi_in_scl), .hdmi_in_sda(hdmi_in_sda), .hdmi_out_hpd(hdmi_out_hpd),

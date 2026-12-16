@@ -13,6 +13,7 @@ module hdmi_rx_phy #(
 	output wire        clk_x1,
 	output wire        locked,
 	output reg         tclk_tog,
+	output wire        tclk_buf,       // BUFG'd raw TMDS clock (the TX clean-up PLL's input)
 	input  wire        dclk,
 	input  wire        den,
 	input  wire        dwe,
@@ -34,6 +35,7 @@ module hdmi_rx_phy #(
 		    .dclk(dclk), .den(den), .dwe(dwe), .daddr(daddr), .di(di), .dout(dout), .drdy(drdy));
 	wire tclk_g;
 	xil_bufg bt (.i(tclk), .o(tclk_g));
+	assign tclk_buf = tclk_g;
 	reg [2:0] tdiv = 0;
 	initial tclk_tog = 0;
 	always @(posedge tclk_g) begin
