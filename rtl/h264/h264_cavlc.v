@@ -519,7 +519,9 @@ module h264_cavlc #(
             wx[wk] = t_v[wk] ^ {16{t_v[wk][15]}};
             // !sign + adj/2, 0..2
             wn[wk] = (wk == 0 && t_first && t_t1lt3) ? {!t_v[wk][15], t_v[wk][15]} : {1'b0, !t_v[wk][15]};
-            wlc[wk] = {wx[wk] - {14'd0, wn[wk]}, t_v[wk][15]};
+            // x - n written as ~n - ~x: the chain's first operand (CARRY4 DI)
+            // is then constant above bit 1, so no LUT per bit makes it
+            wlc[wk] = {{14'h3FFF, ~wn[wk]} - (t_v[wk] ^ {16{!t_v[wk][15]}}), t_v[wk][15]};
         end
     end
 
@@ -687,21 +689,28 @@ module h264_cavlc #(
     // =====================================================================
     // V: level_prefix + level_suffix words {len[4:0], code[12:0]}
     // =====================================================================
+    // Only levelCode bits 11:0 reach the word: the prefix is lc >> sl < 15
+    // when lt (4 bits), the suffix of a plain code is lc's low sl <= 6
+    // bits, the escape suffix is (lc - limit) mod 4096, and the 19-bit
+    // escape's 4 bits lc - 14 equal (lc - 30) mod 16, the escape
+    // difference at suffixLength 0. Exhaustively equal (every 17-bit lc,
+    // sl 0..6, the lt/e19 the design gives) to the 17-bit form it replaces.
     function [17:0] lvl_code;
-        input [16:0] lc;
-        input [2:0]  sl;
+        input [11:0] lc;
+        input [2:0]  sl;            // 0..6
         input        lt;            // lc < limit: plain prefix/suffix
         input        e19;           // sl == 0, 14 <= lc < 30
-        reg [16:0] e, p;
+        reg [11:0] e;
+        reg [3:0]  p;
         begin
             p = lc >> sl;
-            e = lc - ((sl == 3'd0) ? 17'd30 : (17'd15 << sl));
+            e = lc - ((sl == 3'd0) ? 12'd30 : (12'd15 << sl));
             if (lt)
-                lvl_code = {p[4:0] + 5'd1 + {2'd0, sl}, (13'd1 << sl) | (lc[12:0] & ~(13'h1FFF << sl))};
+                lvl_code = {{1'b0, p} + 5'd1 + {2'd0, sl}, 6'd0, (7'd1 << sl) | (lc[6:0] & ~(7'h7F << sl))};
             else if (e19)
-                lvl_code = {5'd19, 9'd1, lc[3:0] - 4'd14};
+                lvl_code = {5'd19, 9'd1, e[3:0]};
             else
-                lvl_code = {5'd28, 1'b1, e[11:0]};
+                lvl_code = {5'd28, 1'b1, e};
         end
     endfunction
 
@@ -720,10 +729,10 @@ module h264_cavlc #(
     assign      v_rdy = !x_valid;               // registered: U -> V/X move
     wire        v_en = !v_valid || g_en;        // V loads (G takes V or V empty)
     wire        u_mv = u_valid && !x_valid;     // U's token moves this clock
-    wire [17:0] lw0 = lvl_code(u_lc[0], u_sl[0], u_lt[0], u_e19);
-    wire [17:0] lw1 = lvl_code(u_lc[1], u_sl[1], u_lt[1], 1'b0);
-    wire [17:0] lw2 = lvl_code(u_lc[2], u_sl[2], u_lt[2], 1'b0);
-    wire [17:0] lw3 = lvl_code(u_lc[3], u_sl[3], u_lt[3], 1'b0);
+    wire [17:0] lw0 = lvl_code(u_lc[0][11:0], u_sl[0], u_lt[0], u_e19);
+    wire [17:0] lw1 = lvl_code(u_lc[1][11:0], u_sl[1], u_lt[1], 1'b0);
+    wire [17:0] lw2 = lvl_code(u_lc[2][11:0], u_sl[2], u_lt[2], 1'b0);
+    wire [17:0] lw3 = lvl_code(u_lc[3][11:0], u_sl[3], u_lt[3], 1'b0);
     wire        u_lv = (u_typ == TK_LV);
     // U's token: {lane 3..0 as {len[4:0], code[12:0]}, ct, ctl, has[3:0], hasct, run, last}
     wire [TW-1:0] u_tok = {lw3, lw2, lw1, lw0, u_code, u_len, u_lv && u_h[3], u_lv && u_h[2], u_lv && u_h[1], u_lv,
