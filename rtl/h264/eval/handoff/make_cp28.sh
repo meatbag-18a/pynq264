@@ -4,7 +4,10 @@
 # box budget 2,935 (15); cp26 EB 0.5 + box budget 691 (27). Lower growth and the box budget both help, so:
 #   S1 0.25 + box budget;  S2 0.35 + box budget;  S3 0.5 + box budget (EB repeated: run-to-run spread);
 #   S4 0.5 + box budget with a tighter loosest box (--router2-bb-budget-max 40, default 60)
-# cp27's P4 (plan D93) failed in the fork's region legaliser; that fix comes in a later package.
+# Rebuilt (user, 12-15): new nextpnr from fork branch region-legalise-fallback (87b44d4c: the strict legaliser
+# clears a control-set group for a stuck flip-flop instead of failing; cp26 PA / cp27 P4), and plan D93 first:
+#   P5 (plan D93 placement)  group 0, alone;  E5 (EB's router on P5, 4 threads) group 0, alone after P5;
+#   then S1-S4 together (group 1).
 # Derived from make_cp27.sh; its header follows.
 # Package cp27 (second build, 2026-12-15 ~13:00; the first cp27, plan C, was never run): cp26's netlist
 # (master d7996ee), binary and chipdb. cp26 EB (plan B) routed 82,674 -> 691 overused wires (iteration 27) and
@@ -39,7 +42,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 H=rtl/h264/eval/handoff
-BIN=${1:-build/nextpnr-cp25/obj/nextpnr-himbaechel}   # rtl/h264/eval/handoff/build_host_nextpnr.sh
+BIN=${1:-build/nextpnr-cp28/obj/nextpnr-himbaechel}   # rtl/h264/eval/handoff/build_host_nextpnr.sh
 VARIANT=${VARIANT:?VARIANT=dsp or VARIANT=base}
 case $VARIANT in
 	dsp)  N=${NETLIST:-build/areafix/cp26_dsp};  TAG=${TAG:-cp28} ;;
@@ -55,29 +58,33 @@ RG='-o region=b.:110,0,183,103 -o region=fe.:110,0,183,103'
 RG119='-o region=b.:119,0,183,103 -o region=fe.:119,0,183,103'   # P0 only: between cp19's x 128 and cp20-cp21's x 110
 E='--router2-cong-mult 0.5 --router2-bb-budget'
 H0='# name<TAB>clock MHz (-)<TAB>stop rule<TAB>router args (-)<TAB>placer args (-)<TAB>expected iteration-1 overuse (-)<TAB>placement<TAB>group'
+FD='-o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_win.:58,0,97,124 -o region=enc.core.u_psad.:58,0,97,124 -o region=enc.core.u_p.u_me.:58,0,97,124 -o region=enc.core.u_p.u_mc.:58,0,97,124 -o region=enc.core.ly_:58,0,97,124 -o region=enc.core.psad_:58,0,97,124 -o region=enc.core.u_p.:58,95,97,140 -o region=enc.core.u_x.u_q.:68,0,118,60 -o region=enc.core.u_x.u_fwd.:68,0,118,60 -o region=enc.core.u_x.u_ldc.:68,0,118,60 -o region=enc.core.u_x.:93,10,118,104 -o region=enc.core.u_ip.:58,105,118,156 -o region=enc.core.u_mbw.:119,104,150,156 -o region=enc.core.u_pk.:119,104,150,156 -o region=enc.core.u_arb.:119,104,150,156 -o region=enc.core.u_cavlc.:143,104,186,156 -o region=enc.core.u_feed.:143,104,186,156 -o region=enc.core.u_sh.:143,104,186,156 -o region=ps.cap.:119,0,183,103 -o region=enc.seq.:58,0,97,124'
 SP='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 2'
+SP4='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 4'
 printf '%s\n' "$H0" \
+	"P5"$'\t-\tplace\t-\t'"$PL $RG119 -o lut-density=0.72 $FD"$'\t-\t-\t0' \
+	"E5"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP4"$'\t-\t-\tP5\t0' \
 	"S1"$'\t-\trule\t'"--router2-cong-mult 0.25 --router2-bb-budget $SP"$'\t-\t-\tPB\t1' \
 	"S2"$'\t-\trule\t'"--router2-cong-mult 0.35 --router2-bb-budget $SP"$'\t-\t-\tPB\t1' \
 	"S3"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP"$'\t-\t-\tPB\t1' \
 	"S4"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget --router2-bb-budget-max 40 $SP"$'\t-\t-\tPB\t1' > "$T/variants"
-GP=""; PAR=4
+GP="0 1"; PAR=4
 printf '%s\n' 'clk_px 155' 'clk_sys 130' 'clk_core 86' 'clk_rd 95' > "$T/gates"
 cat > "$T/readme.md" <<EOT
-# $TAG: router settings on cp26's plan B placement
+# $TAG: plan D93 with the fixed legaliser, then router settings on cp26's plan B
 
-**What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\`, nextpnr and chipdb as cp25-cp27, cp26's PB placement
-(shipped). cp26 EB (congestion growth 0.5 + box budget) reached 691 overused wires; cp27's 2.0 / 1.0 / 0.5
-without the box budget did worse (2,762 / 1,935 / 2,935).
+**What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\`; nextpnr from fork branch region-legalise-fallback
+(\`87b44d4c\`: a flip-flop stuck without a legal site gets a control-set group cleared instead of ending
+the run; cp26 PA and cp27 P4 failed there). Chipdb as cp25-cp27.
 
-| job | router (all with the box budget, 2 threads) |
-|---|---|
-| S1 | congestion growth 0.25 |
-| S2 | 0.35 |
-| S3 | 0.5 (EB repeated: run-to-run spread) |
-| S4 | 0.5, loosest box 40 tiles (default 60) |
+| job | when | what |
+|---|---|---|
+| P5 | first, alone | plan D93: B + ps.cap + enc.seq regions, u_x's region off the P cluster |
+| E5 | after P5, alone | EB's router (growth 0.5 + box budget), 4 threads |
+| S1-S4 | after E5, together | cp26's PB placement (shipped), box budget, growth 0.25 / 0.35 / 0.5 / 0.5 with a 40-tile box, 2 threads each |
 
-All four at once (8 threads). If one reaches 0 overused wires, \`./collect.sh\` and bring it back.
+A log line "placed outside its region" (with a count in the soft-region report) is the new fallback, not an
+error. If a job reaches 0 overused wires, \`./collect.sh\` and bring it back.
 
 \`\`\`bash
 sha256sum -c $TAG.tgz.sha256

@@ -36,7 +36,9 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   failed in the fork's region legaliser (FF not placed with 7,243 free sites). An agent is fixing the
   legaliser on fork branch `region-legalise-fallback` and building build/nextpnr-cp28/. **cp28 built**
   (`build/handoff/cp28.tgz`, sha256 bd78ccb4…): S1–S4 router variants on PB (growth 0.25/0.35/0.5/0.5 +
-  40-tile box). Next package after the fix: plan D93 (and C) with the new binary.
+  40-tile box). **cp28 rebuilt 17:43** (sha256 a109829d…) with the fixed binary
+  (build/nextpnr-cp28/obj/nextpnr-himbaechel, fork 87b44d4c, sha 86d10b50…; not pinned, not pushed): P5
+  (plan D93) alone, E5 alone, then S1–S4. The fix agent's regression runs were still going at build time.
 - **cp26 EB** reached 691 overused wires (iteration 27), then rose: the overlap of plan B's P-cluster and
   u_x regions (07-results "cp26"). **cp27 rebuilt** (`build/handoff/cp27.tgz`, sha256 b0e130bb…): R1–R3
   route PB's shipped placement with other router settings; P4/E4 = plan D93 (u_x region off the P
