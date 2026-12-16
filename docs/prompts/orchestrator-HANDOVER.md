@@ -1,128 +1,72 @@
-# Orchestrator hand-over: mode A, 2026-12-15 ~01:00
+# Orchestrator hand-over: mode A, 2026-12-16 ~00:00
 
-For the orchestrator (or any agent) that continues mode A without the context of the sessions of
-2026-12-12 to 12-15. Read it with `CLAUDE.md`, PLAN.md §13 and the auto-memory index (it does not
-repeat them). **§0 is the current state and supersedes everything below it where they differ;**
-§§1–8 are the 2026-12-13 note (still valid for the recipe, §4's timing/area knowledge and the
-watch-outs, but its state and plan are old). The dated update notes of 12-13/14 are in git history
-(`git log -p -- docs/prompts/orchestrator-HANDOVER.md`). Check `git log`, `git status`, running
-processes (`pgrep -af nextpnr`, check each process's cwd: other projects share the VM) and
+For the orchestrator (or any agent) that continues without the context of the sessions of
+2026-12-12 to 12-16. Read it with `CLAUDE.md`, PLAN.md §13 and the auto-memory index (it does not
+repeat them), and **`docs/pnr-tips.md`** (everything learned about placing and routing this design,
+the fork's options, device and yosys quirks, board/JTAG quirks). **§0 is the current state and
+supersedes everything below it where they differ;** §§1–8 are the 2026-12-13 note (still valid for
+§4's timing/area knowledge and the watch-outs; its state and plan are old). Earlier states are in git
+history (`git log -p -- docs/prompts/orchestrator-HANDOVER.md`). Check `git log`, `git status`,
+running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the VM) and
 `ls -t build/handoff/` before relying on any state.
 
-## 0. Current state (2026-12-15 ~01:00; update 12-15 ~10:00 first)
+## 0. Current state (2026-12-16 ~00:00)
 
-### 0.0 Update 2026-12-15 ~10:00 (supersedes 0.1/0.2 where they differ)
-- **cp25 results** (snapshot 08:31, `build/results-cp25-0833/`, recorded in 07-results "cp25"): P0 done;
-  after placement clk_core 76.42 (honest, all DSPs timed), clk_px 138.48 (one path, fixed in d7996ee),
-  clk_sys 159.95, aclk 111.97. E0 at iteration 20 with 5,055 overused wires, falling ~100/iteration.
-  E0 ended by run.sh's stop rule at iteration 28 (minimum 5,055 at 20, then rising to 6,666); A0
-  started 10:23. cp26 launched on the host 12-15 ~10:40; the user expects to shut the host down
-  after PA. Resume: `VARIANTS="EA PB P0 EB E0" STALL_ROUTE_MIN=1440 ./run.sh` (PA's out/PA/exit = 0 is
-  reused; killed jobs restart from scratch).
-- **Congestion is core through-traffic**, not density (hot rectangle x 8–64, y 56–112 is 40–60 % full;
-  core blocks spread over the whole chip). Lever chosen: a **core floorplan** (soft regions); an agent
-  is designing two variants (coarse A, finer B) in rtl/h264/eval/floorplan/ with a pack-only check.
-- **cp26 built** (`build/handoff/cp26.tgz`, sha256 d6899b3d…, `rtl/h264/eval/handoff/make_cp26.sh`): netlist
-  `build/areafix/cp26_dsp` (master d7996ee, SAD_DSP + PACC_DSP; 33,728 LUT), same binary (ab23b1cd…) and
-  chipdb (6a519eeb…) as cp25. Floorplans from 07-results "cp26 core floorplan" (e1d513f; both matched
-  in the fork with no region warnings, not placed). Jobs: PA (plan A) alone, then EA (4 threads), PB,
-  P0 (no core plan, control), EB, E0 (2 threads), up to 4 at once. `STALL_ROUTE_MIN=1440 ./run.sh`.
-  Ran 12-15 10:43: PA failed to legalise (nested regions), PB placed (clk_px 200, clk_core 79.7, aclk
-  80.8 from a spread ps.cap), EB routing; see 07-results "cp26".
-- **Gates relaxed (user, 12-15, PLAN §13):** FCLK0 down to 71.43 MHz (IO PLL / 14; bitstream.sh names the
-  pump divider), clk_core down to 63.31 MHz (1080p60, no margin). cp26 EB (plan B) is routing fast (11,763
-  overused at iteration 5, ~6 min/iteration) and is now a bitstream candidate; P0 stopped by the user.
-- **cp27** (12-15 12:52–14:53): R1–R3 router variants on PB all worse than EB (best 1,935); P4 (plan D93)
-  failed in the fork's region legaliser (FF not placed with 7,243 free sites). An agent is fixing the
-  legaliser on fork branch `region-legalise-fallback` and building build/nextpnr-cp28/. **cp28 built**
-  (`build/handoff/cp28.tgz`, sha256 bd78ccb4…): S1–S4 router variants on PB (growth 0.25/0.35/0.5/0.5 +
-  40-tile box). **cp28 rebuilt 17:43** (sha256 a109829d…) with the fixed binary
-  (build/nextpnr-cp28/obj/nextpnr-himbaechel, fork 87b44d4c, sha 86d10b50…; not pinned, not pushed): P5
-  (plan D93) alone, E5 alone, then S1–S4. The fix agent's regression runs were still going at build time.
-- **cp26 EB** reached 691 overused wires (iteration 27), then rose: the overlap of plan B's P-cluster and
-  u_x regions (07-results "cp26"). **cp27 rebuilt** (`build/handoff/cp27.tgz`, sha256 b0e130bb…): R1–R3
-  route PB's shipped placement with other router settings; P4/E4 = plan D93 (u_x region off the P
-  cluster). Any job that routes: `rtl/top/bitstream.sh` (relaxed gates).
-- cp24 `E0n`: status not reported by the user yet.
-
-
-- **Standing trigger (user, 12-15):** when `rtl/top/bitstream.sh` first writes a mode A bitstream, ask the
-  user to approve the upstream control-set legaliser PR work; on a yes, send
-  `docs/prompts/upstream-ctrlset-legaliser-PR-brief.md` to one parallel-nextpnr session. Not before.
-
-- **TV drop-out fix (12-15, user decisions in PLAN §13):** the survey agent implements §7 of
-  docs/phases/03-dropout-survey.md on master (99 ms HPD qualification, lock filter, TX reset split, diag),
-  builds the passthrough bitstream on the VM and the mode A netlist build/areafix/cp29_dsp; the orchestrator
-  packages cp29 (mode A with the fixes) from it. Done 19:34: fixes 547ddd4 + 0314962 (benches pass),
-  passthrough image build/h3/hdmi_passthrough_top_0314962_orig.bit (sha256 369d0320…, all clocks pass, original
-  nextpnr; the fork build fails timing), mode A synth build/areafix/cp29_dsp (+383 LUT, +747 FF, mostly diag).
-  **cp29 built** (`build/handoff/cp29.tgz`, sha256 e02c2be5…, `make_cp29.sh`): P5 (D93) alone, E5 alone, then PC
-  (plan C) and S1–S4 on it; binary 87b44d4c. cp28 never ran. **Rebuilt 20:03 without the diag counters** (3244b68, mode A DIAG = 0:
-  +44 LUT / +41 FF over cp26), sha256 5633fae6…. The fork's passthrough timing failure was its placement, not
-  its router or delay model (03-dropout-survey §8.x: the fork routes the original's placement at 174/140 MHz).
-- **cp29 P5 hung** in placer1's refinement (vendor/nextpnr.md `sa-region-window`); fixed (6241cf2d) and P5's
-  placement restored from the user's core dump with `-o place-from` (4ed0f189, pinned). **cp29 rebuilt 21:13**
-  (sha256 f38e34f6…): ships the refined P5 placement (clk_core 85.11, clk_px 201.37, clk_sys 163.37, aclk
-  100.63 after placement); E5 alone, then S1–S4 on it. Branches `sa-region-window` and `region-legalise-fallback`
-  are local only.
-
-- **FIRST BITSTREAM (12-15 21:38):** cp29 E5 routed (0 overused at iteration 34); clk_core 74.88, aclk 83.02 →
-  FCLK0 / 13 = 76.92 MHz (pump updated). `build/bit/results-cp29-E5/mode_a_top.bit` (fc2f4f87…). Next: board
-  bring-up (§6 item 6). Upstream PR agent started 12-15 ~21:44 with the user's OK (brief below).
-- **Board IP is now 192.168.2.254/24** (user; host 192.168.2.100). **Board test package**
-  `build/handoff/bt29.tgz` (`tools/boardtest/make_bt.sh`; run.sh: JTAG load of the cp29 E5 bitstream + pump,
-  mirrorctl mode A recording at 20 Mb/s, check_ts, results-bt29.tgz).
-
-- **Colours** (12-15): too dark / oversaturated / washed out in the board recordings. Suspected: full-range
-  RGB from the PC taken as limited by `fe_frame` (CEA-861 default for 1080p60). bt31 `run.sh --pattern`
-  and the new `fe_in`/`fe_in_range` status keys decide. TODO in PLAN "Later TODOs (HDMI)": an
-  `in_range=auto|full|limited` override via reserved `FE_CFG[3:2]` (new bitstream, no floorplan change).
-- **Rate control** (12-15): IDR QP pumping ("popping") fixed in 2d15f87 (agent); bt31 carries it.
-
-### 0.1 On the user's host
-- **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
-  the first package whose post-placement timing is trustworthy for DSP paths. Netlist
-  `build/areafix/cp25_dsp` (master bea944a, `CORE_DEFS='-DSAD_DSP -DPACC_DSP'`; 33,622 LUT, 82 DSP,
-  3,224 CARRY4, 63+6 RAMB); nextpnr host binary `build/nextpnr-cp25/obj/nextpnr-himbaechel`
-  (fork 286bb6a6, sha ab23b1cd…, debug info kept); chipdb `build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin`
-  (6a519eeb…; the P0 log must say "DSP48E1 timing: X-Ray SDF, 168 fragments, slow-corner derate 1.070").
-  Jobs: P0 → E0 first and alone (capture region `b.`/`fe.` from x 119, `-o lut-density=0.72`; E0
-  `--router2-cong-mult 0.5 --router2-bb-budget --router2-stale-skip pop --router2-partition-box pins
-  --router2-partition-levels 2 --router2-spec-batch 8 --threads 4`), then A0 (default router + the same
-  flags). Run with `STALL_ROUTE_MIN=1440 ./run.sh`. **Not yet confirmed started** — ask the user.
-- **cp24 `E0n`** (cp24's P0 placement re-routed with `build/handoff/cp24mig.tgz`'s binary and
-  `rerun_e0.sh`, output cp24/out/E0n): routability test only (cp24 used the stopgap DSP table, its
-  timing numbers are meaningless). Overused wires 87,648 → 59,010 at iteration 2 in 16 min (cp23's E0
-  took 2 h+ to iteration 2). Suggested: let it run alongside cp25 until cp25 reaches E0, then stop it
-  unless it is clearly converging.
-- Results come back as `build/handoff/results-cpNN.tgz` (overwritten each time); unpack under build/
-  or the scratchpad, never into build/handoff (the user cleans that directory).
+### 0.1 Where things stand
+- **Phase 7 is done; tag `v0.1`** (4df426f, `releases/v0.1/`: bitstream fc2f4f87…, its placement
+  xz, the host package bt29). First end-to-end board run 2026-12-15: mode A H.264 + audio over UDP,
+  recorded by mirrorctl, video decodes, audio bit-exact, 0 datagrams lost. The exit checks are
+  recorded as passed by the user's decision, **assumed pending `tools/boardtest/exit.sh`**
+  (07-results "Phase 7 exit"): revise 07 if a run fails.
+- **The bitstream:** cp29 E5 (netlist 3244b68: mode A + TV drop-out fixes F1–F3 without the diag
+  counters; floorplan plan D93; fork `sa-region-window` 4ed0f189). Routed: clk_core 74.88, clk_px
+  174.67, clk_sys 133.46, tclk_g 457.88, aclk 83.02 → **FCLK0 runs at IO PLL / 13 = 76.92 MHz**
+  (pump `clk.h`). PLAN §13 now allows FCLK0 down to / 14 and clk_core down to 63.31 MHz.
+- **Board and host:** board **192.168.2.254/24** (PLAN §13), host "hades1" 192.168.2.100 (Debian 13,
+  Xfce, AMD Radeon, Kodi/mpv as the HDMI source, firewall needs UDP 5004 open, rmem_max raised).
+  Everything loads over JTAG with `tools/boardtest` (JP4 in JTAG mode).
+- **Found on the board and fixed since v0.1 (not yet on the board):**
+  - IDR QP pumping ("popping") at low rates: pump rate control 2d15f87 (+0a24dfc docs);
+  - full-range RGB from the PC taken as limited (crushed blacks, clipped highlights; pattern test
+    proved it): `in_range=auto|full|limited`, RTL b2eafb6 (`FE_CFG[3:2]`) + pump b01069f (**needs a
+    new bitstream**: netlist `build/areafix/cp30_dsp` synthesised 23:49, agent's depth check pending);
+  - no HDMI audio while the PC shows a still image → empty audio track: the pump sends 302M silence
+    (ca7f578); it also locks the capture clock to `CAP_PTS_LO/HI` (untested on hardware: check
+    `cap_clock=1`, `aud_silence_blocks>0`, `aud_silence_jumps=0`, `v_lead_ms`≈400 on a silent run);
+  - 1080p60 encoding works with the one core (`frames=all`, 92a15ad): Phase 11 is mostly
+    verification now.
+- **Upstream:** parallel-nextpnr has the HeAP control-set fix for upstream (`fix/heap-ctrlset-evict`
+  d6faf440, PR text on `docs/pr-14-heap-ctrlset-evict`), not pushed; push/merge wait for the user.
+  The fork branches `lut-density-legalise`, `lut-density-on-fast(2)`, `dsp-sdf-timing`,
+  `cp25-nextpnr`, `region-legalise-fallback`, `sa-region-window` exist only in this machine's
+  submodule; the main repo pins 4ed0f189. Push as meatbag-18a only with the user's OK.
 
 ### 0.2 What to do next, in order
-1. **Read cp25's results** when they arrive: post-placement clocks per domain (the first honest
-   `clk_core`; cp24's 45.99 was an artefact of the stopgap DSP table), the 200 worst paths
-   (`out/P0/place_metrics.txt`; map anonymous `$auto$ff.cc:…slice$N` cells to source through the
-   netlist's `src` attributes, see build/qfix/map.py), router overuse per iteration, density map.
-   Record in docs/phases/07-results.md.
-2. If a router reaches **0 overused wires**: `rtl/top/bitstream.sh <unpacked results dir> <job>` (refuses
-   unless routing finished and every clock meets its target: clk_core 71.67, clk_px/tclk_g 148.5,
-   clk_sys 125, FCLK0 90.91 — or 83.33 with a warning, which only needs the pump's FCLK0 divider set
-   to 12, no new P&R). Then board bring-up with the user (§6 item 6 below is still the plan).
-3. If timing fails: fix the real worst paths (depth per endpoint with `rtl/h264/eval/fanout/wsta.py`,
-   never deeper; §4.2 structures stay). Candidates already flagged: the `p_refwin.v:387` DSPs (A
-   register → P, no PREG, then `+ (k<m)` → `l_ra`) and `p_refwin.v:291` — re-check them with the precise
-   DSP timing first.
-4. If routing stalls (cp23's routers plateaued at ~12k overused wires; cp24's start ~88–90k regardless
-   of density): the remaining overuse looks DSP-bus related (parallel-nextpnr's analysis of cp23 E0:
-   the slowest nets were `psad_*` into the SAD DSPs and multiplier nets, long fanout-1 hops,
-   pin-access hotspots at y≈100–111). Levers: DSP-adjacent placement (regions for the SAD/quantiser
-   logic near their DSP columns), using DSP input/output registers to break buses, lut-density tuning.
-5. **Ask the user** before pushing: the fork branches (`lut-density-legalise`, `lut-density-on-fast`,
-   `lut-density-on-fast2`, `dsp-sdf-timing`, `cp25-nextpnr`, `region-legalise-fallback`) exist only in this
-   machine's submodule (`pynq/src/nextpnr`); the main repo pins 87b44d4c (1df053e). A reboot is fine (install.sh uses the
-   local checkout); a fresh clone is not. Push as meatbag-18a only with the user's OK.
+1. **The range-override agent's report** (cp30_dsp depth/area check). Verify, then a host package
+   for cp30: the netlist changed, so P5's placement can't be reused as is (`-o place-from` needs
+   every cell). Plan D93 placement first and alone, then E5's router (`--router2-cong-mult 0.5
+   --router2-bb-budget`, the router2 defaults, 4 threads); new host binary not needed (4ed0f189).
+   `make_cp29.sh` is the template; check the regions match the new netlist with
+   `rtl/h264/eval/floorplan/check.sh D93 cp30_dsp` first.
+2. **bt35** = `tools/boardtest/make_bt.sh bt35 <new bitstream>` (exit.sh, sync clip, pattern, the
+   pump with all fixes). The user may want an interim package first: v0.1 bitstream + silence pump
+   for exit steps 2–7 (asked 2026-12-15, no answer yet).
+3. Read the exit runs (`exit_summary.txt`), update 07-results / the Phase 7 exit table, revise if a
+   step failed.
+4. Then Phases 9 (quality, measured through the board) and 11 (1080p60 verification): see their files.
+   Phase 8 (mode B) and Phase 10 (standalone boot) are revised too.
 
-### 0.3 What changed in the toolchain on 12-14/15 (all documented in vendor/nextpnr.md)
+### 0.3 How the board-test packages work (tools/boardtest)
+- `make_bt.sh <tag> [bitstream] [pump.bin]` → `build/handoff/<tag>.tgz`: bitstream, pump, JTAG
+  scripts (quieted), mirrorctl, bundled openFPGALoader + libs, check_ts, pattern + avsync tools.
+  **Build the pump from a clean tree** (`make -B pump` after committing; agents' uncommitted edits
+  otherwise end up in it; the build ID shows `-dirty`).
+- `run.sh`: checks, JTAG load (`modea.tcl`), ping, status, `mirrorctl record`, check_ts, frames, CBR
+  summary; options `--seconds --bitrate --frames --qp-min --in-range --pattern --sync --x265-crf
+  --x265-bitrate --out --no-load --no-collect --screen`. `exit.sh`: the Phase 7 exit runs.
+- Results come back as `results-<tag>.tgz`; unpack under `build/results-<tag>/`.
+
+### 0.4 What changed in the toolchain on 12-14/15 (all documented in vendor/nextpnr.md)
 - **DSP timing was missing entirely before cp24**: the chipdb had no DSP48E1 arcs, so every
   `clk_core`/`clk_px` figure up to cp23 excluded every path through a DSP (all 82, incl. inferred
   multipliers since long before SAD_DSP). Option 1 (cp24): `rtl/h264/eval/timing-cal/` dsp-only cal
@@ -141,7 +85,14 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   `build_host_nextpnr.sh` per branch (`build/nextpnr-cp24m/`, `build/nextpnr-cp25/`: Skylake, LTO,
   TCMalloc, debug info, empty device list, under the heavy lock).
 
-### 0.4 RTL changes on 12-13/14/15 (all on master, each with its gates; see 07-results)
+- **12-15 (pinned 4ed0f189, branch `sa-region-window` on `region-legalise-fallback`):** the strict
+  legaliser evicts a control-set group for a stuck flip-flop instead of failing (87b44d4c; cp26 PA
+  and cp27 P4 had died on it); placer1's refinement no longer loops forever for a soft-region cell
+  outside its region (6241cf2d; cp29's first P5 hung); `-o place-from=FILE` binds a complete earlier
+  placement and only refines (4ed0f189; P5 was rescued from the user's core dump with it). Host binary
+  `build/nextpnr-cp29/obj/nextpnr-himbaechel` (e3491413…). docs/pnr-tips.md §4.3.
+
+### 0.5 RTL changes on 12-13/14/15 (all on master, each with its gates; see 07-results)
 Capture side (clk_px/clk_sys/FCLK0): hdmi_pkt_parse 6458d20 + ACR 969544f, pts_sync ec8d015, fe_frame
 b554511, fe_video vrst_p df10882, fe_pack 84b7d5c, fe_ds 413d9f3, fe_csc 406bf3f, hdmi_rx_board rescan
 8480785, hdmi_rx_core dsk_rst 7105949, rx_deskew bb30642 (cycle-identical to before dcb9852), cap_audio
@@ -150,7 +101,12 @@ Core: h264_cavlc skid stage 7b55444, SAD_DSP 12c0b93, mbwriter BRAM 5d4392e, s2_
 PACC_DSP ec9691c, s2_quant Qs/Db stages 32d7332 (1080p60 now needs 63.31 MHz vs 71.67). Overnight full
 suites on bb30642 all passed (a5a82f9). The audio_e2e "stale sample" was a bench bug (a02547e).
 
-### 0.5 Rules and lessons from these sessions (also in memory)
+### 0.6 Rules and lessons from these sessions (also in memory)
+- **12-15/16 additions:** build packages' pumps from a clean tree; read board results before
+  re-running anything (the firewall, the source's refresh switch, missing audio all looked like board
+  faults first); a host-side check (`ip route get`, tcpdump, the PC's kernel log) before suspecting
+  the board's network; floorplan first (pnr-tips §4.2) when routing stalls; the user wants status
+  tables with ETAs and plan-level questions only.
 - **VM memory**: it OOM-crashed twice. One heavy process at a time under `flock build/todo_heavy.lock`,
   MemAvailable ≥ 1.5 GB (2 GB for builds/whole-top synth, 3 GB for chipdb generation); nextpnr builds
   only the binary target at -j2 with an empty Xilinx device list (no pypy chipdb generation); run

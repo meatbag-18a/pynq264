@@ -9,7 +9,7 @@ board. You replace earlier sessions and have none of their context.
    Opus 5.5 medium, at most three, checkpoint commits; plan-level questions only; VM memory
    discipline; timing/area rules; the host CPU).
 2. **`docs/prompts/orchestrator-HANDOVER.md` §0** (the current state, what to do next, the toolchain
-   changes, the rules learned). §4 (timing and area knowledge, §4.2 "must not be undone") before any
+   changes, the rules learned) and **`docs/pnr-tips.md`** (how to place and route this design). §4 (timing and area knowledge, §4.2 "must not be undone") before any
    RTL change; §3 for how a host package is made (cp22–cp25 scripts in rtl/h264/eval/handoff/ are the
    latest examples).
 3. Only as needed: docs/phases/07-results.md (newest subsections at the end and before "Area pass
@@ -18,14 +18,14 @@ board. You replace earlier sessions and have none of their context.
 **First steps:**
 1. Establish the real state: `git log --oneline -15`, `git status --short`, `git -C pynq/src/nextpnr
    log --oneline -3`, running processes (check each one's cwd: other projects share the VM), `free -m`,
-   plan usage, and `ls -t build/handoff/` for new `results-cpNN.tgz` from the user's host.
-2. Ask the user whether cp25 is running on the host and where cp24's `E0n` route stands (§0.1).
+   plan usage, and `ls -t build/handoff/` for new `results-*.tgz` from the user's host (cp packages
+   and board-test packages `bt*`).
+2. Ask the user what ran on the host and the board since the hand-over's date.
 3. Tell the user in a short table what you found and what you will do next, then continue with
    hand-over §0.2.
 
-**Goal:** a routed bitstream of `rtl/top/mode_a_top.v` that meets timing on every clock (now measured
-with real DSP timing), via `rtl/top/bitstream.sh`, then board bring-up with the user and the Phase 7 exit
-runs.
+**Goal (2026-12-16):** v0.1 works on the board. Next: the bitstream with the input range override, the
+Phase 7 exit runs (`tools/boardtest/exit.sh`), then Phases 9 and 11 (see their files and hand-over §0.2).
 
 **Ways of working the user expects:**
 - Run the work through sub-agents with complete briefs (paths, line ranges, data, gates, VM rules) so
