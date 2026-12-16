@@ -16,7 +16,6 @@
 #   --no-collect: no results tarball at the end (exit.sh bundles all steps)
 # Steps: checks -> load (ps7_init, bitstream, pump) -> wait for the board on the network ->
 # status -> record mode A (H.264 + audio) -> check -> ./collect.sh
-exit 0
 set -uo pipefail
 cd "$(dirname "$0")"
 SECS=60; RATE=100M; FRAMES=all; QPMIN=""; PATTERN=0; SCREEN=""; INRANGE=auto
