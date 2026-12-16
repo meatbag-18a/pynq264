@@ -53,7 +53,11 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
 - **TV drop-out fix (12-15, user decisions in PLAN §13):** the survey agent implements §7 of
   docs/phases/03-dropout-survey.md on master (99 ms HPD qualification, lock filter, TX reset split, diag),
   builds the passthrough bitstream on the VM and the mode A netlist build/areafix/cp29_dsp; the orchestrator
-  packages cp29 (mode A with the fixes) from it.
+  packages cp29 (mode A with the fixes) from it. Done 19:34: fixes 547ddd4 + 0314962 (benches pass),
+  passthrough image build/h3/hdmi_passthrough_top_0314962_orig.bit (sha256 369d0320…, all clocks pass, original
+  nextpnr; the fork build fails timing), mode A synth build/areafix/cp29_dsp (+383 LUT, +747 FF, mostly diag).
+  **cp29 built** (`build/handoff/cp29.tgz`, sha256 e02c2be5…, `make_cp29.sh`): P5 (D93) alone, E5 alone, then PC
+  (plan C) and S1–S4 on it; binary 87b44d4c. cp28 never ran.
 
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
