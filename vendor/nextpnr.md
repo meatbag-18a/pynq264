@@ -617,3 +617,100 @@ levels 2, `--router2-spec-batch 8`; router files only) merged with `dsp-sdf-timi
 package cp25: `build/nextpnr-cp25/obj/nextpnr-himbaechel`, sha256 ab23b1cd101443b8…, version
 1.0.0-654-g286bb6a6; it needs `build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin` (6a519eeb…) for the DSP
 timing. Not pushed: the branches exist only in this machine's submodule until the user approves a push.
+
+## Branch `region-legalise-fallback` (not pinned, not pushed)
+
+Two commits on `286bb6a6` (`cp25-nextpnr`): `dff9987d` (diagnosis, checkpoint) and `87b44d4c` (the
+fix). Not pushed (needs the user's OK); not pinned yet (the orchestrator moves the pin).
+
+- **Why.** HeAP's strict legaliser stopped twice on the host with `region_placement_failed` for a
+  single `SLICE_FFX` of a soft region whose rectangle had thousands of free FF sites: cp26 PA
+  (`enc.core.u_p.`, 14,660 of 24,000 free) and cp27 P4 (`enc.core.u_x.`, 7,243 of 10,192 free).
+- **Cause** (shown on the VM reproduction below; for the host runs inferred from the same
+  numbers). The FFs of a control-set group (a slice: 4 positions × FF/FF2) share CE, SR and clock.
+  `try_place_cell` tests a bel's group (`test_ctrl_set`) *before* it looks at a rip-up, so a group
+  that holds another set is never cleared, whatever the radius. Sets fragment over several groups
+  (most legalisations open a new group), and in a dense region every group comes to hold some set;
+  an FF of a set without a group there then has no legal bel at all and searches until the attempt
+  limit. The diagnosis now printed with both errors (`dff9987d`, reproduction case s2A below):
+  "160 groups of 128..133 x 5..24: 0 empty, 0 of its set, 160 of another set (159 of them hold
+  only single weak cells, 13 just one cell); 0 groups whose tracked count differs from their bound
+  cells. Free bels: 0 where its set may go (0 legal for it), 693 in a group of another set"; s3A
+  the same with 878 free. In case s5B, at the cell where 286bb6a6 stops (same 837 free bels), 100
+  sets hold the 160 groups, 34 of them 2 to 18 groups each. Not the cause: the region clamp of the random
+  search (it covers the whole rectangle once the radius has grown), `density_rejects` (it applies to
+  LUT cells only, and is given up after 1,530 attempts, long before the region limit), stale
+  control-set counts (none), `keeps_its_place` (a region's cell may rip up any other region's).
+  The cp27 numbers fit: 2,949 FFs held 1,274 groups, 2.3 per group.
+- **Fix** (`StrictLegaliser`, `common/place/placer_heap.cc`), where the two errors were raised (the
+  region limit or the generic attempt limit), and only for cells that reach them:
+  1. `evict_for` (single cells): take the bel that needs the fewest cells moved away: for an FF
+     every FF of one group of another set, else the bel's cell if it belongs to another region or
+     none (one of its own kind and region would only swap places). Only cells the normal rip-up may
+     move (single, weak, not a region's cell for an unconstrained one). Order: moves that touch no
+     cell placed this way earlier in the pass (no ping-pong), moves whose FFs can all join another
+     group of their own set, fewest cells, nearest. Moves whose FFs do all join their set at once
+     (`rehome`: nearest free legal bel of their set) are tried first; else the best move is kept and
+     what found no place is legalised again. At most 8 per cell and pass.
+  2. `place_outside_region`: regions are soft, so then the nearest free legal place outside the
+     region (a cluster: all its bels free), with a warning `Cell ... of region ... placed outside
+     it`; what stays outside after placement is counted by the existing "constrained cells were
+     placed outside the rectangle" report.
+  3. Only if both fail, the old errors (with the diagnosis).
+  4. Earlier, at 2,000 attempts: (a) an FF with no bel in its search box in a group that is empty
+     or of its set. The search can never place it (it neither binds nor rips up in such groups, so
+     nothing changes during its search), so it always ended in the error. (b) A region's single
+     cell legalised more than 8 times in the pass with no free legal bel in its region. It only
+     gets a place by ripping up a cell like itself, which does the same: the FFs of a set that a
+     group cannot all hold legally (the fork's OUTMUX rule: a used FF2 Q needs the position's
+     OUTMUX), or LUTs crowded out by the FFs of their tiles. In the reproduction such rotations
+     took 10,000 legalisations a pass (the pass gives up at 8 × cells).
+  5. Per pass, one line when it acted: `legaliser fallback: N cells stuck in their search took a
+     place by moving M cells away (K of them joined a group of their control set elsewhere at once),
+     T times in all; O cells placed outside their region`.
+- **Behaviour for designs that legalise today.** Steps 1–3 and 4(a) run only where 286bb6a6 stops
+  with an error, and draw no random numbers, so such a design is placed exactly as before. 4(b)
+  can, rarely, act where 286bb6a6 would have settled the rotation by luck; there the result
+  differs. Checked below: no fallback line and identical checksums on three designs that legalise.
+  The density limit (task option (b)) needed no change: a region's LUT cell already gives it up
+  after 1,530 attempts.
+- **Reproduction** (`build/nextpnr-cp28/repro/`, `ctrl_repro.v`, `synth.sh`, `run.sh`,
+  `matrix.sh`; small, seconds per run on the VM). Banks of 4-bit shift registers (FF to FF, so
+  single FFs), each bank with its own CE and synchronous reset from a 32-bit LFSR: `a` (NA banks) in
+  region `a.`, `b` (NBB banks) in `b.`, optional unconstrained `u` (NU banks, only to raise the
+  generic limit cells²/8 above the region's so that the region error appears). `-o
+  lut-density=0.72`, `--freq 100`, seed 1, placement only, `chipdb-...-dspsdf.bin`. Cases (design
+  NA/NBB/NU; region a; region b):
+
+  | case | design | a. | b. | 286bb6a6 (cp25 host binary) | `87b44d4c` (cp28 host binary) |
+  |---|---|---|---|---|---|
+  | s2A | 96/96/0 | 128,5,135,24 | 132,5,139,24 | region error, FF of `a.` (693 of 1,280 free) | places; 9 passes used the fallback, 20 cells outside in passes, 3 of `b.` outside after placement; HeAP 60 s |
+  | s3A | 72/72/0 | same | same | generic attempt limit, FF of `a.` | places; 4 passes, 1 LUT outside in one pass, none after; HeAP 10 s |
+  | s3B | 72/72/0 | same | 132,5,145,24 | generic attempt limit, FF of `a.` | places; 5 passes, none outside; HeAP 8 s |
+  | s5B | 72/72/48 | same | 132,5,145,24 | region error: `$auto$ff.cc:337:slice$4239` SLICE_FFX in `$SOFT_REGION0[a.]` (X128..133 Y5..24) after 181,841 attempts; 1,280 sites: 837 free, 268 this region, 175 another (the host error's form) | places; 3 passes (13, 10, 9 cells moved, all joined their set at once), none outside; best legal placement at iteration 3; HeAP 7 s |
+
+  The non-LTO VM build of the same tree gave the same four checksums as the host binary.
+  An intermediate build without check 4(b) (dev builds, not committed): s5B placed too, but two of
+  its passes took 69–78 s (FF siblings rotating until one waited out the 181,841 attempts), and s2A
+  failed with the global "Legaliser gave up" (LUTs of `b.` rotating, 10,225 legalisations).
+- **Regression** (host binaries `cp25` 286bb6a6 and `cp28` 87b44d4c, both `-march=skylake` LTO;
+  `build/nextpnr-cp28/regress.sh`, placement only, seed 1, logs in `build/nextpnr-cp28/regress/`):
+  - `hdmi_passthrough_top`, no options: checksums 0xad06b996 / 0x3857313f both, no fallback line;
+  - the earlier region repro (`build/tmp_fork/repro`, carry chains, `-o region=a.:128,5,133,20`,
+    beta 0.95): 0xfc11941f / 0x86518d5a both, no fallback line;
+  - capture top (`build/pktfix/syn3/flat.json`), regions `b.`/`fe.` 110,0,183,88,
+    `-o lut-density=0.72`, `-o heap-patience=8`, `--freq 90.91`: 0xe6d7beb3 / 0x7d0e95b2 both, the
+    same HeAP iterations, no fallback line; HeAP 733 s (cp25) and 722 s (cp28).
+  Plan B (cp26 PB) and the cp25 runs could not be rerun on the VM (full design): by the argument
+  above they are unchanged unless check 4(b) acts in them; a "legaliser fallback" line in their
+  logs would show that it did.
+- **Host binary** (`build/nextpnr-cp28/build_host.sh`, from cp25's: `-O3 -g`, `-march=skylake`,
+  LTO, TCMalloc, empty device list, only `nextpnr-himbaechel`, -j2; source: detached worktree
+  `build/nextpnr-cp28/src` at `87b44d4c`): `build/nextpnr-cp28/obj/nextpnr-himbaechel`, sha256
+  `86d10b5037b8eada56d0b2f7997a4ddd53bf3f4f03fc01fbd5c7000026285dd6`, version
+  1.0.0-656-g87b44d4c, "with debug_info, not stripped", links libtcmalloc_minimal; like cp25's it
+  needs `build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin`.
+- **What to expect on the host.** The stuck FFs of cp26 PA / cp27 P4 now evict a group (one line
+  per pass says how many) instead of ending the run; whether any cell stays outside its rectangle
+  is in the soft-region report after placement. Not tested on the full design (not allowed on the
+  VM).
