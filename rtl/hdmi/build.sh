@@ -9,6 +9,7 @@
 #   OUT=<dir> writes there instead of build/hdmi/<top>/ (e.g. to keep a known-good image).
 #   NEXTPNR_HIMBAECHEL_BIN=<binary> picks the nextpnr (pynq/opt/bin/nextpnr-xilinx shim; default
 #   the PATH's nextpnr-himbaechel = the fork; the original openXC7 one is nextpnr-himbaechel.orig).
+#   NEXTPNR_ARGS="..." adds nextpnr options (word-split), e.g. "--sdf $B/top.sdf -o region=b.txp.:176,15,183,35".
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 TOP=$1; shift
@@ -25,7 +26,7 @@ SRC=$(for f in $SRC $TOPSRC "$@"; do printf '%s ' "$R/$f"; done)
 (cd "$B" && yosys -q -l synth.log -p "read_verilog -sv -I$R/rtl/hdmi $SRC; \
 	synth_xilinx -flatten -abc9 -arch xc7 -top $TOP; check -assert; stat; write_json top.json")
 nextpnr-xilinx --chipdb "$DB" --xdc constraints/pynq_z1_hdmi.xdc --json "$B/top.json" \
-	--fasm "$B/top.fasm" --freq "${FREQ:-100}" --seed "${SEED:-1}" >"$B/pnr.log" 2>&1 || { tail -30 "$B/pnr.log"; exit 1; }
+	--fasm "$B/top.fasm" --freq "${FREQ:-100}" --seed "${SEED:-1}" ${NEXTPNR_ARGS:-} >"$B/pnr.log" 2>&1 || { tail -30 "$B/pnr.log"; exit 1; }
 fasm2frames --part "$PART" --db-root "$PRJXRAY_DB_DIR/zynq7" "$B/top.fasm" "$B/top.frames"
 xc7frames2bit --part_file "$PRJXRAY_DB_DIR/zynq7/$PART/part.yaml" --part_name "$PART" \
 	--frm_file "$B/top.frames" --output_file "$B/$TOP.bit"
