@@ -61,10 +61,10 @@ commands:
                                   after A's; written into OUT.join.sh by record
 
 global options:
-  --board IP          board address (default 192.168.1.254)
+  --board IP          board address (default 192.168.2.254)
   --port N            board control port (default 5000); also --ctrl-port
   --stream-port N     local stream port (default 5004)
-  --bind IP           local address to use (default: any; give this PC's 192.168.1.x
+  --bind IP           local address to use (default: any; give this PC's 192.168.2.x
                       address if it has several interfaces)
   --timeout MS        reply timeout per try (default 1000)
   --retries N         tries per request (default 3)

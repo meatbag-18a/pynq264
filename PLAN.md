@@ -22,7 +22,7 @@ Revision history:
     beyond it. If the encoder tops out lower, its practical maximum becomes
     the default.
   - Keyframe (IDR) every **10 frames** by default.
-  - Fixed board IP address **192.168.1.254**.
+  - Fixed board IP address **192.168.2.254**.
 - **Rev 6 (current):**
   - **CBR is the default** rate-control mode.
   - **`mirrorctl` becomes the single PC tool:** control, receive, record.
@@ -40,7 +40,7 @@ Revision history:
 |---|---|
 | Board | **PYNQ-Z1** (XC7Z020-1CLG400C). The Atlys and Spartan-3 boards are unused: no open toolchain, too slow, and no usable link (§10). |
 | Passthrough | **1080p60**, bit-exact, audio included. Phase 2 is a go/no-go for 1080p60 *input* on the `-1` I/O. |
-| Main capture mode | **H.264 Baseline (new Phase 6b core)** at **1080p30**, **CBR (default)** or capped VBR, **1–240 Mb/s (default 240)**, IDR every 10 frames, full range, sent as MPEG-TS over UDP from **192.168.1.254**. `mirrorctl` records it as-is (`--video copy`: the only lossy step is on the board) or re-encodes with x265 at any bitrate or quality. |
+| Main capture mode | **H.264 Baseline (new Phase 6b core)** at **1080p30**, **CBR (default)** or capped VBR, **1–240 Mb/s (default 240)**, IDR every 10 frames, full range, sent as MPEG-TS over UDP from **192.168.2.254**. `mirrorctl` records it as-is (`--video copy`: the only lossy step is on the board) or re-encodes with x265 at any bitrate or quality. |
 | Second capture mode | **JPEG-LS**, RGB 4:4:4. Lossless when the frame fits the link, otherwise near-lossless with a hard bound (every sample within ±1 or ±2), flagged per frame. |
 | Future | H.264 at **1080p60** using two slice-parallel encoder engines (Phase 11). |
 | Audio | Always lossless (24-bit LPCM) in both modes. |
@@ -373,7 +373,7 @@ encoding.
 
 ```
 # Control
-mirrorctl --board 192.168.1.254 status
+mirrorctl --board 192.168.2.254 status
 mirrorctl set rc cbr --bitrate 240M --idr 10 --range full
 mirrorctl set mode h264|jpegls
 
@@ -472,7 +472,7 @@ mirrorctl record --mode jpegls --video jpegls out/      # raw tiles as received
     EDID profile, stats);
   - PL reload over PCAP if a mode change needs a second bitstream.
 - **Networking defaults:**
-  - Fixed IPv4 **192.168.1.254/24**, no gateway, no DHCP. Values are
+  - Fixed IPv4 **192.168.2.254/24**, no gateway, no DHCP. Values are
     compiled in as defaults and can be changed over the control port, saved
     to a config file on the SD card if needed.
   - **MAC address:** a locally administered address derived from the Zynq
@@ -484,7 +484,7 @@ mirrorctl record --mode jpegls --video jpegls out/      # raw tiles as received
     IP address at the requested port (default 5004). It stops on `stop` or
     when keepalives stop arriving. This avoids flooding the LAN and needs no
     destination to be configured.
-  - It answers ARP and ICMP echo, so `ping 192.168.1.254` works.
+  - It answers ARP and ICMP echo, so `ping 192.168.2.254` works.
 - The ARM never touches pixel data. It builds headers, and the GEM DMA reads
   payloads from DDR. Audio and mode B payloads are read straight from the
   rings the PL wrote. Mode A's compressed video (≤ 30 MB/s of NAL bytes) is
@@ -645,7 +645,7 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 - Keyframes: IDR every 10 frames.
 - Colour range: full by default.
 - Transport: MPEG-TS over UDP (RTP not planned).
-- Network: fixed IP 192.168.1.254/24. Streams to the PC that requests it.
+- Network: fixed IP 192.168.2.254/24. Streams to the PC that requests it.
 - PC tool: `mirrorctl`, with `--video copy` and `--video x265` (arbitrary
   CRF or bitrate), plus FFV1 for mode B.
 - Mode A encoder (2026-12-09, after Phase 6 found hardh264 intra-only):
@@ -736,6 +736,9 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 - clk_core may route down to 63.31 MHz (2026-12-15, user): 1080p60 with no
   margin (after the s2_quant stages); 71.67 (1080p60 + 10 %) stays the aim.
   `rtl/top/bitstream.sh` passes 63.31–71.67 with a warning.
+- Board IP 192.168.2.254/24 (2026-12-15, user): 192.168.1.0/24 is another
+  network at the user's; the recording host is 192.168.2.100/24 on the
+  board's port. Compiled into pump (`sw/pump/app.h`); mirrorctl's default.
 - Passthrough TV drop-outs (2026-12-15, user): fix on master, in one
   bitstream with runtime switches (docs/phases/03-dropout-survey.md §7):
   sink HPD qualified for 99 ms before it starts the 200 ms source drop,

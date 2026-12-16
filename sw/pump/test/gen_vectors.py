@@ -9,9 +9,9 @@ import struct
 import sys
 
 BOARD_MAC = bytes.fromhex("025a31000001")
-BOARD_IP = "192.168.1.254"
+BOARD_IP = "192.168.2.254"
 PC_MAC = bytes.fromhex("00e04c680a0b")
-PC_IP = "192.168.1.10"
+PC_IP = "192.168.2.100"
 BCAST = b"\xff" * 6
 
 
@@ -77,11 +77,11 @@ def fnv1a64(b):
 
 def main():
     v = {}
-    # ARP: who-has 192.168.1.254 tell 192.168.1.10 -> reply
+    # ARP: who-has 192.168.2.254 tell 192.168.2.100 -> reply
     v["arp_req"] = eth(BCAST, PC_MAC, 0x0806, arp(1, PC_MAC, PC_IP, b"\0" * 6, BOARD_IP))
     v["arp_rep"] = eth(PC_MAC, BOARD_MAC, 0x0806, arp(2, BOARD_MAC, BOARD_IP, PC_MAC, PC_IP))
     # ARP for another host: no reply
-    v["arp_other"] = eth(BCAST, PC_MAC, 0x0806, arp(1, PC_MAC, PC_IP, b"\0" * 6, "192.168.1.1"))
+    v["arp_other"] = eth(BCAST, PC_MAC, 0x0806, arp(1, PC_MAC, PC_IP, b"\0" * 6, "192.168.2.1"))
     # our own gratuitous ARP / request for the PC (board ip_id irrelevant)
     v["arp_who_pc"] = eth(BCAST, BOARD_MAC, 0x0806, arp(1, BOARD_MAC, BOARD_IP, b"\0" * 6, PC_IP))
 
@@ -102,22 +102,22 @@ def main():
     good = ipv4(PC_IP, BOARD_IP, 1, icmp_echo(8, 2, 2, d4), 0x66)
     v["ping_badcsum"] = eth(BOARD_MAC, PC_MAC, 0x0800, good[:10] + b"\x12\x34" + good[12:])
     v["ping_otherip"] = eth(BOARD_MAC, PC_MAC, 0x0800,
-                            ipv4(PC_IP, "192.168.1.253", 1, icmp_echo(8, 2, 2, d4), 0x66))
+                            ipv4(PC_IP, "192.168.2.253", 1, icmp_echo(8, 2, 2, d4), 0x66))
     v["ping_frag"] = eth(BOARD_MAC, PC_MAC, 0x0800,
                          ipv4(PC_IP, BOARD_IP, 1, icmp_echo(8, 2, 2, d4), 0x66, flags=0x2000))
     v["ping_bcast"] = eth(BCAST, PC_MAC, 0x0800,
-                          ipv4(PC_IP, "192.168.1.255", 1, icmp_echo(8, 2, 2, d4), 0x66))
+                          ipv4(PC_IP, "192.168.2.255", 1, icmp_echo(8, 2, 2, d4), 0x66))
     bad_icmp = icmp_echo(8, 2, 2, d4)
     v["ping_badicmp"] = eth(BOARD_MAC, PC_MAC, 0x0800,
                             ipv4(PC_IP, BOARD_IP, 1, bad_icmp[:2] + b"\0\1" + bad_icmp[4:], 0x67))
     v["ipv6"] = eth(BOARD_MAC, PC_MAC, 0x86DD, b"\x60" + b"\0" * 39)
     v["tcp_syn"] = eth(BOARD_MAC, PC_MAC, 0x0800, ipv4(PC_IP, BOARD_IP, 6, b"\0" * 20, 0x77))
 
-    # control port: "start 6000\n" from 192.168.1.10:40000 -> "ok start 192.168.1.10:6000 ts"
+    # control port: "start 6000\n" from 192.168.2.100:40000 -> "ok start 192.168.2.100:6000 ts"
     v["ctl_start"] = eth(BOARD_MAC, PC_MAC, 0x0800,
                          ipv4(PC_IP, BOARD_IP, 17, udp(PC_IP, BOARD_IP, 40000, 5000, b"start 6000\n"),
                               0x88))
-    msg = b"ok start 192.168.1.10:6000 ts"
+    msg = b"ok start 192.168.2.100:6000 ts"
     v["ctl_start_rep_sw"] = eth(PC_MAC, BOARD_MAC, 0x0800,
                                 ipv4(BOARD_IP, PC_IP, 17, udp(BOARD_IP, PC_IP, 5000, 40000, msg),
                                      0x0201))

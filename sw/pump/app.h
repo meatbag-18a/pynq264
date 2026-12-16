@@ -7,7 +7,7 @@
 #include "inet.h"
 #include "mac.h"
 
-#define BOARD_IP    0xC0A801FEu   /* 192.168.1.254 */
+#define BOARD_IP    0xC0A802FEu   /* 192.168.2.254 (PLAN.md; 192.168.1.0/24 is another network at the user's) */
 #define BOARD_MASK  0xFFFFFF00u   /* /24, no gateway */
 
 extern struct net netif;

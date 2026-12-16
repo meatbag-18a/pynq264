@@ -1,5 +1,5 @@
 #!/bin/bash
-# Phase 5 F2/F3 board test, fully scripted from the PC wired to the board (192.168.1.10/24 on
+# Phase 5 F2/F3 board test, fully scripted from the PC wired to the board (192.168.2.100/24 on
 # that NIC; UDP 5004 must be open inbound, control replies to UDP 5000 come back as
 # "established"). Board in JTAG boot mode, USB on PROG/UART; no bitstream needed (the
 # synthetic audio source runs in pump, sw/pump/synth.c).
@@ -21,7 +21,7 @@
 set -u
 cd "$(dirname "$0")/.."
 OUT=${1:-build/p5board}
-BOARD=192.168.1.254
+BOARD=192.168.2.254
 mkdir -p "$OUT"
 # shellcheck disable=SC1091
 source pynq/env.sh >/dev/null 2>&1 || true

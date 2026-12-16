@@ -14,11 +14,11 @@ is added in Phase 8.
 
 | What | Value |
 |---|---|
-| Board IPv4 | 192.168.1.254/24, no gateway, no DHCP (compiled in) |
+| Board IPv4 | 192.168.2.254/24, no gateway, no DHCP (compiled in) |
 | Board MAC | QSPI flash OTP if programmed, else locally administered (see `sw/pump/mac.h`); printed on the UART |
 | Control | UDP port **5000** on the board |
 | Stream | from board UDP port 5004 to **the IP address that sent `start`**, at the port given in `start` or `set port=` (default **5004**) |
-| Also answered | ARP (requests for 192.168.1.254), ICMP echo (`ping`), UDP echo on port 7 (RFC 862) |
+| Also answered | ARP (requests for 192.168.2.254), ICMP echo (`ping`), UDP echo on port 7 (RFC 862) |
 
 Everything else is dropped and counted (`net` on the UART). No fragments are sent or accepted.
 All datagrams the board sends have DF set and fit one 1500-byte MTU frame (the Zynq-7000 GEM
@@ -275,7 +275,7 @@ other rate (fs code 0, 88.2 kHz and up) are skipped and counted (`aud_skipped`).
 $ python3 tools/pumpctl.py set ts_rate=4000000 synth_fs=48000
 ok set port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=auto synth_fs=48000 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full
 $ python3 tools/pumpctl.py run --format rtx --seconds 20 --out rec.ts
-ok start 192.168.1.10:5004 rtx
+ok start 192.168.2.100:5004 rtx
 ...
 rtx: 7520 datagrams, ...; rtx: ... retransmissions received 0, recovered 0, UNRECOVERED 0, ...
 $ ffmpeg -i rec.ts -c:a flac rec.mkv

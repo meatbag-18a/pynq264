@@ -235,7 +235,7 @@ Design choices (Phase 0 §5, B3/B4):
   S25FL-S, OTPR (0x4B), in I/O mode with the controller's previous state restored: nothing
   that writes. The device DNA that PLAN.md §6 names is a PL feature (DNA_PORT or JTAG); the
   PS can't read it without a PL design.
-- **IP:** 192.168.1.254/24 compiled in (`app.h`). ARP replies and a cache of 8 entries
+- **IP:** 192.168.2.254/24 compiled in (`app.h`). ARP replies and a cache of 8 entries
   (5 min); senders on the subnet are learned from their IP frames. Control on UDP 5000 and
   UDP echo on port 7 ([docs/protocol.md](../../docs/protocol.md)).
 
@@ -314,7 +314,7 @@ receiver that NACKs within ~0.3 s; revisit in Phase 8.
 
 #### On the board (`tools/p5_board_test.sh`)
 
-From the PC wired to the board (192.168.1.10/24 there, UDP 5004 open inbound), JTAG boot
+From the PC wired to the board (192.168.2.100/24 there, UDP 5004 open inbound), JTAG boot
 mode, no bitstream needed: `tools/p5_board_test.sh` builds and loads pump
 (`jtag/bringup.sh pump`), logs the UART, waits for the link, and records with the synthetic
 source: `ts` and `rtx` at 48 kHz (20 s each), `rtx` with 1 % of datagrams dropped on purpose
@@ -356,9 +356,9 @@ overrun errors.
 ### Networking on the board (hardware procedure)
 
 **Cable and PC.** Connect the board's RJ45 Ethernet jack straight to a PC NIC with a
-normal patch cable (the RTL8211E does auto-MDIX). The PC needs an address on 192.168.1.0/24 on
+normal patch cable (the RTL8211E does auto-MDIX). The PC needs an address on 192.168.2.0/24 on
 that NIC and nothing else on that subnet, e.g.
-`sudo ip addr add 192.168.1.10/24 dev <nic>; sudo ip link set <nic> up`. The tools
+`sudo ip addr add 192.168.2.100/24 dev <nic>; sudo ip link set <nic> up`. The tools
 (`tools/udprecv.py`, `tools/pumpctl.py`, Python stdlib only) must run on the machine (or VM)
 that owns that NIC: on this Qubes setup that means a qube the NIC is attached to, or the
 recording PC with the two tools copied over. A NAT'd VM won't receive the board's ARP or the
@@ -372,22 +372,22 @@ stream. For the throughput test raise the socket buffer limit once:
    its source, `GEM0 module id 0x00020118`-ish, `GEM0_CLK_CTRL 0x00100801`, `MDC 2257 kHz`, the
    MDIO scan (`1:0x001cc915(RTL8211E)` or similar), the delay register, and within ~3 s
    `link up: 1000 Mb/s full duplex; GEM TX clock 125000000 Hz ...`.
-2. `ping -c 20 192.168.1.254` on the PC; `arp -n` / `ip neigh` shows the board's MAC. On the
+2. `ping -c 20 192.168.2.254` on the PC; `arp -n` / `ip neigh` shows the board's MAC. On the
    UART, `net`: `ping` and `arp` counts rise, `fcs 0`.
 3. If the link comes up but ping fails, or `net` shows FCS/symbol/alignment errors or
    `ping`/`arp` counts stay 0: try the delays, each followed by a ping:
    `delay both`, `delay rx`, `delay tx`, `delay none`, `delay strap` (if a setting seems to
    have no effect, `phyreset` after it). Note which work.
-4. UDP echo (checks RX + TX checksum offload): `echo hello | nc -u -w1 192.168.1.254 7`.
+4. UDP echo (checks RX + TX checksum offload): `echo hello | nc -u -w1 192.168.2.254 7`.
 5. Throughput, UART-started: on the PC `python3 tools/udprecv.py --port 5004`, on the UART
-   `tput 192.168.1.10 5004 10`. Also `tput 192.168.1.10 5004 10 500` (500 Mb/s cap) and
+   `tput 192.168.2.100 5004 10`. Also `tput 192.168.2.100 5004 10 500` (500 Mb/s cap) and
    `csum off` + `tput ...` + `csum on`.
 6. Control port: `python3 tools/pumpctl.py status`, then `python3 tools/pumpctl.py run
    --seconds 20`; then `python3 tools/pumpctl.py start` and Ctrl-C it after a few seconds; and
    the keepalive timeout: `python3 tools/pumpctl.py send 'start'` alone, the UART should print
    `stream stopped (keepalive timeout)` about 5 s later.
 7. Optional, U-Boot's view with the new DT: `make uboot && jtag/bringup.sh spl`, stop autoboot,
-   then `setenv ipaddr 192.168.1.254; setenv serverip 192.168.1.10; ping 192.168.1.10`.
+   then `setenv ipaddr 192.168.2.254; setenv serverip 192.168.2.100; ping 192.168.2.100`.
 
 **Send back:** the UART log from the banner to `link up` (network section, MDIO scan, delay
 register), the ping summary, which delay settings work, `net` after the ping and after the

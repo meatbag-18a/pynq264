@@ -28,8 +28,8 @@ extern int fails, checks;
 
 static const uint8_t board_mac[6] = { 0x02, 0x5a, 0x31, 0x00, 0x00, 0x01 };
 static const uint8_t pc_mac[6] = { 0x00, 0xe0, 0x4c, 0x68, 0x0a, 0x0b };
-#define BOARD_IP 0xC0A801FEu
-#define PC_IP    0xC0A8010Au
+#define BOARD_IP 0xC0A802FEu
+#define PC_IP    0xC0A80264u
 
 /* captured TX frames */
 static uint8_t out[8][1600];
@@ -167,11 +167,11 @@ static void ctrl_tests(void)
 	REPLY(PC_IP, "start", "err link-down");
 	start_err = 0;
 	EQU("no start yet", 0, started);
-	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004 ts");
+	REPLY(PC_IP, "start", "ok start 192.168.2.100:5004 ts");
 	EQU("started", 1, started);
 	EQU("start ip", PC_IP, st_ip);
 	EQU("start default port", 5004, st_port);
-	REPLY(PC_IP, "start 6000", "ok start 192.168.1.10:6000 ts");
+	REPLY(PC_IP, "start 6000", "ok start 192.168.2.100:6000 ts");
 	EQU("restart port", 6000, st_port);
 	REPLY(PC_IP + 1, "keepalive", "err not-owner");
 	now += 4000;
@@ -184,7 +184,7 @@ static void ctrl_tests(void)
 	CHECK("timeout reason", strcmp(stop_why, "keepalive timeout") == 0);
 	EQU("timeouts counted", 1, ctl.n_timeouts);
 	REPLY(PC_IP, "keepalive", "err idle");
-	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004 ts");
+	REPLY(PC_IP, "start", "ok start 192.168.2.100:5004 ts");
 	now += 3000;
 	REPLY(PC_IP, "status", "ok status link=up port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=auto synth_fs=48000 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full"); /* any request from the peer counts */
 	now += 3000;
@@ -195,7 +195,7 @@ static void ctrl_tests(void)
 	REPLY(PC_IP, "help", "ok help status | set key=value ... | start [port] [ts|rtx|test] | stop | keepalive | nack first [count] ...");
 	/* timer wrap-around */
 	now = 0xFFFFF000u;
-	REPLY(PC_IP, "start", "ok start 192.168.1.10:5004 ts");
+	REPLY(PC_IP, "start", "ok start 192.168.2.100:5004 ts");
 	now += 0x2000;                                      /* 8 s later, wrapped */
 	EQU("timeout across the 32-bit wrap", 1, ctrl_poll(&ctl, now));
 
@@ -249,19 +249,19 @@ static void ctrl_tests(void)
 	      "ok set port=6000 format=rtx source=synth ts_rate=20000000 rtx_mbps=100 delay_ms=250 "
 	      "synth_fs=44100 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full");
 	REPLY(PC_IP, "nack 5", "err idle");
-	REPLY(PC_IP, "start", "ok start 192.168.1.10:6000 rtx");
+	REPLY(PC_IP, "start", "ok start 192.168.2.100:6000 rtx");
 	EQU("start uses set format", CFG_FMT_RTX, st_fmt);
-	REPLY(PC_IP, "start 7000 ts", "ok start 192.168.1.10:7000 ts");
+	REPLY(PC_IP, "start 7000 ts", "ok start 192.168.2.100:7000 ts");
 	EQU("start format arg", CFG_FMT_TS, st_fmt);
 	EQU("start port arg", 7000, st_port);
 	EQU("start args don't change the settings", 6000, ctl.cfg.port);
 	REPLY(PC_IP, "nack 5", "err not-rtx");
-	REPLY(PC_IP, "start test", "ok start 192.168.1.10:6000 test");
-	REPLY(PC_IP, "start rtx", "ok start 192.168.1.10:6000 rtx");
+	REPLY(PC_IP, "start test", "ok start 192.168.2.100:6000 test");
+	REPLY(PC_IP, "start rtx", "ok start 192.168.2.100:6000 rtx");
 	REPLY(PC_IP, "start ts 7000", "err bad-port");
 	REPLY(PC_IP, "start rtx rtx", "err bad-format");
 	REPLY(PC_IP, "start 7000 mp4", "err bad-format");
-	REPLY(PC_IP, "start 7000 rtx", "ok start 192.168.1.10:7000 rtx");
+	REPLY(PC_IP, "start 7000 rtx", "ok start 192.168.2.100:7000 rtx");
 	REPLY(PC_IP + 1, "nack 5", "err not-owner");
 	nack_calls = 0;
 	REPLY(PC_IP, "nack 5", "ok nack queued=1 expired=0");
@@ -488,13 +488,13 @@ static void clk_util_tests(void)
 
 	uint32_t ip = 0, v = 0;
 	char b[20];
-	EQU("parse_ip length", 13, parse_ip("192.168.1.254", &ip));
-	EQU("parse_ip value", 0xC0A801FEu, ip);
-	EQU("parse_ip stops at space", 12, parse_ip("192.168.1.10 5004", &ip));
+	EQU("parse_ip length", 13, parse_ip("192.168.2.254", &ip));
+	EQU("parse_ip value", 0xC0A802FEu, ip);
+	EQU("parse_ip stops at space", 13, parse_ip("192.168.2.100 5004", &ip));
 	EQU("parse_ip rejects 256", 0, parse_ip("192.168.1.256", &ip));
 	EQU("parse_ip rejects 3 parts", 0, parse_ip("192.168.1", &ip));
 	EQU("parse_ip rejects 1234", 0, parse_ip("1.2.3.1234", &ip));
-	CHECK("fmt_ip", strcmp(fmt_ip(b, 0xC0A8010Au), "192.168.1.10") == 0);
+	CHECK("fmt_ip", strcmp(fmt_ip(b, 0xC0A80264u), "192.168.2.100") == 0);
 	CHECK("fmt_ip 0", strcmp(fmt_ip(b, 0), "0.0.0.0") == 0);
 	CHECK("fmt_mac", strcmp(fmt_mac(b, board_mac), "02:5a:31:00:00:01") == 0);
 	EQU("parse_uint", 4, parse_uint("5004", &v));

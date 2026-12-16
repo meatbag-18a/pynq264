@@ -186,7 +186,7 @@ fn real_main() -> Result<i32, String> {
         Some(v) => v.parse().map_err(|_| format!("--port: bad value '{}'", v))?,
         None => 5000,
     };
-    let board = resolve(a.get("--board").unwrap_or("192.168.1.254"), ctrl_port)?;
+    let board = resolve(a.get("--board").unwrap_or("192.168.2.254"), ctrl_port)?;
     let bind: IpAddr = match a.get("--bind") {
         Some(v) => v.parse().map_err(|_| format!("--bind: '{}' is not an IP address", v))?,
         None => IpAddr::V4(Ipv4Addr::UNSPECIFIED),

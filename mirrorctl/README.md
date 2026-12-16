@@ -59,16 +59,16 @@ On the dev VM, `pynq/install.sh debs` installs the pinned Debian `rustc` and `ca
 
 ## Network setup
 
-The board is at **192.168.1.254/24**, compiled in, with no DHCP. Connect it with a direct
+The board is at **192.168.2.254/24**, compiled in, with no DHCP. Connect it with a direct
 cable to an Ethernet port on the recording PC.
 
-1. Give that port a static address in 192.168.1.0/24 (not .254), e.g. 192.168.1.10/24, with
+1. Give that port a static address in 192.168.2.0/24 (not .254), e.g. 192.168.2.100/24, with
    no gateway.
    - Linux (NetworkManager):
-     `nmcli con add type ethernet ifname enp3s0 con-name board ipv4.method manual ipv4.addresses 192.168.1.10/24`
+     `nmcli con add type ethernet ifname enp3s0 con-name board ipv4.method manual ipv4.addresses 192.168.2.100/24`
    - Windows: Settings → Network → Ethernet → IP assignment → Manual.
-2. Check the link: `ping 192.168.1.254`.
-3. Allow **inbound UDP to port 5004 from 192.168.1.254** through the PC's firewall.
+2. Check the link: `ping 192.168.2.254`.
+3. Allow **inbound UDP to port 5004 from 192.168.2.254** through the PC's firewall.
    - Control replies don't need a rule: they come back to the port the request was sent
      from, which stateful firewalls already accept.
    - The stream is a new inbound flow, so it does need the rule.
@@ -76,22 +76,22 @@ cable to an Ethernet port on the recording PC.
    - nftables (Debian; assumes an `inet filter` table with an `input` chain, as in Debian's
      default `/etc/nftables.conf`):
      ```sh
-     sudo nft add rule inet filter input ip saddr 192.168.1.254 udp dport 5004 accept
+     sudo nft add rule inet filter input ip saddr 192.168.2.254 udp dport 5004 accept
      ```
      The rule is lost at reboot. To keep it, add the same line to the `input` chain in
      `/etc/nftables.conf`.
    - ufw (Ubuntu):
      ```sh
-     sudo ufw allow proto udp from 192.168.1.254 to any port 5004
+     sudo ufw allow proto udp from 192.168.2.254 to any port 5004
      ```
    - firewalld (Fedora):
      ```sh
-     sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.1.254" port port="5004" protocol="udp" accept'
+     sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.2.254" port port="5004" protocol="udp" accept'
      sudo firewall-cmd --reload
      ```
    - Windows (an administrator PowerShell):
      ```powershell
-     New-NetFirewallRule -DisplayName "mirrorctl stream" -Direction Inbound -Protocol UDP -LocalPort 5004 -RemoteAddress 192.168.1.254 -Action Allow
+     New-NetFirewallRule -DisplayName "mirrorctl stream" -Direction Inbound -Protocol UDP -LocalPort 5004 -RemoteAddress 192.168.2.254 -Action Allow
      ```
      Windows may also ask on the first run to allow `mirrorctl.exe`. Allow it on the network
      type that the board's Ethernet port has: a direct cable is usually "Public" unless you
@@ -106,7 +106,7 @@ cable to an Ethernet port on the recording PC.
    mirrorctl prints the buffer size it actually got when it starts (Linux reports double the
    usable size).
 
-If the PC has more than one interface, `--bind 192.168.1.10` makes mirrorctl send from that
+If the PC has more than one interface, `--bind 192.168.2.100` makes mirrorctl send from that
 address. The board streams to the address that `start` came from.
 
 ## Usage
@@ -129,7 +129,7 @@ mirrorctl view                        # live view only (mpv or ffplay); close it
 mirrorctl start --format ts           # stream for another player; Ctrl-C stops it
 #   ...meanwhile, in another terminal: ffplay udp://@:5004  (or vlc udp://@:5004)
 mirrorctl stop
-mirrorctl --board 192.168.1.254 --port 5000 --stream-port 5004 --bind 192.168.1.10 status
+mirrorctl --board 192.168.2.254 --port 5000 --stream-port 5004 --bind 192.168.2.100 status
 ```
 
 `mirrorctl --help` lists every option. Option position matters for `--port`:
@@ -224,13 +224,13 @@ What `record` does:
 
 ## Troubleshooting
 
-- **`no reply from 192.168.1.254:5000`**: the board is not reachable.
-  - Check the cable, the link LEDs, the PC's address (192.168.1.x/24) and
-    `ping 192.168.1.254`.
+- **`no reply from 192.168.2.254:5000`**: the board is not reachable.
+  - Check the cable, the link LEDs, the PC's address (192.168.2.x/24) and
+    `ping 192.168.2.254`.
   - Check that pump is running (UART).
 - **`no datagram from the board within 5 s`**: the board accepted `start`, so the control
   path works, but the stream doesn't arrive. This is almost always the firewall: allow
-  inbound UDP 5004 from 192.168.1.254 (above). With several interfaces, use `--bind` with
+  inbound UDP 5004 from 192.168.2.254 (above). With several interfaces, use `--bind` with
   the board-side address.
 - **Losses in `ts` format** show as CC errors and gaps in the audio. Plain TS has no
   retransmission; use `--format rtx` (the default).

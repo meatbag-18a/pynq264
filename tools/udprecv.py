@@ -11,7 +11,7 @@ MPEG-TS formats:
        TS is written in sequence order, so the file is exactly what the board sent.
   --drop P drops that fraction of received datagrams on purpose (tests rtx on a clean link).
 
-  udprecv.py --format rtx --out rec.ts [--board 192.168.1.254] [--seconds N] [--drop 0.01]
+  udprecv.py --format rtx --out rec.ts [--board 192.168.2.254] [--seconds N] [--drop 0.01]
 
 Test stream (Phase 0):
 
@@ -468,7 +468,7 @@ def main():
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--format", choices=("test", "ts", "rtx"), default="test")
     ap.add_argument("--out", help="TS file to write (ts/rtx)")
-    ap.add_argument("--board", default="192.168.1.254", help="NACK destination (rtx)")
+    ap.add_argument("--board", default="192.168.2.254", help="NACK destination (rtx)")
     ap.add_argument("--ctrl-port", type=int, default=CTRL_PORT)
     ap.add_argument("--drop", type=float, default=0.0,
                     help="drop this fraction of received datagrams (ts/rtx)")

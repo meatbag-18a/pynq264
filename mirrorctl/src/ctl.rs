@@ -55,7 +55,7 @@ impl Ctl {
         }
         Err(format!(
             "no reply from {} to '{}' ({} tries, {} ms each): board not reachable? (check the cable, \
-             this PC's address in 192.168.1.0/24, `ping {}`)",
+             this PC's address in 192.168.2.0/24, `ping {}`)",
             self.board, text, self.retries, self.timeout.as_millis(), self.board.ip()))
     }
 

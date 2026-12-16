@@ -26,7 +26,7 @@ bitstreams over JTAG and need no boot chain
 
 **Exit criteria:**
 - reproducible build from source to SD image, with no Vivado;
-- the board boots, passes a DDR test, and answers ping at 192.168.1.254;
+- the board boots, passes a DDR test, and answers ping at 192.168.2.254;
 - ≥ 900 Mb/s UDP from the board;
 - the SERDES/MMCM spike runs at 742.5 MHz.
 
@@ -167,7 +167,7 @@ Versions are pinned in `pynq/` (see `pynq/README.md`): Debian packages in
   - [x] GEM0 enabled in `boot/dts/zynq-pynq-z1.dts` (`rgmii-id`, no
     phy-handle: U-Boot scans for the PHY), marked to be confirmed; `make
     uboot` builds.
-- [x] ARP + ICMP echo at 192.168.1.254 → `ping` from the PC.
+- [x] ARP + ICMP echo at 192.168.2.254 → `ping` from the PC.
   - [x] Code + host tests against reference packets built in Python (ARP
     reply/request, echo reply, padding, drops of bad checksums, fragments,
     other IPs, broadcast pings, other protocols); counters in `net`.

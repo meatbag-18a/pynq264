@@ -47,7 +47,7 @@ boundary.
   DDR; F3, `rtx.c`/`tss.c`; loopback with 1-2 % loss delivers 100 %).
 - [x] Synthetic audio source in pump (`synth.c`, PL ring format) for
   testing without the capture bitstream.
-- [x] Network defaults: 192.168.1.254/24; MAC = the board's factory MAC
+- [x] Network defaults: 192.168.2.254/24; MAC = the board's factory MAC
   from the QSPI OTP (found on this board: 00:18:3e:…), else a fixed
   locally administered one (PLAN.md §13, 2026-12-11). Done in Phase 0's
   `sw/pump/mac.c`.

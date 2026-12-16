@@ -173,8 +173,8 @@ static void cmd_tput(const char *a)
 		return;
 	}
 	if ((ip & BOARD_MASK) != (BOARD_IP & BOARD_MASK)) {
-		char ib[16];
-		printf("%s is not on 192.168.1.0/24 (no gateway)\n", fmt_ip(ib, ip));
+		char ib[16], nb[16];
+		printf("%s is not on %s/24 (no gateway)\n", fmt_ip(ib, ip), fmt_ip(nb, BOARD_IP & BOARD_MASK));
 		return;
 	}
 	if (!phy.link.up) {

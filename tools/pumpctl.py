@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Control client for sw/pump's UDP control port (stdlib only; docs/protocol.md).
 
-  pumpctl.py [--board 192.168.1.254] [--ctrl-port 5000] status
+  pumpctl.py [--board 192.168.2.254] [--ctrl-port 5000] status
   pumpctl.py set key=value ...        settings for the next start (port, format, source,
                                       ts_rate, rtx_mbps, delay_ms, synth_fs; mode A: mode,
                                       bitrate, rc, qp_min, qp_max, idr, range)
@@ -29,7 +29,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import udprecv  # noqa: E402
 
-BOARD = "192.168.1.254"
+BOARD = "192.168.2.254"
 CTRL_PORT = 5000
 KEEPALIVE_S = 1.0
 

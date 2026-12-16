@@ -44,7 +44,7 @@ items and update a phase's status as work lands.
   (`debs.txt`, submodules at fixed commits, `install.sh`).
 
 ## Fixed parameters (from PLAN.md)
-- Board IP `192.168.1.254/24`. Control UDP port 5000. Stream port 5004
+- Board IP `192.168.2.254/24`. Control UDP port 5000. Stream port 5004
   (default), sent only to the PC that sends `start`.
 - Mode A:
   - H.264 Baseline, 1080p30 (1080p60 later);

@@ -301,8 +301,8 @@ mod tests {
         assert!(r.answers("set ts_rate=4000000"));
         assert!(!r.answers("status"));
 
-        let r = Reply::parse(b"ok start 192.168.1.10:5004 rtx");
-        assert_eq!(r.start_info(), Some(("192.168.1.10:5004".into(), "rtx".into())));
+        let r = Reply::parse(b"ok start 192.168.2.100:5004 rtx");
+        assert_eq!(r.start_info(), Some(("192.168.2.100:5004".into(), "rtx".into())));
         let r = Reply::parse(b"ok nack queued=1 expired=0");
         assert_eq!(r.nack_info(), Some((1, 0)));
         assert!(!r.answers("keepalive"));
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn status_json() {
-        let r = Reply::parse(b"ok status build=v1-2-g0 ip=192.168.1.254 link=up speed=1000 streaming=0 aud_hz=44100 aud_lead_ms=-3 x=007 q=\"a\"");
+        let r = Reply::parse(b"ok status build=v1-2-g0 ip=192.168.2.254 link=up speed=1000 streaming=0 aud_hz=44100 aud_lead_ms=-3 x=007 q=\"a\"");
         assert_eq!(r.get_u64("aud_hz"), Some(44100));
         let j = r.to_json();
         assert!(j.starts_with("{\"ok\":true,\"verb\":\"status\""), "{}", j);
