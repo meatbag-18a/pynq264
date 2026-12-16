@@ -64,8 +64,14 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
 - **~13:30: cp32 built** (07-results "cp32"): agent fixes (nalwr issue, div3 tables, registered core reset) +
   floorplan D93f; `cp32.tgz` sha256 08717473…. cp31 finished: E7 72.33 (the bitstream), E8 69.31, SC 71.54.
   New tools: placement what-ifs `rtl/h264/eval/placement/`, pre-flight `rtl/h264/eval/floorplan/audit.py`.
-  bt38 = bt36 + run.sh fixes (ping wait, EPERM hint, record --force). Next: cp32 results; then the CAVLC K=4
+  bt38 = bt36 + run.sh fixes (ping wait, EPERM hint, record --force). cp32 was NOT run (user waits for cp33d). Then the CAVLC K=4
   agent (PLAN timing TODOs; `u_cavlc` has room in D93f); item 4 paths; maybe regions/RTL for u_cb / u_wr.
+- **~14:30: TV drop-outs happen only in mode A** (user: none with the original-nextpnr passthrough-only images).
+  Agents A (MMCM bandwidth), B (TX jitter-cleaning PLL + elastic buffer), C (last hop to OSERDES) in worktrees
+  (`docs/prompts/agent-tx-link.md`); B done: branch `worktree-agent-aae4d5b956e0d3911`, mode A netlist
+  `build/areafix/cp33b_dsp`. CAVLC K=4 agent on master (`docs/prompts/agent-cavlc-k4.md`), I-frame runs deferred
+  (user). **cp33d** = cp32 + DIAG=1 (`make_cp33d.sh`, `build/handoff/cp33d.tgz` sha256 f3a32cdc…, three placements at
+  once): the counters show on the host with `hdmi_status.py --diag --watch 2 --json` while mode A runs.
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
