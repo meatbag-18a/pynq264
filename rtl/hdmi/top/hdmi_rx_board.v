@@ -64,7 +64,13 @@ module hdmi_rx_board #(
 	parameter integer HPD_CFG_LOW = 125000000,        // low after configuration (1 s)
 	parameter integer HPD_DROP    = 25000000,         // BTN2 / sink change / replug drop (200 ms)
 	parameter integer HPD_AUTOKICK = 0,               // extra drops after configuration (0 = off)
-	parameter integer HPD_AUTOKICK_GAP = 500000000    // HPD high before each extra drop (4 s)
+	parameter integer HPD_AUTOKICK_GAP = 500000000,   // HPD high before each extra drop (4 s)
+	// drop-out fixes and diagnostics (docs/phases/03-dropout-survey.md §7): sink HPD
+	// qualification time (99 ms), the fix mode bits at configuration {txresync, txsplit,
+	// lockf, hpdq}, and the sticky diagnostics on BSCANE2 USER3 (hdmi_diag; also with DEBUG = 0)
+	parameter integer HPD_QUAL    = 12375000,
+	parameter [3:0]   FIX_MODES   = 4'b0111,
+	parameter integer DIAG        = 1
 ) (
 	input  wire       sysclk,
 	input  wire       hdmi_in_clk_p, hdmi_in_clk_n,
@@ -135,7 +141,8 @@ module hdmi_rx_board #(
 		.locked(rx_locked), .tclk_tog(tclk_tog), .dclk(sysclk), .den(drp_en), .dwe(drp_we),
 		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .drdy(drp_rdy),
 		.rst(rx_rst), .dly_ld(dly_ld), .dly_tap(dly_tap), .raw0(raw0), .raw1(raw1), .raw2(raw2));
-	reset_sync rrs (.clk(rx1), .arst(~rx_locked | ~idc_rdy), .rst(rx_rst));
+	wire        tx_rst, lk_low, resync;
+	wire [3:0]  fix_modes;          // {txresync, txsplit, lockf, hpdq}: hdmi_diag (runtime) or FIX_MODES
 
 	// RX clock supervisor: measures the raw TMDS clock, reprograms the MMCM over the DRP for
 	// its pixel-clock class (15-240 MHz), and resets it until it locks.
@@ -155,6 +162,14 @@ module hdmi_rx_board #(
 		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .den(drp_en), .dwe(drp_we), .drdy(drp_rdy),
 		.tmds_khz(rx_khz), .cls(rx_cls), .cls_valid(rx_cls_valid), .locked(rx_locked_s),
 		.reprograms(reprograms), .relocks(mmcm_relocks), .drp_error(drp_error));
+
+	// RX / TX resets (rx_rst_ctrl): with all fix modes 0 both are the old
+	// reset_sync(~LOCKED | ~idc_rdy); lockf qualifies the lock by the supervisor's cls_valid,
+	// txsplit keeps the TX serialisers out of IDELAYCTRL losses, txresync (off by default)
+	// realigns them after a filtered LOCKED glitch.
+	rx_rst_ctrl rrc (.sysclk(sysclk), .rx1(rx1), .locked_raw(rx_locked), .cls_valid(rx_cls_valid),
+		.idc_rdy(idc_rdy), .lockf(fix_modes[1]), .txsplit(fix_modes[2]), .txresync(fix_modes[3]),
+		.rx_rst(rx_rst), .tx_rst(tx_rst), .lk_low(lk_low), .resync(resync));
 
 	// ---------------- JTAG control (TCK domain -> pulses)
 	wire [575:0] status;
@@ -297,7 +312,7 @@ module hdmi_rx_board #(
 		tmds_encode #(.CHANNEL(1)) e1 (.clk(rx1), .mode(m), .d(tap_rgb[15:8]),  .c(2'b00), .terc(4'd0), .q(t1));
 		tmds_encode #(.CHANNEL(2)) e2 (.clk(rx1), .mode(m), .d(tap_rgb[23:16]), .c(2'b00), .terc(4'd0), .q(t2));
 	end endgenerate
-	hdmi_tx_phy txp (.clk_x5(rx5), .clk_x1(rx1), .rst(rx_rst), .q0(t0), .q1(t1), .q2(t2),
+	hdmi_tx_phy txp (.clk_x5(rx5), .clk_x1(rx1), .rst(tx_rst), .q0(t0), .q1(t1), .q2(t2),
 		.clk_p(hdmi_out_clk_p), .clk_n(hdmi_out_clk_n), .d_p(hdmi_out_data_p), .d_n(hdmi_out_data_n));
 
 	// ---------------- EDID + HPD (system clock domain)
@@ -317,6 +332,7 @@ module hdmi_rx_board #(
 	wire sink_hpd;
 	sync_bits sh (.clk(sysclk), .d(hdmi_out_hpd), .q(sink_hpd));
 	wire edid_hold, edid_replug;
+	wire hpdq_en = fix_modes[0];
 	`include "hpd_seq.vh"
 	assign hdmi_in_hpd = hpd_out;
 
@@ -327,13 +343,26 @@ module hdmi_rx_board #(
 	xil_iobuf_od poscl (.pad(hdmi_out_scl), .oe_low(oscl_low), .i(oscl_i));
 	xil_iobuf_od posda (.pad(hdmi_out_sda), .oe_low(osda_low), .i(osda_i));
 	generate if (EDID_PROXY) begin : ep
-		edid_proxy px (.clk(sysclk), .rst(sys_rst), .sink_hpd(sink_hpd), .rescan(edid_rescan),
+		// hpdq: the proxy sees the qualified sink HPD level (sink_q, hpd_seq.vh)
+		edid_proxy px (.clk(sysclk), .rst(sys_rst), .sink_hpd(hpdq_en ? sink_q : sink_hpd), .rescan(edid_rescan),
 			.src_hpd(hpd_out), .i2c_addr(edid_addr), .i2c_busy(edid_busy), .ext_en(edid_xen),
 			.ext_data(edid_xdata), .scl_in(oscl_i), .sda_in(osda_i), .scl_low(oscl_low), .sda_low(osda_low),
 			.hold(edid_hold), .replug(edid_replug), .changed(edid_changed), .status(edid_status));
 	end else begin : noep
 		assign {edid_xen, edid_xdata, oscl_low, osda_low, edid_hold, edid_replug, edid_changed} = 0;
 		assign edid_status = 32'd0;
+	end endgenerate
+
+	// ---------------- drop-out diagnostics and fix modes (BSCANE2 USER3; sysclk)
+	generate if (DIAG) begin : dg
+		hdmi_diag #(.MODES0(FIX_MODES), .QUAL_MS((HPD_QUAL + 62500) / 125000)) dgn (.clk(sysclk),
+			.modes(fix_modes), .sink_hpd(sink_hpd), .sink_q(sink_q), .drop_sink(hpd_sink_ev),
+			.drop_kick(hpd_kick), .drop_replug(edid_replug), .lk_low(lk_low), .resync(resync),
+			.btn0(btn_sys[0] & ~btn_sys_d[0]), .btn2(btn_sys[2] & ~btn_sys_d[2]),
+			.s_valid(s_valid), .lanes_locked(&lane_locked), .rx_rst(rx_rst), .tx_rst(tx_rst),
+			.clk_ok(l200 & idc_rdy));
+	end else begin : nodg
+		assign fix_modes = FIX_MODES;
 	end endgenerate
 
 	// ---------------- status register (576 bits, LSB first; field map in

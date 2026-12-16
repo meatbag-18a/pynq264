@@ -20,8 +20,14 @@ help), a later drop (BTN2, 200 ms) is. Reload on a running board: the first
 rise is acted on. Pass: picture up within 10 s of configuration and still up
 at the end. With HPD_AUTOKICK = 0 (the old behaviour) the cold case fails.
 
-Override parameters for the broken variant:
-    BENCH_PARAMS='{"HPD_AUTOKICK": 0}' sim/hdmi/run.py hpd_seq
+Sink HPD qualification (HPDQ = 1, the hpdq mode bit; docs/phases/03-dropout-survey.md
+§7 F1): the sink HPD change at 2500 ms starts the drop QUAL_MS (99 ms) later, and
+the second test (sink_glitches) checks that sink HPD pulses of 1 clock, 10 ms and
+98 ms do not drop the source HPD, while a 100 ms pulse and a lasting change do.
+
+Override parameters for the broken variants:
+    BENCH_PARAMS='{"HPD_AUTOKICK": 0}' sim/hdmi/run.py hpd_seq   (cold case fails)
+    BENCH_PARAMS='{"HPDQ": 0}' sim/hdmi/run.py hpd_seq           (sink_glitches fails)
 """
 import cocotb
 from cocotb.triggers import Edge, ReadOnly, Timer
@@ -44,7 +50,8 @@ async def hpd_sequencing(dut):
     ms = v(dut.p_ms)
     ak = v(dut.p_autokick)
     gap = v(dut.p_gap_ms)
-    dut._log.info("MS=%d clocks, HPD_AUTOKICK=%d, gap %d ms", ms, ak, gap)
+    q = v(dut.p_qual_ms) if v(dut.p_hpdq) else 0
+    dut._log.info("MS=%d clocks, HPD_AUTOKICK=%d, gap %d ms, sink HPD qualification %d ms", ms, ak, gap, q)
 
     def kicks(rise_ms):
         """AK extra drops after the last scheduled rise: [(fall, rise), ...]"""
@@ -58,7 +65,7 @@ async def hpd_sequencing(dut):
         0: [(1000, 1)] + kicks(1000),
         1: [(1000, 1)] + kicks(1000),
         2: [(1500, 1)] + kicks(1500),
-        3: [(1000, 1), (1500, 0), (1700, 1), (2500, 0), (2700, 1), (3500, 0), (3700, 1)] + kicks(3700),
+        3: [(1000, 1), (1500, 0), (1700, 1), (2500 + q, 0), (2700 + q, 1), (3500, 0), (3700, 1)] + kicks(3700),
     }
     end_ms = max(e[-1][0] for e in exp.values()) + 3000
     edges = {i: [] for i in range(4)}
@@ -133,3 +140,47 @@ async def hpd_sequencing(dut):
             fails.append(f"{names[i]} source model: no picture (first {first}, up at end {up})")
 
     assert not fails, "; ".join(fails)
+
+
+@cocotb.test()
+async def sink_glitches(dut):
+    """Copy 0, after the first test (its autokick done): sink HPD pulses shorter than the
+    qualification time leave the source HPD high; a 100 ms pulse and a lasting change
+    drop it for 200 ms, QUAL_MS after the (first) change."""
+    ms, qm = v(dut.p_ms), v(dut.p_qual_ms)
+    start = v(dut.cyc)
+    edges = []
+
+    async def monitor():
+        prev = v(dut.hpd) & 1
+        while True:
+            await Edge(dut.hpd)
+            await ReadOnly()
+            cur = v(dut.hpd) & 1
+            if cur != prev:
+                edges.append(((v(dut.cyc) - start) / ms, cur))
+            prev = cur
+
+    async def at(t_ms):
+        await Timer(max(0, int((start + t_ms * ms) - v(dut.cyc))) * CLK_PS, unit="ps")
+
+    cocotb.start_soon(monitor())
+    assert v(dut.hpd) & 1, "source HPD must be high before the glitches"
+    for t0, width_ms in ((100, None), (300, 10), (600, 98)):
+        await at(t0)
+        dut.sink.value = v(dut.sink) ^ 1
+        await Timer(CLK_PS if width_ms is None else width_ms * ms * CLK_PS, unit="ps")
+        dut.sink.value = v(dut.sink) ^ 1
+    await at(1000)
+    filtered = list(edges)
+    dut.sink.value = v(dut.sink) ^ 1          # a 100 ms pulse at 1000 ms
+    await Timer(100 * ms * CLK_PS, unit="ps")
+    dut.sink.value = v(dut.sink) ^ 1
+    await at(2000)
+    dut.sink.value = v(dut.sink) ^ 1          # a lasting change at 2000 ms
+    await at(3000)
+    want = [(1000 + qm, 0), (1100 + qm + 200, 1), (2000 + qm, 0), (2000 + qm + 200, 1)]
+    dut._log.info("glitch edges: %s", ", ".join(f"{t:.2f}ms:{l}" for t, l in edges))
+    assert not filtered, f"pulses of 1 clock / 10 ms / 98 ms dropped the source HPD: {filtered}"
+    ok = len(edges) == len(want) and all(abs(g[0] - w[0]) <= 0.1 and g[1] == w[1] for g, w in zip(edges, want))
+    assert ok, f"edges {edges}, expected {want}"

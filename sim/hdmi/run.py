@@ -43,6 +43,7 @@ BENCHES = {
     "repeater": ("repeater_tb", rtl("hdmi_tx_core.v", "video_timing.v", "test_pattern.v", "hdmi_packet.v",
                                     "audio_tone.v", "tmds_encode.v", "tmds_classify.v", "rx_lane_align.v",
                                     "rx_deskew.v", "rx_decode.v", "rx_mode_detect.v", "hdmi_repeater.v", "hdmi_rx_core.v", "hdmi_tx_phy.v", "xil/xil_tmds_obuf.v",
+                                    "rx_rst_ctrl.v", "reset_sync.v", "sync_bits.v",
                                     "xil/xil_oserdes10.v", "xil/xil_iserdes10.v")
                  + [HERE / "tb/repeater_tb.v", HERE / "tb/serial_line.v"] + MODELS, "test_repeater", {}),
     "edid_i2c": ("edid_i2c", rtl("edid_i2c.v"), "test_edid", {"SIM_FILTER": 1}),
@@ -73,6 +74,10 @@ BENCHES = {
     "ps7_regs": ("ps7_regs", [ROOT / "rtl/ps7/ps7_regs.v"], "test_ps7_regs", {}),
     "gp0_status": ("hdmi_gp0_status", rtl("hdmi_gp0_status.v", "sync_bits.v"), "test_gp0_status", {}),
     "hpd_seq": ("hpd_seq_tb", [HERE / "tb/hpd_seq_tb.v"], "test_hpd_seq", {}),
+    "hdmi_diag": ("hdmi_diag_tb", rtl("hdmi_diag.v", "sync_bits.v", "xil/xil_bscan.v") + [HERE / "tb/hdmi_diag_tb.v"],
+                  "test_hdmi_diag", {}),
+    "rx_rst_ctrl": ("rx_rst_ctrl_tb", rtl("rx_rst_ctrl.v", "reset_sync.v", "sync_bits.v") + [HERE / "tb/rx_rst_ctrl_tb.v"],
+                    "test_rx_rst_ctrl", {}),
 }
 
 

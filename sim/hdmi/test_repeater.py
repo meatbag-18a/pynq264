@@ -3,7 +3,11 @@ three output lanes equals the source's bit stream (data islands
 included); the clock lane carries 0000011111; before lock, after the
 input is cut and while re-locking, the output is blanking control tokens;
 it re-locks without a reset and is bit-exact again. The capture tap
-decodes the raster; no symbol errors are counted."""
+decodes the raster; no symbol errors are counted.
+
+lock_glitch: with rx_rst_ctrl's lockf (drop-out fix F2) RX MMCM LOCKED glitches of 2 ns
+and 1 us reset nothing: s_valid stays high, the clock lane never stops and the output is
+bit-exact across them; with lockf = 0 (the old reset) the same glitch blanks and re-locks."""
 import cocotb
 from cocotb.triggers import RisingEdge, ReadOnly, Timer
 
@@ -61,8 +65,15 @@ def check_bit_exact(dut, bits, src, what):
 async def repeater_bit_exact(dut):
     cocotb.start_soon(run_clocks(dut.clk_x1, dut.clk_x5))
     dut.cut.value = 0
+    dut.locked_raw.value = 1
+    dut.lockf.value = 0
+    dut.txsplit.value = 0
     dut.rst.value = 1
-    for _ in range(8):
+    # 16 clocks: the source and the receive side (rx_rst_ctrl's reset_sync, 16 clocks from
+    # configuration) leave reset together, as in the bench before rx_rst_ctrl. With the
+    # receive side starting 8 clocks after the source, lanes 0/1 lock and unlock repeatedly
+    # in this bench (WIN_LOG2 = 8 windows); noted in docs/phases/03-dropout-survey.md §8.
+    for _ in range(16):
         await RisingEdge(dut.clk_x1)
     dut.rst.value = 0
     # before lock: blanking control tokens
@@ -112,3 +123,55 @@ async def repeater_bit_exact(dut):
         await RisingEdge(dut.clk_x1)
     bits, src, rep = await sample_serial(dut, 2 * HT * VT)
     check_bit_exact(dut, bits, src, "after re-lock")
+
+
+@cocotb.test()
+async def lock_glitch(dut):
+    cocotb.start_soon(run_clocks(dut.clk_x1, dut.clk_x5))
+    dut.cut.value = 0
+    dut.locked_raw.value = 1
+    dut.lockf.value = 1
+    dut.txsplit.value = 1
+    dut.rst.value = 1
+    for _ in range(16):
+        await RisingEdge(dut.clk_x1)
+    dut.rst.value = 0
+    for i in range(60000):
+        await RisingEdge(dut.clk_x1)
+        if int(dut.s_valid.value):
+            break
+    assert int(dut.s_valid.value), "repeater never locked"
+    for _ in range(HT * VT):
+        await RisingEdge(dut.clk_x1)
+    fell = []
+
+    async def watch():
+        while True:
+            await RisingEdge(dut.clk_x1)
+            if not int(dut.s_valid.value):
+                fell.append(1)
+
+    async def glitches():
+        for ps in (2000, 1000000):
+            await Timer(HT * VT * BIT_PS * 10 // 3, unit="ps")
+            dut.locked_raw.value = 0
+            await Timer(ps, unit="ps")
+            dut.locked_raw.value = 1
+
+    w = cocotb.start_soon(watch())
+    cocotb.start_soon(glitches())
+    bits, src, rep = await sample_serial(dut, 3 * HT * VT)
+    check_bit_exact(dut, bits, src, "across LOCKED glitches (lockf)")
+    assert not fell, "s_valid fell on a filtered LOCKED glitch"
+    w.kill()
+    # the old reset: the same glitch resets the receive side and the TX serialisers
+    dut.lockf.value = 0
+    dut.txsplit.value = 0
+    await RisingEdge(dut.clk_x1)
+    dut.locked_raw.value = 0
+    await Timer(2000, unit="ps")
+    dut.locked_raw.value = 1
+    for _ in range(4):
+        await RisingEdge(dut.clk_x1)
+    await ReadOnly()
+    assert not int(dut.s_valid.value), "lockf = 0: a LOCKED glitch must reset the receiver (old behaviour)"

@@ -15,6 +15,14 @@ bitstream loaded (openFPGALoader -c digilent <file>.bit).
     sw/jtag/hdmi_status.py --edid-rescan # EDID proxy: re-read the monitor's EDID
     sw/jtag/hdmi_status.py --json        # machine-readable
 
+Drop-out diagnostics (docs/phases/03-dropout-survey.md §7; rtl/hdmi/hdmi_diag.v) on
+BSCANE2 USER3 (IR 0x22), in every hdmi_rx_board top including mode A:
+
+    sw/jtag/hdmi_status.py --diag                 # diagnostics only (also for mode A)
+    sw/jtag/hdmi_status.py --diag-clear           # clear the sticky diagnostic counters
+    sw/jtag/hdmi_status.py --modes hpdq=1,lockf=1,txsplit=1,txresync=0   # fix mode bits
+With a USER1 design, readings (and --json) include the diagnostics as diag_* fields.
+
 Phase 4 bitstream (design 4, hdmi_passthrough_top with hdmi_audio): a
 second register on BSCANE2 USER2 (IR 0x03) carries the audio status and
 reads the capture RAM (rtl/hdmi/aud_jtag.v; field map in audcap.py):
@@ -67,24 +75,92 @@ FIELDS = {
     "mmcm_reprograms": (512, 8), "mmcm_relocks": (520, 8),
     "edid_proxy": (544, 32),     # edid_proxy status (0 in bitstreams without the proxy)
 }
+# USER3 drop-out diagnostics: must match rtl/hdmi/hdmi_diag.v (field map in its header)
+W_DIAG, IR_DIAG, DIAG_MAGIC = 320, 0x22, 0xD1A6
+DIAG_FIELDS = {
+    "magic": (0, 16), "version": (16, 8), "modes": (24, 4), "modes_cfg": (28, 4),
+    "uptime_s": (32, 24), "hpd_qual_ms": (56, 8),
+    "hpd_edges": (64, 12), "hpd_min_pulse": (76, 16), "hpd_qual_changes": (92, 8),
+    "drop_sink": (100, 8), "drop_kick": (108, 8), "drop_replug": (116, 8),
+    "blanks": (124, 12), "blank_max": (136, 16), "lane_unlocks": (152, 8),
+    "lock_lows": (160, 12), "lock_low_max": (172, 16),
+    "rx_resets": (188, 8), "tx_resets": (196, 8), "clk_losses": (204, 8),
+    "btn0": (212, 6), "btn2": (218, 6),
+    "t_hpd": (224, 16), "t_blank": (240, 16), "t_lock": (256, 16), "t_drop": (272, 16),
+    "t_rx_reset": (288, 16), "resyncs": (304, 8),
+}
+MODE_BITS = {"hpdq": 0, "lockf": 1, "txsplit": 2, "txresync": 3}
+TICK_US = 16
+
+
+def diag_decode(x):
+    return {k: (x >> lsb) & ((1 << w) - 1) for k, (lsb, w) in DIAG_FIELDS.items()}
+
+
+def read_diag():
+    """USER3 read twice until two agree (counters in sysclk, captured asynchronously);
+    None if no hdmi_diag is present."""
+    a = scan(0, IR_DIAG, W_DIAG)
+    for _ in range(5):
+        b = scan(0, IR_DIAG, W_DIAG)
+        if a == b:
+            break
+        a = b
+    d = diag_decode(a)
+    return d if d["magic"] == DIAG_MAGIC else None
+
+
+def modes_text(m):
+    return " ".join(f"{k}={m >> b & 1}" for k, b in MODE_BITS.items())
+
+
+def show_diag(d):
+    def t(x):
+        return "none" if x == 0xffff else f"{x * TICK_US / 1000:.3f} ms"
+    print(f"diag:        modes {modes_text(d['modes'])} (at configuration {modes_text(d['modes_cfg'])})"
+          f"   uptime {d['uptime_s']} s   sink HPD qualification {d['hpd_qual_ms']} ms")
+    print(f"  sink HPD:  edges {d['hpd_edges']}, shortest level {t(d['hpd_min_pulse'])},"
+          f" qualified changes {d['hpd_qual_changes']}, last edge at {d['t_hpd']} s")
+    print(f"  src HPD:   drops by sink {d['drop_sink']}, BTN2/JTAG {d['drop_kick']},"
+          f" EDID replug {d['drop_replug']}, last at {d['t_drop']} s")
+    print(f"  repeater:  blanks {d['blanks']} (longest {t(d['blank_max']) if d['blank_max'] else '0'}),"
+          f" lane unlocks {d['lane_unlocks']}, last blank at {d['t_blank']} s")
+    print(f"  RX MMCM:   LOCKED lows {d['lock_lows']} (longest {t(d['lock_low_max']) if d['lock_low_max'] else '0'}),"
+          f" last at {d['t_lock']} s; RX resets {d['rx_resets']} (last at {d['t_rx_reset']} s),"
+          f" TX resets {d['tx_resets']}, TX resyncs {d['resyncs']}, msys/IDELAYCTRL losses {d['clk_losses']}")
+    print(f"  buttons:   BTN0 {d['btn0']}, BTN2 {d['btn2']}")
+
+
+def parse_modes(txt, cur):
+    m = cur
+    for item in txt.split(","):
+        k, _, val = item.partition("=")
+        k = k.strip()
+        if k not in MODE_BITS or val.strip() not in ("0", "1"):
+            sys.exit(f"--modes: expected k=0|1 with k in {', '.join(MODE_BITS)}, got {item!r}")
+        m = (m & ~(1 << MODE_BITS[k])) | (int(val) << MODE_BITS[k])
+    return m
+
+
 CLASSES = ["120-240 MHz (x5)", "60-120 MHz (x10)", "30-60 MHz (x20)", "15-30 MHz (x40)"]
 DESIGNS = {2: "Phase 2 (receive + DVI re-encode)", 3: "Phase 3 (passthrough repeater)",
            4: "Phase 4 (passthrough repeater + audio capture)"}
 
 
-def scan(ctrl=0):
-    """One 512-bit DR scan; returns the captured status as an int. `ctrl`
-    is shifted in and latched on Update-DR (bit 0 rescan, 1 clear, 2 HPD)."""
-    words = [(ctrl >> (32 * i)) & 0xffffffff for i in range(W // 32)]
-    dr = " ".join(f"32 0x{w:08x}" for w in words)
+def scan(ctrl=0, ir=0x02, w=W):
+    """One DR scan of w bits on USER1 (ir 0x02; USER3 = 0x22); returns the captured status
+    as an int. `ctrl` is shifted in and latched on Update-DR (USER1: bit 0 rescan, 1 clear,
+    2 HPD, 3 EDID re-read; USER3: hdmi_diag's ctrl)."""
+    words = [(ctrl >> (32 * i)) & 0xffffffff for i in range(w // 32)]
+    dr = " ".join(f"32 0x{x:08x}" for x in words)
     cmd = ["openocd", "-f", str(CFG), "-c", "init",
-           "-c", "irscan zynq_pl.bs 0x02", "-c", f"puts [drscan zynq_pl.bs {dr}]",
+           "-c", f"irscan zynq_pl.bs 0x{ir:02x}", "-c", f"puts [drscan zynq_pl.bs {dr}]",
            "-c", "irscan zynq_pl.bs 0x3f", "-c", "shutdown"]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     vals = None
     for line in (p.stdout + p.stderr).splitlines():
         toks = line.split()
-        if len(toks) == W // 32 and all(re.fullmatch(r"[0-9a-fA-F]{8}", t) for t in toks):
+        if len(toks) == w // 32 and all(re.fullmatch(r"[0-9a-fA-F]{8}", t) for t in toks):
             vals = [int(t, 16) for t in toks]
     if vals is None:
         sys.exit("openocd did not return a DR scan:\n" + p.stdout + p.stderr)
@@ -341,7 +417,38 @@ def main():
     ap.add_argument("--hold", action="store_true", help="stop draining the audio FIFO")
     ap.add_argument("--release", action="store_true", help="drain the audio FIFO again")
     ap.add_argument("--flush", action="store_true", help="empty the audio FIFO")
+    ap.add_argument("--diag", action="store_true", help="drop-out diagnostics only (USER3; also mode A)")
+    ap.add_argument("--diag-clear", action="store_true", help="clear the drop-out diagnostic counters")
+    ap.add_argument("--modes", metavar="K=V,...", help="fix mode bits: hpdq, lockf, txsplit, txresync")
     a = ap.parse_args()
+    if a.diag_clear or a.modes:
+        d = read_diag()
+        if d is None:
+            sys.exit("no drop-out diagnostics (USER3) in this bitstream")
+        ctrl = 1 if a.diag_clear else 0
+        if a.modes:
+            ctrl |= 2 | parse_modes(a.modes, d["modes"]) << 4
+        scan(ctrl, IR_DIAG, W_DIAG)
+        print("sent:", ", ".join(x for x in (("diag clear" if a.diag_clear else ""),
+                                            (f"modes {modes_text(ctrl >> 4)}" if a.modes else "")) if x))
+        time.sleep(0.2)
+        if not (a.diag or a.watch):
+            d = read_diag()
+            show_diag(d)
+            return
+    if a.diag:
+        while True:
+            d = read_diag()
+            if d is None:
+                sys.exit("no drop-out diagnostics (USER3) in this bitstream")
+            if a.json:
+                print(json.dumps({"time": time.time(), **{"diag_" + k: x for k, x in d.items()}}), flush=True)
+            else:
+                print(time.strftime("%H:%M:%S"))
+                show_diag(d)
+            if not a.watch:
+                return
+            time.sleep(a.watch)
     actl = ((audcap.C_CLEAR if a.aclear else 0) | (audcap.C_HOLD if a.hold else 0)
             | (audcap.C_RELEASE if a.release else 0) | (audcap.C_FLUSH if a.flush else 0))
     if a.capture:
@@ -365,13 +472,18 @@ def main():
         if f["design"] >= 4 and f["magic"] == 0x48444D49:
             au = audio_status()
             f.update({"audio_" + k: v for k, v in au.items()})
+        dg = read_diag() if f["magic"] == 0x48444D49 else None
+        if dg:
+            f.update({"diag_" + k: x for k, x in dg.items()})
         if a.json:
-            print(json.dumps({"time": time.time(), **f}))
+            print(json.dumps({"time": time.time(), **f}), flush=True)
         else:
             print(time.strftime("%H:%M:%S"))
             show(f)
             if f["design"] >= 4:
                 show_audio(au)
+            if dg:
+                show_diag(dg)
         if not a.watch:
             break
         time.sleep(a.watch)
