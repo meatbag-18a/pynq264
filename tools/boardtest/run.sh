@@ -4,18 +4,20 @@
 #   ./run.sh [--seconds S] [--bitrate R] [--frames all|half] [--qp-min N] [--pattern]
 #            (defaults: 60 s, 100M, all = 1080p60, qp_min 10 = the board's default)
 #   --pattern: show tools/pattern.png full screen on this host (the HDMI source) during the
-#   recording (mpv, feh or ffplay; this host's desktop session) and check the recorded colours
+#   recording (mpv, feh or ffplay; this host's desktop session) and check the recorded colours;
+#   --screen N: the display (0, 1, ...) that feeds the board, if this host has more than one
 # Steps: checks -> load (ps7_init, bitstream, pump) -> wait for the board on the network ->
 # status -> record mode A (H.264 + audio) -> check -> ./collect.sh
 set -uo pipefail
 cd "$(dirname "$0")"
-SECS=60; RATE=100M; FRAMES=all; QPMIN=""; PATTERN=0
+SECS=60; RATE=100M; FRAMES=all; QPMIN=""; PATTERN=0; SCREEN=""
 while [[ $# -gt 0 ]]; do case $1 in
 	--seconds) SECS=$2; shift 2 ;;
 	--bitrate) RATE=$2; shift 2 ;;
 	--frames) FRAMES=$2; shift 2 ;;
 	--qp-min) QPMIN=$2; shift 2 ;;
 	--pattern) PATTERN=1; shift ;;
+	--screen) SCREEN=$2; shift 2 ;;
 	*) echo "unknown option $1" >&2; exit 2 ;;
 esac; done
 mkdir -p out; exec > >(tee -a out/run.log) 2>&1
@@ -76,11 +78,18 @@ log "HDMI status words (before)"; ocd "init; hdmi_st 0; shutdown" | tee out/hdmi
 # --- optional colour pattern on this host's screen (the HDMI source)
 VPID=""
 if [[ $PATTERN == 1 ]]; then
-	if command -v mpv >/dev/null; then mpv --fs --no-osc --no-input-default-bindings --image-display-duration=inf tools/pattern.png >/dev/null 2>&1 & VPID=$!
-	elif command -v feh >/dev/null; then feh -F tools/pattern.png >/dev/null 2>&1 & VPID=$!
-	elif command -v ffplay >/dev/null; then ffplay -hide_banner -loglevel error -fs -loop 0 tools/pattern.png >/dev/null 2>&1 & VPID=$!
-	else log "--pattern: no mpv, feh or ffplay on this host"; fi
-	[[ -n $VPID ]] && { log "pattern shown full screen (pid $VPID)"; sleep 3; }
+	[[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] || { log "--pattern: no DISPLAY/WAYLAND_DISPLAY: run this from a terminal on the desktop that feeds the board (not over ssh, not with sudo)"; exit 1; }
+	if command -v mpv >/dev/null; then
+		mpv --fs --no-osc --no-input-default-bindings --image-display-duration=inf ${SCREEN:+--screen=$SCREEN --fs-screen=$SCREEN} tools/pattern.png > out/viewer.log 2>&1 & VPID=$!
+	elif command -v ffplay >/dev/null; then
+		ffplay -hide_banner -fs -loop 0 tools/pattern.png > out/viewer.log 2>&1 & VPID=$!
+	elif command -v feh >/dev/null; then
+		feh -F tools/pattern.png > out/viewer.log 2>&1 & VPID=$!
+	else log "--pattern: no mpv, ffplay or feh on this host (e.g. sudo apt install mpv)"; exit 1; fi
+	sleep 2
+	kill -0 $VPID 2>/dev/null || { log "--pattern: the viewer exited at once; its output:"; cat out/viewer.log; exit 1; }
+	log "pattern shown full screen (pid $VPID${SCREEN:+, screen $SCREEN}); check that the TV shows it"
+	sleep 2
 fi
 
 # --- record mode A: H.264 + audio from the PL, ${SECS} s

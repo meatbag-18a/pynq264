@@ -3,7 +3,7 @@
 #   tools/boardtest/make_bt.sh [tag] [bitstream] [pump.bin]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-TAG=${1:-bt31}; BIT=${2:-build/bit/results-cp29-E5/mode_a_top.bit}; PUMP=${3:-build/pump/pump.bin}
+TAG=${1:-bt32}; BIT=${2:-build/bit/results-cp29-E5/mode_a_top.bit}; PUMP=${3:-build/pump/pump.bin}
 P=build/handoff/$TAG
 [[ -f build/jtag/ps7_init.tcl ]] || python3 tools/ps7_init_tcl.py >/dev/null
 rm -rf "${P:?}"; mkdir -p "$P"/{bit,pump,jtag,bin,lib,tools}
