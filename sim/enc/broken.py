@@ -26,6 +26,7 @@ BUGS = {
     "NAL_SPACE": ("nalwr", "t2", "enc_nalwr: no flow control against RD_PTR"),
     "NAL_FDONE": ("nalwr", "t1", "enc_nalwr: f_done before the B responses"),
     "NAL_128": ("nalwr", "t1", "enc_nalwr: bursts cross 128-byte boundaries"),
+    "NAL_AVAIL": ("nalwr", "t1", "enc_nalwr: avail_r not decremented by the burst length"),
     "CDC_LOSE": ("cdc", None, "enc_cdc_bus: a change during a transfer is lost"),
     "SEQ_NOIDR": ("enc_stub", "t4", "enc_seq: no IDR after a dropped frame"),
     "SEQ_FN": ("enc_stub", "t2", "enc_seq: frame_num not 0 at an IDR"),
@@ -47,7 +48,8 @@ def main(names):
         if filt:
             env["COCOTB_TEST_FILTER"] = filt
         p = subprocess.run([str(ROOT / "sim/enc/run.py"), bench], env=env, capture_output=True, text=True)
-        caught = p.returncode != 0 and "FAILED: " + bench in p.stdout
+        # a failed test, or a simulation-only invariant check ($fatal) that stops the simulator
+        caught = p.returncode != 0 and ("FAILED: " + bench in p.stdout or "FATAL: " in p.stdout + p.stderr)
         print(f"{name:12s} {bench:9s} {'caught' if caught else 'NOT CAUGHT'}   ({what})", flush=True)
         if not caught:
             missed.append(name)

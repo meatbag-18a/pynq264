@@ -165,33 +165,64 @@ module enc_nalwr #(
     end
 
     // ---- AW
+    // The issue decision is taken from registers (timing: the 29-bit subtract avail =
+    // alloc_w - sent_w -> compare -> issue -> CE of the AW registers was the routed clk_core
+    // limit of cp31 E7; cf. cap_audio e5b22ed):
+    //  - avail_r = alloc_w - sent_w, updated with the same events (beat +1, issue -blen); it
+    //    fits DAT_AW + 2 bits: alloc_w - sent_w <= alloc_w - popped beats = d_level;
+    //  - cand_r / blen_r: the burst decision (big or flush, <= 8 outstanding) and its length,
+    //    taken from the state of the clock before. Valid at the next clock: issue needs
+    //    !awvalid, so no issue happened in that clock (sent_w, aw_p, aroom unchanged), and
+    //    otherwise avail only grows (beats) and the outstanding count only falls (B), so a
+    //    one-clock-old decision is a burst that the current state allows as well (flush: in
+    //    F_CLOSED no beats arrive; a flush taken just after the next open writes allocated
+    //    beats of the closed frame, which is still correct). Bursts start at most one clock
+    //    later than before.
+    localparam integer AVW = DAT_AW + 2;
     reg  [4:0]  bq [0:7];               // burst lengths (beats), AW -> W -> B
     reg  [3:0]  aw_p, w_p, b_p;
-    wire [31:3] avail = alloc_w - sent_w;
+    reg  [AVW-1:0] avail_r;
+    reg         cand_r;
+    reg  [4:0]  blen_r;
 `ifdef ENC_BUG_NAL_128
     wire [4:0]  aroom = 5'd16;              // broken variant: bursts cross 128-byte boundaries
 `else
     wire [4:0]  aroom = 5'd16 - {1'b0, sent_w[6:3]};
 `endif
-    wire        big   = avail >= {24'd0, aroom};
-    wire [4:0]  blen  = big ? aroom : avail[7:3];
-    wire        flush = fs == F_CLOSED && avail != 29'd0;
-    wire        issue = !awvalid && !clr && !stop && (aw_p - b_p) < 4'd8 && (big || flush);
+    wire        big   = avail_r >= {{(AVW-5){1'b0}}, aroom};
+    wire        flush = fs == F_CLOSED && avail_r != {AVW{1'b0}};
+    wire        issue = !awvalid && !clr && !stop && cand_r;
+`ifdef ENC_BUG_NAL_AVAIL
+    wire [4:0]  avail_dec = blen_r - 5'd1;  // broken variant: avail_r out of step with sent_w
+`else
+    wire [4:0]  avail_dec = blen_r;
+`endif
     always @(posedge clk) begin
         if (clr) begin
             awvalid <= 1'b0; sent_w <= 29'd0; aw_p <= 4'd0;
+            avail_r <= {AVW{1'b0}}; cand_r <= 1'b0;
         end else begin
+            avail_r <= avail_r + {{(AVW-1){1'b0}}, beat} - (issue ? {{(AVW-5){1'b0}}, avail_dec} : {AVW{1'b0}});
+            cand_r  <= (aw_p - b_p) < 4'd8 && (big || flush);
             if (awvalid && awready) awvalid <= 1'b0;
             if (issue) begin
                 awvalid <= 1'b1;
                 awaddr  <= {ring_base, 12'd0} + ({sent_w, 3'd0} & mask);
-                awlen   <= blen[3:0] - 4'd1;
-                bq[aw_p[2:0]] <= blen;
+                awlen   <= blen_r[3:0] - 4'd1;
+                bq[aw_p[2:0]] <= blen_r;
                 aw_p    <= aw_p + 4'd1;
-                sent_w  <= sent_w + {24'd0, blen};
+                sent_w  <= sent_w + {24'd0, blen_r};
             end
         end
+        blen_r <= big ? aroom : avail_r[4:0];
     end
+`ifdef SIM
+    always @(posedge clk)
+        if (!clr && {{(29-AVW){1'b0}}, avail_r} !== alloc_w - sent_w) begin
+            $display("%0t ps: enc_nalwr: ERROR: avail_r out of step", $time);
+            $fatal(1, "enc_nalwr: avail_r out of step");
+        end
+`endif
 
     // ---- W
     reg        w_act;
