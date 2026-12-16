@@ -47,8 +47,12 @@ nearly full device) whose control-set groups are all claimed by other sets.
    hard), **no** density-limit code, no fork diagnostics. Behaviour must be unchanged for designs that
    legalise today: show it on this repository's usual benches (`docs/perf/UPSTREAM-PRS.md`
    "Verification") and on the reproduction.
-4. **Draft PR text** added as entry 14 in `docs/perf/UPSTREAM-PRS.md` (same format as 1–13), plus the
-   conflict-matrix row against the other 13 branches.
+4. **A proper PR draft for the `region-legalise-fallback` fix** (user, 2026-12-15): the branch above is
+   the upstream-ready form of fork commit `87b44d4c`, and its PR message is written in full, ready to paste
+   (title, summary, the problem with the reproduction, root cause, the fix, what was left out of the fork
+   version and why, test/bench results, behaviour change for designs that place today). Add it as entry
+   14 in `docs/perf/UPSTREAM-PRS.md` (same format as 1–13, with the conflict-matrix row against the other
+   13 branches) and also as a standalone file next to it (e.g. `docs/perf/pr-14-heap-ctrlset-evict.md`).
 5. Do **not** push and do not open a PR: report back; the user decides about pushing.
 
 ## Rules
