@@ -48,11 +48,11 @@ encoder bitstream yet).
 | `stream.c/.h`, `tput.h` | The Phase 0 test stream (`tput`, `start test`): header buffer + DDR payload descriptor per datagram, rate cap, per-second report; test-datagram layout. |
 | `ts.c/.h` | MPEG-TS packets: CRC-32, PAT, PMT (302M stream, PMAI rate descriptor), PES header, PCR/PTS fields, packetization with stuffing, null and PCR-only packets. Pure. |
 | `s302m.c/.h` | SMPTE 302M packing of the audio FIFO's sample words (24-bit, V/U/C/F). Pure. |
-| `mux.c/.h` | The TS multiplexer: PSI/PCR scheduling, one PES per audio block, constant-rate packet clock, null padding, counters. Pure. |
+| `mux.c/.h` | The TS multiplexer: PSI/PCR scheduling, one PES per audio block, silence PES while the source has no audio (mode A), constant-rate packet clock, null padding, counters. Pure. |
 | `rtx.c/.h` | rtx header, window (sequence → DDR slot), NACK range queue, re-send rate limit. Pure. |
 | `tss.c/.h` | Stream engine: mux → DDR slots → send (prefix + slot), re-sends; hardware behind callbacks. Pure. |
-| `synth.c/.h` | Synthetic audio source writing the PL's ring format and index (gen_pcm_test.py's PCM). Pure. |
-| `capture.c/.h` | Audio source backends: PL capture engine (`capture_regs.h`, F1) or synthetic; cache invalidation, release, PL PTS clock tracking. Host-built with `PUMP_HOST` (synthetic only). |
+| `synth.c/.h` | Synthetic audio source writing the PL's ring format and index (gen_pcm_test.py's PCM); mute windows for tests; the channel-status/word helpers the silence uses. Pure. |
+| `capture.c/.h` | Audio source backends: PL capture engine (`capture_regs.h`, F1) or synthetic; cache invalidation, release, PL PTS clock tracking (PTS register + blocks). Host-built with `PUMP_HOST` (synthetic only). |
 | `capture_regs.h` | PL capture engine register map (owned by F1, docs/capture-interface.md). |
 | `tsnet.c/.h` | The MPEG-TS stream on GEM0: slots in DDR, GEM descriptors, control-port glue, status; mode A start-up. |
 | `h264hdr.c/.h` | SPS/PPS (VUI: range, BT.709, chroma location) and AUD, byte-identical to `sim/hardh264/h264hdr.py`. Pure. |
@@ -63,8 +63,8 @@ encoder bitstream yet).
 | `libc.c` | `memcpy`/`memset`/`memcmp` for code GCC generates (target only). |
 | `test/host_test.c`, `test/net_test.c`, `test/gen_vectors.py` | `make pump-test`: the pure files above on the host, packets compared byte for byte with replies built independently in Python. |
 | `test/ts_test.c`, `test/ts_model.py` | TS/PES/PCR/302M bytes vs an independent Python model (itself checked against ffmpeg's s302m encoder), mux, rtx, synthetic source. |
-| `test/pumphost.c` | The stream side built for the host: `file` (TS to a file, simulated clock) and `udp` (control port + stream over sockets, injected loss). |
-| `test/check_ts.py` | TS checker from the specs: structure, CC, PSI CRC, PCR interval and constant rate, PTS − PCR, 302M decode vs the synthetic PCM, ffprobe/ffmpeg decode; mode A: AUD, SPS/PPS before IDRs, RAI on IDRs only, PTS order, AU complete before its PTS, the decode vs per-frame MD5s. |
+| `test/pumphost.c` | The stream side built for the host: `file` (TS to a file, simulated clock) and `udp` (control port + stream over sockets, injected loss); `--mute`/`--silence` for the no-audio cases. |
+| `test/check_ts.py` | TS checker from the specs: structure, CC, PSI CRC, PCR interval and constant rate, PTS − PCR, 302M decode vs the synthetic PCM, silence PES (`--mute`), ffprobe/ffmpeg decode; mode A: AUD, SPS/PPS before IDRs, RAI on IDRs only, PTS order, AU complete before its PTS, the decode vs per-frame MD5s. |
 | `test/video_test.c` | Mode A: SPS/PPS/AUD and the video PMT/PES/TS packets vs the Python models, VBR null dropping, the rate control on a synthetic encoder, venc on a scripted HAL. |
 | `test/rc_trace.py`, `test/data/` | The 1080p bit-count trace of the Verilator core for `pumphost --trace` (`rc_trace_1080p.txt`), a 40-frame 320×180 NAL stream of the core with the MD5s of its reconstruction (`core_320x192_q32.*`). |
 | `test/loopback.sh` | pumphost + `tools/pumpctl.py` over UDP loopback: rtx with 1-2 % loss must deliver 100 %; ts with loss decodes with gaps. |
@@ -251,14 +251,21 @@ stream; `tsnet.c` runs it from the main loop:
   docs/capture-interface.md (start: reset, ring base/size, enable; per block: index head,
   invalidate the block's lines, read, `RD_PTR += 8 × length`, pop). It is only selected on
   request, and only after checking that the PL is configured and the level shifters are on,
-  because GP0 accesses to a design without the engine hang the CPU. The PL has no "current
-  PTS" register, so the 90 kHz capture clock for the PL source is the ARM timer plus an
-  offset locked to the blocks' PTS (each block is seen just after its last sample: the
-  offset follows the largest lower bound, leaking 1 tick/s for crystal drift); the stream
-  starts once the first block has set it (or after 200 ms without audio).
+  because GP0 accesses to a design without the engine hang the CPU. The 90 kHz capture
+  clock for the PL source is the ARM timer plus an offset locked to the PL's PTS clock by
+  lower bounds: the engine's current-PTS register (`CAP_PTS_LO/HI`, read at the start and
+  every 20 ms, so the clock is right also without audio) and each block's end (it is seen
+  just after its last sample); the offset follows the largest bound, leaking 1 tick/s for
+  crystal drift. The stream starts once the clock is set (at once with the PTS register;
+  a design whose register reads 0 waits for the first block, or 200 ms without audio).
 - **Mux** (`mux.c`): PAT/PMT every 100 ms, one PES per block with the PL PTS, SMPTE 302M
   packing (`s302m.c`), PCR ≤ ~30 ms apart, null packets to the constant `ts_rate`; PCR =
   packet time − `delay_ms` on the capture clock.
+- **Silence** (`mux.c`, mode A): when the source has no audio for 100 ms (an HDMI source
+  showing a still image sends none), the mux makes 302M PES of digital silence on the
+  audio cadence, PTS continuing the last audio PES; when real audio comes back the gap up
+  to its PTS is filled with silence first, so the audio track is continuous (docs/protocol.md
+  "Silence"). `pumphost --mute A-B` makes the synthetic source go quiet to test it.
 - **Zero-copy:** the CPU builds each datagram's 7 TS packets into a DDR slot (0x06000000,
   49152 × 1344 B), cleans it, and queues two GEM descriptors: the slot's own header buffer
   (Eth + IPv4 + UDP [+ 16-byte rtx header]) and the slot. For **audio the CPU does write the

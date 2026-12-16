@@ -2339,6 +2339,51 @@ workaround: Kodi "Use limited colour range (16-235)".
 Also seen: the source sends no HDMI audio while a still image is shown; the TS then has no audio PES and
 the MKV an empty audio track (a later item: silence from the pump instead).
 
+### Audio: silence while the source sends none (pump, host, 2026-12-15)
+
+The board case above (bt31/bt34: a still image, no HDMI audio, `cap_blocks=0`, the TS without
+audio PES, the MKV with an empty FLAC track) now gets an audio track from pump (user: "have
+the pump send silence"). Design (`sw/pump/mux.c`, docs/protocol.md "Silence"):
+- **In the mux**, not the capture backend: the mux knows the packet clock (PCR), the end of
+  the last audio PES and the PMT rate, and real blocks always win. Mode A only
+  (`mux_set_silence` in `tsnet.c`); audio-only and `source=synth` unchanged.
+- No real block for 100 ms (at most half of `delay_ms`) after the end of the last audio PES:
+  302M PES of zeros, 192 samples each, PTS continuing it sample-exactly; V = U = 0, C = a
+  consumer channel status block for the rate, F on each PES's first sample; rate = the PMT's
+  (last real rate, else 48 kHz). PTS − PCR ≈ `delay_ms` − 104 ms (395 ms at `auto`).
+- Audio back: the gap to the real block's PTS is filled with silence (whole samples), then
+  the block goes out unchanged (another rate: a new PMT version first, as before). A real
+  block is seen ~4 ms after its last sample, far inside the 100 ms, so silence never
+  overtakes real audio; `aud_silence_jumps` counts it if it did (overlap > 2 ticks, or a gap
+  > 1 s, which is not filled). Status: `aud_silence_blocks`, `aud_silence_jumps`.
+- **Capture clock:** without audio the PL clock lock had nothing to follow (bt31:
+  `cap_clock=0`, `v_lead_ms=1404` with `delay_ms_used=500`: PCR on the bare ARM timer). It now
+  also reads the capture engine's `CAP_PTS_LO/HI` at the start and every 20 ms (a lower
+  bound, like the blocks), so the silence, the PCR and the video PTS are on the PL clock
+  from the first packet. Target-only code, built, not run on the board yet.
+
+Host results (`make pump-test`, all pass; pumphost mode A 320×180, synthetic source muted
+with the new `pumphost --mute`, checked by `check_ts.py --mute --ffmpeg --video`):
+
+| case | before (no silence) | after |
+|---|---|---|
+| no audio at all, 5 s (`sc`) | 0 PES, ffmpeg "Cannot determine format of input 0:1", FAIL | 1224 silence PES, 4.896 s, ffmpeg decode bit-exact, PASS |
+| muted 1–2 s (`sa`) | — | 250 silence PES (48000 samples, exactly the window), real 191808 samples bit-exact, `--strict-end`, PASS |
+| 44.1 kHz, muted 0–1.5 s and 3 s–end, across the 33-bit wrap (`sb`) | — | 2 runs, 780 PES, real bit-exact, PASS |
+| audio-only 32 kHz, `--delay 40` (grace 20 ms), muted 1–2 s (`sd`) | — | PTS − PCR min 12.9 ms, PASS |
+
+Broken variants in `make pump-test`: the no-audio case with `--silence off` must fail
+(it does: "only 0.000 s of audio"), and `sa` checked against a wrong window must fail
+("outside the mute windows"). `host_test` (`ts_test.c` silence tests): silence from t0 at
+48 kHz, the gap fill before a 44.1 kHz source (PMT change once), silence at 44.1 kHz after
+it stops, an overlapping block counted and still sent, off = no silence.
+mirrorctl (fakeboard.py streaming the pumphost files, `mirrorctl record`, rtx): no audio
+(`sc`): MKV written, FLAC 48 kHz 235008 samples sample-exact to the TS; muted 1–2 s (`sa`):
+sample-exact from the first IDR; without silence (`sx`): ffmpeg fails, no MKV (the board's
+symptom). `check_video.py` reports the H.264 of pumphost's looped test stream as not
+bit-exact also for the unchanged `va.ts` (with audio): a property of that test stream or the
+checker, not of the silence; not looked into.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

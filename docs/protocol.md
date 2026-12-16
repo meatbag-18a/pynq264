@@ -100,6 +100,7 @@ Clients must ignore unknown keys; more will be added.
 | `aud_blocks`, `aud_samples`, `aud_hz` | audio blocks/samples muxed, current rate |
 | `aud_late`, `aud_lead_ms` | blocks whose PTS was already behind the PCR (should be 0); smallest PTS − PCR |
 | `aud_skipped`, `aud_disc`, `aud_seq_gaps` | blocks skipped (fs not 32/44.1/48 kHz), discontinuity flags, block sequence gaps |
+| `aud_silence_blocks`, `aud_silence_jumps` | mode A: silence PES the board made while the source sent no audio (192 samples each, gap fills shorter; not in `aud_blocks`); real audio after silence that did not continue it (overlap > 2 ticks or a gap > 1 s; should be 0) |
 | `pcrs`, `behind_ms` | PCRs sent; largest scheduling lag of the sender |
 | `tx_fail` | datagrams not queued (GEM ring) |
 | `rtx_window` | datagrams that can currently be re-sent |
@@ -233,6 +234,18 @@ the sample that carries the IEC 60958 block start (B); V = the source's V, or 1 
 decoder flagged a parity or ECC error; U and C as received. Byte-identical to ffmpeg's s302m
 encoder for the same samples (`ts_model.py --ffmpeg-check`); ffmpeg's decoder ignores
 V/U/C/F.
+
+**Silence (mode A):** an HDMI source sends no audio while it has nothing to play (e.g. a
+still image), so the board makes the audio itself then: when no audio block has arrived for
+100 ms (at most half of `delay_ms`) after the end of the last audio PES, it sends 302M PES of
+digital silence on the normal cadence (192 samples, PTS continuing the last PES
+sample-exactly on the PL's PTS clock; all samples 0, V = U = 0, C = a consumer channel
+status block with the rate, F on each PES's first sample), at the current PMT rate (the last
+real rate, else 48 kHz). When audio arrives again, the gap between the silence and the first
+real block's PTS is filled with silence (whole samples), then the real blocks follow
+unchanged; a different rate makes a new PMT version first, as any rate change. So the
+audio track is continuous from the stream's start, PTS increasing, without discontinuity
+flags. Audio-only streams send no silence.
 
 **PCR** (base, extension 0) on PID 0x0101 in both modes (decision, Phase 7: one rule for
 audio-only and mode A, the PCR spacing does not depend on the video's packet bursts, and

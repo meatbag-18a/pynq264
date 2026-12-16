@@ -214,9 +214,9 @@ pixels, so a full ring is not a watchdog abort.
 - `sw/pump/venc.c`: index → rate control (`rc.c`) → NEXT; access units to the mux with
   SPS/PPS before IDRs; error entries skipped and released in order.
 - The mux clock in mode A must be the PL's 90 kHz counter: pump requires `source=pl` (the
-  audio capture engine locks the ARM timer to it). Open for the PL task: with no audio at
-  all the lock has nothing to follow; pump should then lock to PTS_LO/HI here (or the
-  capture engine's PTS registers) instead.
+  audio capture engine locks the ARM timer to it). Without audio the lock follows the
+  capture engine's PTS register (`CAP_PTS_LO/HI`, the same counter, read every 20 ms;
+  `sw/pump/capture.c`), and the mux sends silence (docs/protocol.md "Silence").
 
 ## Changes against the first draft (interface version 1)
 - VERSION = 2 (`ENC_IF_VERSION`).
@@ -240,5 +240,5 @@ pixels, so a full ring is not a watchdog abort.
 ## Not verified
 - Nothing here has run on the board. In particular the PS7's S_AXI_HP2 / HP3 on a fabric
   clock (71.67 MHz, not an FCLK), four HP ports active at once, and IRQF2P[1] are untested.
-- Open for pump: with no audio at all the PTS clock lock should follow PTS_LO / PTS_HI here
-  (see "PS side").
+- The PTS clock lock on the capture engine's PTS register (no audio at all; see "PS side")
+  is host-built only: not run on the board yet.
