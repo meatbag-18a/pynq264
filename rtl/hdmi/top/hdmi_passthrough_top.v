@@ -1,7 +1,9 @@
 // Phase 3/4 bitstream: bit-exact repeater + capture tap (15-240 MHz pixel clock),
 // with the Phase 4 audio capture (hdmi_audio, JTAG USER2) on the tap, and the
 // EDID proxy (monitor EDID on HDMI OUT -> filtered -> HDMI IN).
-module hdmi_passthrough_top (
+module hdmi_passthrough_top #(
+	parameter MMCM_BW = "OPTIMIZED"   // RX/TX MMCM BANDWIDTH (hdmi_rx_board)
+) (
 	input wire sysclk, input wire hdmi_in_clk_p, hdmi_in_clk_n, input wire [2:0] hdmi_in_data_p, hdmi_in_data_n,
 	output wire hdmi_in_hpd, inout wire hdmi_in_scl, inout wire hdmi_in_sda, input wire hdmi_out_hpd,
 	inout wire hdmi_out_scl, hdmi_out_sda,
@@ -11,7 +13,7 @@ module hdmi_passthrough_top (
 	// HPD_AUTOKICK (default 0, off): set to 1 for one automatic 200 ms source-HPD drop
 	// 4 s after the source HPD first goes high. Cold power-up fix candidate, unused
 	// while the cold-start issue does not reproduce (docs/todo-results.md "H").
-	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1)) b (.*,
+	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .MMCM_BW(MMCM_BW)) b (.*,
 		.clk_core(), .clk_core_locked(), .vid_clk(), .vid_rst(), .vid_tap(), .vid_mode(),
 		// CAPTURE = 2 ports and the AVI fields: not used here
 		.cap_clk(1'b0), .cap_valid(), .cap_data(), .cap_ready(1'b0), .pts_gray(), .gp0_st(),

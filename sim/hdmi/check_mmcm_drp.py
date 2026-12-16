@@ -3,10 +3,12 @@
 bits nextpnr wrote into a bitstream for the same class: counters (high/low/edge/no_count/
 phase/delay) of CLKOUT0, CLKOUT1, CLKFBOUT and DIVCLK, the lock table and the loop filter.
 
-    sim/hdmi/check_mmcm_drp.py build/hdmi/hdmi_rx_top/top.fasm A [more.fasm B ...]
+    sim/hdmi/check_mmcm_drp.py build/hdmi/hdmi_rx_top/top.fasm A [more.fasm B:LOW ...]
 
-The FASM of a design whose RX MMCM starts in that class (hdmi_rx_board: P720=0 -> A,
-P720=1 -> B). Exit status non-zero on any difference.
+The FASM of a design whose RX MMCM starts in that class (hdmi_rx_board: INIT_CLASS 0 -> A;
+mmcm_probe_top: A-D), optionally :BANDWIDTH (OPTIMIZED by default; the design's MMCM_BW):
+the loop filter is checked against that bandwidth's table. Exit status non-zero on any
+difference.
 """
 import re
 import sys
@@ -27,6 +29,8 @@ def mmcms(fasm):
 
 
 def check(fasm, cls):
+    cls, _, bw = cls.partition(":")
+    bw = bw or "OPTIMIZED"
     name, rng, mult, d0, d1 = next(c for c in g.MMCM_CLASSES if c[0] == cls)
     want = {"CLKFBOUT": mult, "CLKOUT0": d0, "CLKOUT1": d1, "DIVCLK": 1}
     for tile, f in mmcms(fasm).items():
@@ -48,9 +52,9 @@ def check(fasm, cls):
                 got, exp = got[2:], exp[2:]
             if got != exp:
                 bad.append(f"{out}: bitstream {got} table {exp}")
-        if f.get("TABLE") != g.MMCM_FILT[mult]:
-            bad.append(f"TABLE {f.get('TABLE'):010b} vs {g.MMCM_FILT[mult]:010b}")
-        print(f"{fasm}: class {cls} MMCM {tile}: " + ("matches" if not bad else "; ".join(bad)))
+        if f.get("TABLE") != g.MMCM_FILT_BW[bw][mult]:
+            bad.append(f"TABLE {f.get('TABLE'):010b} vs {g.MMCM_FILT_BW[bw][mult]:010b}")
+        print(f"{fasm}: class {cls} {bw} MMCM {tile}: " + ("matches" if not bad else "; ".join(bad)))
         return not bad
     print(f"{fasm}: no MMCM with CLKFBOUT_MULT {mult} found")
     return False
