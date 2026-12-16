@@ -36,8 +36,8 @@
  *     1080p content of the Phase 6b corpus) fits in the room left in the buffer after the
  *     frames in flight. The model cannot see a cut from easy to hard content coming; this
  *     keeps the frames coded at the easy content's QP in time. At 240 Mb/s it never binds;
- *     at 20 Mb/s with the 400 ms buffer it holds easy content at QP >= ~23 (delay_ms=900,
- *     an 800 ms buffer: QP >= ~11). It applies to IDRs as to P frames (a cut is as likely
+ *     at 20 Mb/s with the 400 ms buffer it holds easy content at QP >= ~23 (computed for
+ *     delay_ms=900, an 800 ms buffer: QP >= ~11). It applies to IDRs as to P frames (a cut is as likely
  *     on an IDR, and an exemption would put IDRs below their P frames: pumping the other
  *     way). It depends on the fill only, so it moves slowly, except right after a cut: an
  *     IDR of hard content coded at the easy content's QP fills much of the buffer, and the

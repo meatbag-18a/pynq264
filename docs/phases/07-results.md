@@ -2222,9 +2222,109 @@ received no frames: the host's firewall.)
   (183 KB, 2.2× the per-frame budget) is followed one period later by an IDR at **QP 51**, then P frames
   decay 47 → 23 by RC_QP_STEP; 8 IDRs at QP 51 in the minute, QP floor 23 (the scene-cut guard at 20 Mb/s)
   while ~45 % of the TS was null padding. The rate control's guard, frame cap and buffer-room loops
-  override the step limit (`rc.c` `rc_next_qp`). Fix in progress (agent).
+  override the step limit (`rc.c` `rc_next_qp`). Fixed: "Rate control: IDR pumping fix" below.
 - Next package bt30: `frames=all` (encoder `FE_CFG[1]`: every frame of the 60 fps source, 1080p60) at
   100 Mb/s; openFPGALoader bundled.
+
+### Rate control: IDR pumping fix (host, 2026-12-15)
+
+**Cause** (evidence: `build/popping/replay.c` feeds the recording's slice QPs and sizes through
+`rc.c` and reproduces 1781 of the 1791 recorded QPs, with each decision's stages printed). The IDR
+was predicted as P intercept (log2 bits at QP 0) + IDR/P offset − IDR slope × QP. On the still
+desktop, the P frame after an IDR is nearly free and the next one is not; coded at QP 25 then 23,
+that read as a slope of 1.6 log2/QP and put the P slope at its limit (112/256) in one frame, while
+the IDR slope sat at its floor (32/256) after the 51 ↔ 23 swings. At QP 23 that misjudged the IDR
+by (112 − 32) × 23 / 256 = 7.2 log2, ×150: at 50.196 s the model predicted 56.7 Mbit at QP 27 for an
+IDR that came out 1.5 Mbit at QP 23. The frame-cap loop (4× budget), which overrode the step limit,
+raised the IDR to QP 51. The buffer was nearly empty (0.15 of 8 Mbit) and the scene-cut guard held
+the QP only at 23–27, so neither of those caused it. The P frames after that IDR came down 4 QP a
+frame and refitted the P slope back to ~33, so the next IDR was predicted right and got QP 23. Then
+the P slope went back to its limit: the same thing every two IDR periods. Reproduced in `pumphost`
+with a "desktop" clip made from two IDR periods of the recording (`test/rc_trace_desktop.py`,
+added to `rc_trace_1080p.txt`): IDRs alternated between QP 23 and 47.
+
+Two more defects turned up in the closed loop (`venc.c`). `venc_poll` decided a QP for every frame
+reported, and a decision that was replaced before its frame started stayed in the in-flight list.
+The frame just reported (an IDR, say) then counted twice in the next projection, and the P frame
+after it was raised by up to +5. At 240 Mb/s 60 fps VBR the 16-entry queue of frames waiting for
+the mux filled up, so reports reached the rate control late and its QPs landed on later frames
+than intended.
+
+**Change** (`sw/pump/rc.c`, `rc.h` design comment rewritten, `venc.c`):
+- An IDR is predicted as the P prediction at the same QP × the IDR/P ratio, with one slope for
+  both. A wrong slope then errs only over the few QPs between the frames, not back to QP 0.
+- The observed slope is clamped to [1/8, 7/16] before averaging, so one content change moves
+  the slope by at most a quarter of that range.
+- The IDR/P ratio is updated at the first P frame after an IDR. It takes the smaller of two
+  ratios: the IDR against the P model before it (right unless the IDR fell on a scene cut) and
+  the IDR against that first P frame (right at a cut). An IDR predicted too large gets a raised QP,
+  which is the pumping. One predicted too small only costs the P frames after it a little.
+- The frame cap raises the QP only within RC_QP_STEP. It shapes the rate and does not affect
+  timing, since a frame over it still arrives in time. The scene-cut guard and the buffer-room
+  check stay as timing overrides of the step limit; in the simulations they act only in the
+  first 1–2 frames after a cut (or the start), where a hard-content IDR coded at the easy
+  content's QP has filled much of the buffer.
+- The guard still applies to IDRs. A cut is as likely to land on an IDR, and exempting IDRs
+  would code them below their P frames, which is pumping the other way. It still holds easy
+  content at QP ≥ ~23 at 20 Mb/s with the 400 ms buffer; a lower floor needs a larger `delay_ms`
+  (computed for 900 ms: QP ≥ ~11).
+- The CBR fill target is now 1/2 of the buffer (was 1/4). Compared with 1/4, with the other
+  changes in place: the same mean QP, lower peak QPs (mixed scenario, CBR, max QP 42/51/46/32/45
+  → 39/46/36/25/38 at 20M30/20M60/50M30/100M30/100M60) and fewer frames at QP ≥ 45 (20M60: 16 →
+  10). The cost is less room, so the guard binds more often (604 → 1895 frames raised, mixed CBR
+  runs). VBR keeps 3/4.
+- `venc_poll` makes one decision per poll, after all reported frames. Only the frame being
+  encoded is in flight (`rc_keep_inflight` / `rc_flush_inflight`), and the step limit is measured
+  from the frame the next one follows (`rc_prev_qp`). `VENC_Q` 16 → 128, enough for the frames in
+  a 2 s delay at 60 fps.
+
+**Tests.** `pumphost --check-qp-jumps N` fails on any QP step larger than N between consecutive
+coded frames (this covers an IDR against the P frames on both sides). It skips the first IDR
+period (at least 10 frames) after the start and after each scene cut of the scenario. It also
+prints max |dQP|, the IDR − previous-P |dQP| (max and mean) and the number of frames at QP ≥ 45.
+`sw/pump/test/rc_matrix.sh` (in `make pump-test`) runs desktop:45 and the mixed scenario at
+20/50/100/240 Mb/s, 30 and 60 fps (frames=all, 1500-tick period), CBR and VBR: 32 runs, each with
+`--check-cbr` (3 % CBR, 6 % VBR: per-segment rate, no late AU, no overflow, no input drops) and
+`--check-qp-jumps 4`. All 32 pass. Before the change 22 of 32 failed: the 4 desktop runs at 20 Mb/s, the 2 at
+50 Mb/s 60 fps and all 16 mixed runs (the mixed 100M30 VBR run also failed `--check-cbr`). The 6 existing rcsim runs also get `--check-qp-jumps 4` and pass. `make pump-test`:
+host_test 478 checks with 0 failures, all rcsim checks PASS, loopback PASS. `make pump` builds.
+Expectations changed on purpose:
+- cap test: the IDR of 12×P content now sits at P + 4, 4.55× the budget (was ≤ 4.2×);
+- venc test: one QP write per poll (2, was 5 with 4 entries in one poll).
+
+Before and after, the same trace and `pumphost` (before = the sources at 567b010), 45 s,
+`--check-qp-jumps 4`. Columns: max |dQP| (normal operation, with the first IDR period after
+start/cuts in brackets), the IDR − previous P |dQP| (max, mean), frames at QP ≥ 45, video rate in
+% of `bitrate` over the whole run (padded segments included). No late AUs and no overflow in any
+run, before or after.
+
+| run | QP min/mean/max | max \|dQP\| | IDR−P max / mean | QP ≥ 45 | rate % | check |
+|---|---|---|---|---|---|---|
+| desktop 20M 30 CBR, before | 23 / 27.1 / 47 | 24 (4) | 24 / +11.5 | 63 | 32.5 | FAIL |
+| desktop 20M 30 CBR, after | 23 / 23.3 / 27 | 2 (4) | 0 / +0.0 | 0 | 46.0 | PASS |
+| desktop 20M 60 CBR, before | 23 / 28.9 / 51 | 28 (4) | 28 / +13.9 | 266 | 59.2 | FAIL |
+| desktop 20M 60 CBR, after | 23 / 24.5 / 27 | 3 (3) | 3 / +1.5 | 0 | 82.5 | PASS |
+| desktop 100M 30 CBR, before | 10 / 10.0 / 18 | 0 (4) | 0 / +0.0 | 0 | 22.8 | PASS |
+| desktop 100M 30 CBR, after | 10 / 10.0 / 17 | 0 (4) | 0 / +0.0 | 0 | 22.8 | PASS |
+| desktop 100M 60 CBR, before | 10 / 10.0 / 18 | 0 (4) | 0 / +0.0 | 0 | 45.7 | PASS |
+| desktop 100M 60 CBR, after | 10 / 10.1 / 17 | 1 (4) | 1 / +0.5 | 0 | 45.0 | PASS |
+| mix 20M 30 CBR, before | 23 / 32.1 / 51 | 25 (17) | 25 / +5.2 | 21 | 86.5 | FAIL |
+| mix 20M 30 CBR, after | 23 / 31.4 / 39 | 4 (11) | 4 / +0.8 | 0 | 89.1 | PASS |
+| mix 20M 60 CBR, before | 23 / 36.6 / 51 | 23 (19) | 23 / +5.2 | 121 | 91.6 | FAIL |
+| mix 20M 60 CBR, after | 23 / 36.1 / 46 | 4 (7) | 4 / +0.7 | 10 | 92.1 | PASS |
+| mix 100M 30 CBR, before | 10 / 19.1 / 51 | 31 (4) | 31 / +1.8 | 3 | 81.1 | FAIL |
+| mix 100M 30 CBR, after | 10 / 18.9 / 25 | 4 (4) | 4 / +0.9 | 0 | 82.6 | PASS |
+| mix 100M 60 CBR, before | 10 / 23.8 / 51 | 24 (11) | 24 / +3.5 | 12 | 85.6 | FAIL |
+| mix 100M 60 CBR, after | 10 / 23.4 / 38 | 4 (4) | 4 / +0.9 | 0 | 86.3 | PASS |
+
+The desktop clip at 100 Mb/s sits at `qp_min` (10) both before and after: the bang-bang needs
+the guard's QP 23 floor at 20 Mb/s. On the mixed scenario, an intermediate version without the first-P update still raised IDRs
+by 8–10 QP after the static → old_town cut. The IDR/P ratio learnt on still content (~48×) sat
+at its 64× limit and was unlearnt by only 1/4 per IDR (replay at 15.33 s: ratio 1536/256 log2,
+room check → QP 41 against P frames at 31). The largest IDR (× budget) is the same before and after in 31 of the 32 runs, because it is
+always a scene-cut IDR or easy content. The exception is desktop 20M 60 CBR: 4.40 → 4.56×. With the recorded history fed open loop (the QPs the board
+coded, not a closed loop), the new controller picks 23–25 for the IDRs the board coded at 47–51.
+Not verified on the board yet.
 
 ### Area pass (agent C), 2026-12-13
 
