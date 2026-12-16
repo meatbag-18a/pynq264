@@ -227,7 +227,9 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   4f5b274, bench `sim/hdmi/run.py hpd_seq`). A pre-configuration
   pull-down cannot be set from the XDC. See `docs/todo-results.md` H.
   Workaround: press BTN2 once after a cold start.
-- **Input range override** (2026-12-15, user: TODO). The video front end picks its
+- **Input range override** (2026-12-15, user: TODO). **Done** (b2eafb6 RTL + benches,
+  b01069f pump `in_range`, boardtest `--in-range`; docs/phases/07-results.md "Input range
+  override"; needs a new mode A bitstream). The video front end picks its
   colour conversion from the source's AVI InfoFrame with the CEA-861 defaults
   (`rtl/fe/fe_frame.v`: RGB with Q = 0 on a CE format such as 1080p60 is taken as
   limited 16-235). A PC that sends full-range RGB without setting Q = 2 then gets

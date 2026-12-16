@@ -2404,6 +2404,39 @@ Also beyond the Phase 7 target, on the same bitstream: **1080p60 encoding** (`fr
 the rate-control pumping fix, the input range override (new bitstream), audio silence when the source
 sends none (ca7f578), and the capture-clock lock to the PTS register (not yet run on the board).
 
+### Input range override (agent, 2026-12-16)
+
+The fix for "Colour: full-range RGB taken as limited" above (PLAN "Later TODOs (HDMI)").
+- **RTL** (b2eafb6): `FE_CFG[3:2]` = `fe_cfg[3:2]`: 0 (reset) or 3 auto, 1 full, 2 limited.
+  `fe_video` synchronises `fe_cfg[3:0]` (was [1:0]) into the pixel clock; `fe_frame` takes the
+  override in place of the RGB range decision (`rgb_lim`; DVI / no InfoFrame included, which
+  auto reads as full) and of YCbCr `YQ`. Everything after it (`sel_req`, `frm_flags[2]`, the
+  coefficient reload between frames, one frame skipped and `disc` on a change of the effective
+  format) is unchanged. `enc_regs` already stored all 32 bits of FE_CFG; "change only while
+  disabled" stays the rule.
+- **Benches:** `frame` `range_override` (RGB Q = 0/1/2 on VIC 1 and 16, YCbCr 4:4:4 / 4:2:2
+  BT.709 / BT.601 with YQ = 0/1/2, DVI, no InfoFrame; overrides 0–3; both output ranges;
+  against `fe_model.decode_avi(..., ovr)`), and an override change alone: frame 2 captured
+  with the new set and `disc`. `video` `range_override`: 12 steps end to end, byte-exact
+  against the model, flags checked, the override changed on the fly through the synchroniser.
+  Broken variants BUG 24 (override not applied to YCbCr: caught by `frame` and `video`) and
+  BUG 25 (3 taken as limited: caught by `frame`). `sim/fe/run.py`: 49 tests pass;
+  `--bugs`: all 31 caught. `sim/enc` `enc_stub` (9) and `pl` (2), `sim/hdmi` `repeater` (2) pass.
+- **Pump** (b01069f): `set in_range=auto|full|limited` (default auto) → `venc_pl_start` →
+  `FE_CFG[3:2]`; listed after `frames=` in the settings string; protocol.md. Host tests with
+  round trip and bad values; `make pump-test` (521 checks, 0 failures at de1adbe) and `make
+  pump` pass. `tools/boardtest/run.sh --in-range auto|full|limited`.
+- **Synthesis** (`build/areafix/cp30_dsp`, mode_a_top, SAD_DSP + PACC_DSP; against cp29_dsp,
+  v0.1, the only RTL difference is rtl/fe): LUT 33,772 → 33,739 (−33), FF +4 (the two extra
+  synchroniser bits × 2), MUXF7 +1. Per endpoint (wsta.py, all 3,264 endpoints): the changed
+  logic `fe_frame.fmt` (`f_type`) 1,606 → 1,590 ps (4 → 3 LUTs); `ok_r`, `f_same`, `fe_csc`
+  `sel` / `ld` unchanged. Endpoints with unchanged RTL moved by abc9 remapping, as everywhere
+  in the netlist (core up to +849 / −500 ps, passthrough side up to +257): `fe_frame.m_ok`
+  1,806 → 2,394 ps (3 → 2 LUTs plus the `h_active` / `v_active` limit compares now as two
+  carry chains; settles in the blanking), `at_end` 1,564 → 1,703 (5 → 3 LUTs); the
+  `fe` worst endpoint 2,918 → 2,791 ps, the `enc` worst unchanged (4,738). Not placed (the
+  orchestrator packages it; same plan D93 + `-o place-from` flow). Not on the board yet.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
