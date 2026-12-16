@@ -89,8 +89,8 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
    pin-access hotspots at y≈100–111). Levers: DSP-adjacent placement (regions for the SAD/quantiser
    logic near their DSP columns), using DSP input/output registers to break buses, lut-density tuning.
 5. **Ask the user** before pushing: the fork branches (`lut-density-legalise`, `lut-density-on-fast`,
-   `lut-density-on-fast2`, `dsp-sdf-timing`, `cp25-nextpnr`) exist only in this machine's submodule
-   (`pynq/src/nextpnr`); the main repo pins 286bb6a6 (b53ae3a). A reboot is fine (install.sh uses the
+   `lut-density-on-fast2`, `dsp-sdf-timing`, `cp25-nextpnr`, `region-legalise-fallback`) exist only in this
+   machine's submodule (`pynq/src/nextpnr`); the main repo pins 87b44d4c (1df053e). A reboot is fine (install.sh uses the
    local checkout); a fresh clone is not. Push as meatbag-18a only with the user's OK.
 
 ### 0.3 What changed in the toolchain on 12-14/15 (all documented in vendor/nextpnr.md)
