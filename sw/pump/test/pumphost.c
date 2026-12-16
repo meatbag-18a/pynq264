@@ -8,6 +8,10 @@
  *       Simulated clock, as fast as possible: the TS of S seconds of a stream (ts format).
  *       --start90 starts the 90 kHz clock at T (e.g. 8589000000 to cross the 33-bit wrap).
  *       OUT.ts "-": no file (rate-control simulation only).
+ *       --mute A-B[,C-D...] the synthetic source sends no audio from A to B seconds after the
+ *                           start (an HDMI source without audio; B may be past the end)
+ *       --silence on|off    the mux's silence when the source has no audio (default: on in
+ *                           mode A, as pump on the board; off for audio only)
  *   Mode A options (video + audio; --rate is then derived from --bitrate):
  *       --video ES.264      the encoder's output: Annex B slice NALs, one per frame (e.g.
  *                           sim/h264/verilator/tb_core's out.264), looped
@@ -70,6 +74,27 @@ static uint32_t rng = 0x9E3779B9u;
 static uint64_t sent, dropped, sent_retx;
 static struct tss ts;
 static int active;
+static const char *mute_spec;
+static int silence_opt = -1;            /* -1: as pump (on in mode A) */
+
+/* --mute: whole seconds or fractions, "A-B,C-D" */
+static int set_mute(uint32_t fs)
+{
+	const char *p = mute_spec;
+	while (p && *p) {
+		char *e;
+		double a = strtod(p, &e), b;
+		if (*e != '-')
+			return -1;
+		b = strtod(e + 1, &e);
+		if (b <= a || synth_mute(&cap_synth, (uint64_t)(a * fs), (uint64_t)(b * fs)))
+			return -1;
+		p = *e == ',' ? e + 1 : e;
+		if (*e && *e != ',')
+			return -1;
+	}
+	return 0;
+}
 static uint32_t ts_rate_used;
 
 /* ---- hostenc: a model of the PL encoder behind struct venc_hal ----
@@ -613,12 +638,14 @@ static void report(const char *why)
 	const struct mux_counters *m = &ts.mux.c;
 	const struct rtx_counters *r = &ts.rtx.c;
 	fprintf(stderr, "pumphost: stream stopped (%s): %llu datagrams, %llu TS packets (%llu null), "
-	        "%u audio blocks, %u samples, late %u, min lead %d ms, behind max %u ms; "
+	        "%u audio blocks, %u samples, silence %u blocks %u samples %u runs %u jumps, "
+	        "late %u, min lead %d ms, behind max %u ms; "
 	        "rtx: nacks %u, requested %llu, resent %llu, expired %llu, qfull %llu; "
 	        "loss injected: %llu of %llu sends (%llu re-sends)\n",
 	        why, (unsigned long long)ts.dgrams, (unsigned long long)m->pkts,
-	        (unsigned long long)m->null_pkts, m->blocks, m->samples, m->late,
-	        m->blocks ? m->min_lead90 / 90 : 0, ts.max_behind90 / 90, r->nacks,
+	        (unsigned long long)m->null_pkts, m->blocks, m->samples, m->sil_blocks,
+	        m->sil_samples, m->sil_runs, m->sil_jumps, m->late,
+	        m->blocks || m->sil_blocks ? m->min_lead90 / 90 : 0, ts.max_behind90 / 90, r->nacks,
 	        (unsigned long long)r->requested, (unsigned long long)r->resent,
 	        (unsigned long long)r->expired, (unsigned long long)r->q_full,
 	        (unsigned long long)dropped, (unsigned long long)(sent + dropped),
@@ -655,12 +682,15 @@ static const char *h_start(void *ctx, uint32_t ip, const uint8_t mac[6], const s
 		venc_plan(&vc, &pl);
 		ts_rate_used = pl.ts_rate;
 	}
+	if (set_mute(c->synth_fs))
+		return "bad-mute-option";
 	capture_start();
 	tss_start(&ts, &ops, &src, c->format == CFG_FMT_RTX ? FMT_RTX : FMT_TS, ts_rate_used,
 	          delay, c->rtx_mbps, NSLOTS, GUARD, capture_now90(), (uint32_t)mono_us(),
 	          c->synth_fs);
 	if (mode_a)
 		mode_a_start(c, delay, he_w, he_h, 30, 80, capture_now90());
+	mux_set_silence(&ts.mux, silence_opt < 0 ? mode_a : silence_opt);
 	video_on = mode_a;
 	sent = dropped = sent_retx = 0;
 	active = 1;
@@ -687,9 +717,11 @@ static void h_stop(void *ctx, const char *why)
 static unsigned h_status(void *ctx, char *buf, unsigned cap)
 {
 	(void)ctx;
-	int n = snprintf(buf, cap, "streaming=%d seq=%u dgrams=%llu aud_blocks=%u rtx_window=%u "
+	int n = snprintf(buf, cap, "streaming=%d seq=%u dgrams=%llu aud_blocks=%u "
+	                 "aud_silence_blocks=%u rtx_window=%u "
 	                 "nacks=%u resent=%llu expired=%llu ts_rate_used=%u", active, ts.rtx.head_seq,
-	                 (unsigned long long)ts.dgrams, ts.mux.c.blocks, rtx_window(&ts.rtx),
+	                 (unsigned long long)ts.dgrams, ts.mux.c.blocks, ts.mux.c.sil_blocks,
+	                 rtx_window(&ts.rtx),
 	                 ts.rtx.c.nacks, (unsigned long long)ts.rtx.c.resent,
 	                 (unsigned long long)ts.rtx.c.expired, ts_rate_used);
 	unsigned k = n < 0 ? 0 : (unsigned)n < cap ? (unsigned)n : cap - 1;
@@ -732,11 +764,16 @@ static int run_file(const char *path, double seconds, uint32_t fs, uint32_t rate
 		ts_rate_used = pl.ts_rate;
 	}
 	capture_open(CAP_SRC_SYNTH, fs);
+	if (set_mute(fs)) {
+		fprintf(stderr, "bad --mute %s\n", mute_spec);
+		return 2;
+	}
 	capture_start();
 	tss_start(&ts, &ops, &src, FMT_TS, ts_rate_used, delay, 300, NSLOTS, GUARD, capture_now90(),
 	          1, fs);
 	if (mode_a)
 		mode_a_start(vc, delay, he_w, he_h, fps, enc_pct, capture_now90());
+	mux_set_silence(&ts.mux, silence_opt < 0 ? mode_a : silence_opt);
 	uint64_t steps = (uint64_t)(seconds * 1000);
 	for (uint64_t i = 0; i < steps; i++) {
 		sim90 = (sim90 + 90) & PTS_MASK;
@@ -843,6 +880,8 @@ static int video_opts(int argc, char **argv, int *i, struct ctrl_cfg *vc, int *m
 	else if (!strcmp(o, "--frame-log")) he.log = fopen(v, "w");
 	else if (!strcmp(o, "--check-cbr")) he.check_tol = atof(v);
 	else if (!strcmp(o, "--check-qp-jumps")) he.check_jump = atoi(v);
+	else if (!strcmp(o, "--mute")) mute_spec = v;
+	else if (!strcmp(o, "--silence")) silence_opt = !strcmp(v, "on");
 	else return 0;
 	(*i)++;
 	return 1;

@@ -168,8 +168,9 @@ void tsnet_poll(void)
 	}
 	capture_poll();
 	if (tn.waiting) {
-		/* PL: the capture clock comes from the first block; without audio after 200 ms,
-		 * start on the timer (PCR/PTS lock when audio appears: a clock step then) */
+		/* PL: the capture clock comes from the PL's PTS register at once (capture.c), else
+		 * from the first block; without either after 200 ms, start on the timer (PCR/PTS
+		 * lock when audio appears: a clock step then) */
 		if (!capture_clock_valid() && now_ms() - tn.wait_t0 < 200u)
 			return;
 		tn.waiting = 0;
@@ -183,6 +184,7 @@ void tsnet_poll(void)
 			venc_start(&tn.venc, venc_pl_start(c->idr, 150000u, c->full_range, c->every_frame, c->in_range), &vc);
 			venc_pl_enable();
 			mux_set_video(&tn.s.mux, &vsrc, c->rc == CFG_RC_VBR);
+			mux_set_silence(&tn.s.mux, 1);   /* an audio track also when HDMI has none */
 		}
 	}
 	if (tn.mode_a)
@@ -211,7 +213,8 @@ unsigned tsnet_status(char *buf, unsigned cap)
 	int n = fmt_snprintf(buf, cap,
 	    "streaming=%d dst=%s:%u format=%s seq=%u bytes=%llu mbps=%u dgrams=%llu ts_pkts=%llu "
 	    "null_pkts=%llu aud_blocks=%u aud_samples=%u aud_hz=%u aud_late=%u aud_lead_ms=%d "
-	    "aud_skipped=%u aud_disc=%u aud_seq_gaps=%u pcrs=%llu behind_ms=%u tx_fail=%u "
+	    "aud_skipped=%u aud_disc=%u aud_seq_gaps=%u aud_silence_blocks=%u "
+	    "aud_silence_jumps=%u pcrs=%llu behind_ms=%u tx_fail=%u "
 	    "rtx_window=%u nacks=%u nack_dgrams=%llu resent=%llu expired=%llu rtx_qfull=%llu",
 	    tn.active, fmt_ip(ipb, tn.ip), (unsigned)tn.port,
 	    tn.s.fmt == FMT_RTX ? "rtx" : "ts", (unsigned)tn.s.rtx.head_seq,
@@ -219,8 +222,9 @@ unsigned tsnet_status(char *buf, unsigned cap)
 	    (unsigned long long)tn.s.dgrams, (unsigned long long)m->pkts,
 	    (unsigned long long)m->null_pkts, (unsigned)m->blocks, (unsigned)m->samples,
 	    (unsigned)tn.s.mux.aud_hz, (unsigned)m->late,
-	    m->blocks ? (int)(m->min_lead90 / 90) : 0, (unsigned)m->skipped_fs, (unsigned)m->disc,
-	    (unsigned)m->seq_gaps, (unsigned long long)m->pcrs,
+	    m->blocks || m->sil_blocks ? (int)(m->min_lead90 / 90) : 0, (unsigned)m->skipped_fs,
+	    (unsigned)m->disc, (unsigned)m->seq_gaps, (unsigned)m->sil_blocks,
+	    (unsigned)m->sil_jumps, (unsigned long long)m->pcrs,
 	    (unsigned)(tn.s.max_behind90 / 90u), (unsigned)tn.tx_fail,
 	    (unsigned)rtx_window(&tn.s.rtx), (unsigned)r->nacks,
 	    (unsigned long long)r->requested, (unsigned long long)r->resent,

@@ -97,6 +97,33 @@ pump-test:
 		--height 180 --bitrate 2000000 --rc vbr --range limited --start90 8589800000
 	python3 sw/pump/test/check_ts.py build/pump/vb.ts --min-seconds 4.9 --ffmpeg --video \
 		--video-md5 $(PUMP_VMD5) --min-video-frames 145
+	# mode A without source audio (HDMI sends none): the mux's silence; real audio stopping
+	# and starting mid-stream; broken variants: without the silence, and a wrong window
+	build/pump/pumphost file build/pump/sa.ts --seconds 5 --video $(PUMP_VES) --width 320 \
+		--height 180 --bitrate 2000000 --mute 1-2
+	python3 sw/pump/test/check_ts.py build/pump/sa.ts --rate 5535478 --min-seconds 4.9 --ffmpeg \
+		--video --video-md5 $(PUMP_VMD5) --min-video-frames 145 --mute 1-2 --strict-end
+	build/pump/pumphost file build/pump/sb.ts --seconds 5 --video $(PUMP_VES) --width 320 \
+		--height 180 --bitrate 2000000 --fs 44100 --mute 0-1.5,3-99 --start90 8589800000
+	python3 sw/pump/test/check_ts.py build/pump/sb.ts --min-seconds 4.85 --ffmpeg --video \
+		--video-md5 $(PUMP_VMD5) --min-video-frames 145 --mute 0-1.5,3-99
+	build/pump/pumphost file build/pump/sc.ts --seconds 5 --video $(PUMP_VES) --width 320 \
+		--height 180 --bitrate 2000000 --mute 0-99
+	python3 sw/pump/test/check_ts.py build/pump/sc.ts --rate 5535478 --min-seconds 4.85 --ffmpeg \
+		--video --min-video-frames 145 --mute 0-99
+	build/pump/pumphost file build/pump/sd.ts --seconds 5 --fs 32000 --rate 3500000 --delay 40 \
+		--mute 1-2 --silence on
+	python3 sw/pump/test/check_ts.py build/pump/sd.ts --rate 3500000 --min-seconds 4.9 --ffmpeg \
+		--mute 1-2
+	build/pump/pumphost file build/pump/sx.ts --seconds 5 --video $(PUMP_VES) --width 320 \
+		--height 180 --bitrate 2000000 --mute 0-99 --silence off
+	! python3 sw/pump/test/check_ts.py build/pump/sx.ts --min-seconds 4.85 --ffmpeg --video \
+		--mute 0-99 > build/pump/sx.check.txt 2>&1
+	grep -q 'only 0.000 s of audio' build/pump/sx.check.txt
+	! python3 sw/pump/test/check_ts.py build/pump/sa.ts --min-seconds 4.9 --video --mute 1-1.5 \
+		> build/pump/sw.check.txt 2>&1
+	grep -q 'outside the mute windows' build/pump/sw.check.txt
+	@echo "silence: broken variants (no silence; wrong window) detected"
 	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 240000000 --check-cbr 3 --check-qp-jumps 4
 	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --check-cbr 3 --check-qp-jumps 4
 	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 20000000 --check-cbr 3 --check-qp-jumps 4

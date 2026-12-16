@@ -33,8 +33,9 @@ void capture_start(void);              /* reset the ring and pointers, start pro
 void capture_stop(void);
 enum cap_src capture_source(void);
 /* The 90 kHz capture clock (33-bit): for the synthetic source the ARM global timer; for
- * the PL the timer locked to the PL's PTS clock by the blocks' PTS (capture.c), valid once
- * the first block has been seen (capture_clock_valid). */
+ * the PL the timer locked to the PL's PTS clock by its current-PTS register and the blocks'
+ * PTS (capture.c), valid once either has been read (capture_clock_valid; at once with a
+ * PTS register, else at the first block). */
 uint64_t capture_now90(void);
 int capture_clock_valid(void);
 /* Main loop: the synthetic source produces its blocks here */

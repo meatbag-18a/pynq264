@@ -9,12 +9,15 @@
 #include "zynq.h"
 #endif
 
-/* The PL backend uses F1's register map (capture_regs.h, docs/capture-interface.md). The
- * PL has no "current PTS" register, so for that source capture_now90() is the ARM global
- * timer (90 kHz) plus an offset locked to the PL's PTS clock by the blocks themselves:
- * every block is seen after its last sample, so (PTS + duration) - timer is a lower bound
- * of the offset; the offset follows the largest such bound, leaking down 1 tick per second
- * so that a drift between the two crystals (<= ~100 ppm) is tracked. */
+/* The PL backend uses F1's register map (capture_regs.h, docs/capture-interface.md). For
+ * that source capture_now90() is the ARM global timer (90 kHz) plus an offset locked to the
+ * PL's PTS clock. Two lower bounds of the offset feed it: the PL's current-PTS register
+ * (CAP_PTS_LO/HI, read before the timer: PTS - timer), read at the start and every
+ * CLK_POLL_US, so the clock is right also when the source sends no audio (mode A: silence,
+ * mux.h; the video PTS); and every block, which is seen after its last sample, so
+ * (PTS + duration) - timer (the only bound with a design whose PTS register reads 0). The
+ * offset follows the largest bound, leaking down 1 tick per second so that a drift between
+ * the two crystals (<= ~100 ppm) is tracked. */
 struct cap_stats cap_stats;
 struct synth cap_synth;
 static enum cap_src src;
@@ -24,11 +27,13 @@ static uint32_t held_end;              /* its end offset (the next read pointer)
 static uint8_t *ring;
 static uint32_t ring_size;
 static uint32_t held_bytes;
-static int clk_valid;                  /* PL: the offset below has been set by a block */
+static int clk_valid;                  /* PL: the offset below has been set (PTS register or block) */
 #ifndef PUMP_HOST
 static uint32_t rd_count;              /* PL: bytes released (free-running, = RD_PTR) */
 static int64_t clk_off;                /* PL PTS - timer90 */
 static uint64_t clk_leak_t;
+static uint64_t clk_poll_t;            /* timer_us of the last PTS register read */
+#define CLK_POLL_US 20000u
 #endif
 
 #ifdef PUMP_HOST
@@ -67,16 +72,11 @@ uint64_t capture_now90(void)
 
 
 #ifndef PUMP_HOST
-/* A PL block was seen now: its end time bounds the PL clock from below */
-static void clock_track(uint64_t pts, uint32_t samples, unsigned fs_code)
+/* The PL clock was at least `pts` at timer90 time t: a lower bound of the offset */
+static void clock_bound(uint64_t pts, uint64_t t)
 {
-	uint32_t hz = fs_hz_of(fs_code);
-	uint64_t t = timer_us() * 9u / 100u;
-	if (!hz)
-		return;
-	uint64_t end = (pts + (uint64_t)samples * 90000u / hz) & PTS_MASK;
 	/* offset modulo 2^33, as the signed value nearest the current one */
-	int64_t cand = (int64_t)((end - t) & PTS_MASK);
+	int64_t cand = (int64_t)((pts - t) & PTS_MASK);
 	if (clk_valid) {
 		int64_t d = (int64_t)(((uint64_t)(cand - clk_off) & PTS_MASK) << 31) >> 31;
 		cand = clk_off + d;
@@ -91,6 +91,30 @@ static void clock_track(uint64_t pts, uint32_t samples, unsigned fs_code)
 		clk_valid = 1;
 		clk_leak_t = t;
 	}
+}
+
+/* A PL block was seen now: its end time bounds the PL clock from below */
+static void clock_track(uint64_t pts, uint32_t samples, unsigned fs_code)
+{
+	uint32_t hz = fs_hz_of(fs_code);
+	uint64_t t = timer_us() * 9u / 100u;
+	if (!hz)
+		return;
+	clock_bound((pts + (uint64_t)samples * 90000u / hz) & PTS_MASK, t);
+}
+
+/* The PL's current PTS (read LO, then HI; then the timer): 0 if the register reads 0 (a
+ * design without the PTS connected, e.g. the HP0 probe) */
+static int clock_read_pts(void)
+{
+	uint32_t lo = capr(CAP_PTS_LO);
+	uint32_t hi = capr(CAP_PTS_HI) & 1u;
+	uint64_t now_us = timer_us();
+	clk_poll_t = now_us;
+	if (!lo && !hi)
+		return 0;
+	clock_bound((uint64_t)hi << 32 | lo, now_us * 9u / 100u);
+	return 1;
 }
 #endif
 
@@ -144,6 +168,7 @@ void capture_start(void)
 	rd_count = 0;
 	clk_valid = 0;
 	capw(CAP_CTRL, CAP_CTRL_EN);
+	(void)clock_read_pts();
 #endif
 }
 
@@ -161,6 +186,10 @@ void capture_poll(void)
 {
 	if (running && src == CAP_SRC_SYNTH)
 		(void)synth_run(&cap_synth, capture_now90(), 8);
+#ifndef PUMP_HOST
+	if (running && src == CAP_SRC_PL && timer_us() - clk_poll_t >= CLK_POLL_US)
+		(void)clock_read_pts();
+#endif
 }
 
 /* Head of the index FIFO */

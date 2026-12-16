@@ -19,6 +19,13 @@ void mux_init(struct mux *m, const struct mux_src *src, uint32_t rate, uint32_t 
 	m->c.min_lead90 = 0x7FFFFFFF;
 	m->c.v_min_lead90 = 0x7FFFFFFF;
 	m->c.v_max_lead90 = -0x7FFFFFFF;
+	m->a_end = m->t0;
+}
+
+void mux_set_silence(struct mux *m, int on)
+{
+	m->sil = on;
+	m->sil_grace90 = MUX_SIL_GRACE_90 < m->delay90 / 2 ? MUX_SIL_GRACE_90 : m->delay90 / 2;
 }
 
 void mux_set_video(struct mux *m, const struct mux_vsrc *vsrc, int drop_nulls)
@@ -151,11 +158,80 @@ unsigned mux_pes(uint8_t *pes, const struct aud_block *b, unsigned *samples)
 	return k;
 }
 
+static void lead_check(struct mux *m, uint64_t pts)
+{
+	int64_t lead = pts_diff(pts, (mux_next_time(m) - m->delay90) & PTS_MASK);
+	if (lead < 0)
+		m->c.late++;
+	if (lead < m->c.min_lead90)
+		m->c.min_lead90 = lead < -0x7FFFFFFF ? -0x7FFFFFFF : (int32_t)lead;
+}
+
+/* A real block (rate supported, n > 0) into the PES buffer; releases it */
+static void emit_real(struct mux *m, const struct aud_block *b)
+{
+	uint32_t hz = fs_hz_of(b->fs_code);
+	if (b->n[0] + b->n[1] > MUX_MAX_SAMPLES)
+		m->c.truncated++;
+	unsigned got;
+	m->pes_len = mux_pes(m->pes, b, &got);
+	m->pes_off = 0;
+	m->src.release(m->src.ctx);
+	m->c.blocks++;
+	m->c.samples += got;
+	m->a_end = (b->pts + (uint64_t)got * 90000u / hz) & PTS_MASK;
+	lead_check(m, b->pts);
+	if (hz != m->aud_hz) {          /* new PMT version before the new rate's first PES */
+		m->aud_hz = hz;
+		m->pmt_ver = (uint8_t)((m->pmt_ver + 1) & 0x1F);
+		m->psi = 1;
+		m->c.rate_changes++;
+	}
+}
+
+static uint64_t sil_end(const struct mux *m)
+{
+	return (m->sil_t0 + m->sil_n * 90000u / m->sil_hz) & PTS_MASK;
+}
+
+/* A silence run starts where the last audio ended, at the current PMT rate */
+static void sil_start(struct mux *m)
+{
+	uint8_t cs[24];
+	m->sil_run = 1;
+	m->sil_t0 = m->a_end;
+	m->sil_n = 0;
+	m->sil_hz = m->aud_hz;
+	aud_channel_status(cs, m->sil_hz);
+	for (unsigned i = 0; i < MUX_SIL_BLK; i++)
+		m->sil_w[i] = aud_word(0, 0, i, cs);
+	m->c.sil_runs++;
+}
+
+/* The next n (<= MUX_SIL_BLK) samples of the silence run into the PES buffer */
+static void emit_silence(struct mux *m, unsigned n)
+{
+	struct aud_block b;
+	mem_set(&b, 0, sizeof b);
+	b.pts = sil_end(m);
+	b.fs_code = fs_code_of(m->sil_hz);
+	b.w[0] = m->sil_w;
+	b.n[0] = n;
+	unsigned got;
+	m->pes_len = mux_pes(m->pes, &b, &got);
+	m->pes_off = 0;
+	m->sil_n += got;
+	m->a_end = sil_end(m);
+	m->c.sil_blocks++;
+	m->c.sil_samples += got;
+	lead_check(m, b.pts);
+}
+
 /* Next block into the PES buffer. Returns 1 if there is PES data to send. */
 static int fetch(struct mux *m)
 {
 	struct aud_block b;
-	while (m->src.get && m->src.get(m->src.ctx, &b)) {
+	while (!m->pend && m->src.get && m->src.get(m->src.ctx, &b)) {
 		uint32_t hz = fs_hz_of(b.fs_code);
 		uint32_t n = b.n[0] + b.n[1];
 		if (m->have_seq && ((m->last_seq + 1) & 0x7F) != b.seq)
@@ -170,26 +246,44 @@ static int fetch(struct mux *m)
 			m->src.release(m->src.ctx);
 			continue;
 		}
-		if (n > MUX_MAX_SAMPLES)
-			m->c.truncated++;
-		unsigned got;
-		m->pes_len = mux_pes(m->pes, &b, &got);
-		m->pes_off = 0;
-		m->src.release(m->src.ctx);
-		m->c.blocks++;
-		m->c.samples += got;
-		int64_t lead = pts_diff(b.pts, (mux_next_time(m) - m->delay90) & PTS_MASK);
-		if (lead < 0)
-			m->c.late++;
-		if (lead < m->c.min_lead90)
-			m->c.min_lead90 = lead < -0x7FFFFFFF ? -0x7FFFFFFF : (int32_t)lead;
-		if (hz != m->aud_hz) {          /* new PMT version before the new rate's first PES */
-			m->aud_hz = hz;
-			m->pmt_ver = (uint8_t)((m->pmt_ver + 1) & 0x1F);
-			m->psi = 1;
-			m->c.rate_changes++;
+		if (m->sil_run) {              /* real audio again: fill the gap first */
+			m->pend_b = b;
+			m->pend = 1;
+			break;
 		}
+		emit_real(m, &b);
 		return 1;
+	}
+	if (m->pend) {
+		/* silence up to the real block's PTS (whole samples), then the block unchanged;
+		 * a gap over 1 s (a clock step) is not filled; the rounding leaves |gap| <= ~1
+		 * sample, so only an overlap of more than 2 ticks counts */
+		int64_t gap = pts_diff(m->pend_b.pts, sil_end(m));
+		if (gap > 0 && gap <= 90000) {
+			uint64_t n = ((uint64_t)gap * m->sil_hz + 45000u) / 90000u;
+			if (n) {
+				emit_silence(m, n < MUX_SIL_BLK ? (unsigned)n : MUX_SIL_BLK);
+				return 1;
+			}
+		}
+		if (gap > 90000 || gap < -2)
+			m->c.sil_jumps++;
+		m->pend = 0;
+		m->sil_run = 0;
+		emit_real(m, &m->pend_b);
+		return 1;
+	}
+	if (m->sil) {
+		/* no real audio: silence for [start, start + block) once grace has passed after it */
+		uint32_t hz = m->sil_run ? m->sil_hz : m->aud_hz;
+		uint64_t start = m->sil_run ? sil_end(m) : m->a_end;
+		uint64_t due = start + MUX_SIL_BLK * 90000u / hz + m->sil_grace90;
+		if (pts_diff(mux_next_time(m), due & PTS_MASK) >= 0) {
+			if (!m->sil_run)
+				sil_start(m);
+			emit_silence(m, MUX_SIL_BLK);
+			return 1;
+		}
 	}
 	return 0;
 }

@@ -21,6 +21,7 @@
 #define SYNTH_BLK       192u
 #define SYNTH_IDX_N     256u
 #define SYNTH_AMP_24    529285      /* int(2^23 * 10^(-24/20)), gen_pcm_test.py's -24 dBFS */
+#define SYNTH_MUTE_N    8
 
 /* One index FIFO entry (the PL's index FIFO has the same fields) */
 struct cap_index {
@@ -51,11 +52,18 @@ struct synth {
 	uint32_t pend_drop;    /* samples dropped since the last written block */
 	uint32_t blocks, dropped_blocks;
 	uint8_t cs[24];        /* channel status block for the C bits */
+	/* test hook: sample ranges [from, to) in which the source sends nothing (no blocks, no
+	 * drop, no discontinuity: an HDMI source without audio); the PCM sequence runs on */
+	uint64_t mute_from[SYNTH_MUTE_N], mute_to[SYNTH_MUTE_N];
+	unsigned n_mute;
 	void (*clean)(uintptr_t addr, uint32_t len);   /* cache clean after writing, or NULL */
 };
 
 /* fs_hz: 32000, 44100 or 48000 */
 void synth_init(struct synth *s, uint8_t *ring, uint32_t size, uint32_t fs_hz);
+/* Test hook (pumphost --mute): no blocks for samples [from, to) (whole blocks whose first
+ * sample is in the range); kept by synth_start, cleared by synth_init. 0 if full. */
+int synth_mute(struct synth *s, uint64_t from, uint64_t to);
 void synth_start(struct synth *s, uint64_t now90);   /* reset: sample 0 at now90 */
 /* Produce every block whose last sample time has passed (at most max_blocks); returns the
  * number produced (written or dropped). */
@@ -72,5 +80,10 @@ int32_t synth_sample(uint32_t x);    /* x mod 2*amp - amp */
 uint8_t fs_code_of(uint32_t hz);     /* CEA-861 SF code, 0 if none */
 uint32_t fs_hz_of(unsigned code);    /* 0 if not 32/44.1/48 kHz */
 uint64_t aud_header_word(const struct cap_index *e, int b_first);
+/* IEC 60958-3 consumer channel status block (copying permitted, fs, 24 bit) for the C bits */
+void aud_channel_status(uint8_t cs[24], uint32_t fs_hz);
+/* An audio FIFO word for frame i (0..191) of a channel status block: samples L, R (24-bit),
+ * B on frame 0, C from cs, V = U = 0 */
+uint64_t aud_word(uint32_t l, uint32_t r, unsigned i, const uint8_t cs[24]);
 
 #endif

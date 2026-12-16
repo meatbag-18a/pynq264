@@ -43,12 +43,43 @@ void synth_init(struct synth *s, uint8_t *ring, uint32_t size, uint32_t fs_hz)
 	s->size = size & ~7u;
 	s->fs_hz = fs_code_of(fs_hz) ? fs_hz : 48000;
 	s->fs_code = fs_code_of(s->fs_hz);
+	aud_channel_status(s->cs, s->fs_hz);
+}
+
+void aud_channel_status(uint8_t cs[24], uint32_t fs_hz)
+{
 	/* IEC 60958-3 consumer channel status: byte 0 bit 2 = copying permitted; byte 3 bits
 	 * 0-3 = fs (48k 0010, 44.1k 0000, 32k 0011); byte 4 bit 0 = max 24 bit, bits 1-3 = 101
 	 * (24 bit) */
-	s->cs[0] = 0x04;
-	s->cs[3] = s->fs_hz == 48000 ? 0x02 : s->fs_hz == 32000 ? 0x03 : 0x00;
-	s->cs[4] = 0x0B;
+	mem_set(cs, 0, 24);
+	cs[0] = 0x04;
+	cs[3] = fs_hz == 48000 ? 0x02 : fs_hz == 32000 ? 0x03 : 0x00;
+	cs[4] = 0x0B;
+}
+
+uint64_t aud_word(uint32_t l, uint32_t r, unsigned i, const uint8_t cs[24])
+{
+	uint64_t c = cs[(i / 8) % 24] >> (i % 8) & 1;
+	return (uint64_t)(r & 0xFFFFFFu) << 24 | (l & 0xFFFFFFu) | (i == 0 ? AUDW_B : 0) |
+	       (c ? AUDW_C_L | AUDW_C_R : 0);
+}
+
+int synth_mute(struct synth *s, uint64_t from, uint64_t to)
+{
+	if (s->n_mute >= SYNTH_MUTE_N)
+		return -1;
+	s->mute_from[s->n_mute] = from;
+	s->mute_to[s->n_mute] = to;
+	s->n_mute++;
+	return 0;
+}
+
+static int muted(const struct synth *s, uint64_t k)
+{
+	for (unsigned i = 0; i < s->n_mute; i++)
+		if (k >= s->mute_from[i] && k < s->mute_to[i])
+			return 1;
+	return 0;
 }
 
 void synth_start(struct synth *s, uint64_t now90)
@@ -91,13 +122,13 @@ unsigned synth_run(struct synth *s, uint64_t now90, unsigned max_blocks)
 		int room = s->used + bytes <= s->size && (s->it - s->ih) < SYNTH_IDX_N;
 		uint64_t w[SYNTH_BLK];
 		for (unsigned i = 0; i < SYNTH_BLK; i++) {
-			uint32_t l = (uint32_t)synth_sample(synth_xorshift(&s->xl)) & 0xFFFFFFu;
-			uint32_t r = (uint32_t)synth_sample(synth_xorshift(&s->xr)) & 0xFFFFFFu;
-			uint64_t c = s->cs[i / 8] >> (i % 8) & 1;
-			w[i] = (uint64_t)r << 24 | l | (i == 0 ? AUDW_B : 0) |
-			       (c ? AUDW_C_L | AUDW_C_R : 0);
+			uint32_t l = (uint32_t)synth_sample(synth_xorshift(&s->xl));
+			uint32_t r = (uint32_t)synth_sample(synth_xorshift(&s->xr));
+			w[i] = aud_word(l, r, i, s->cs);
 		}
-		if (room) {
+		if (s->n_mute && muted(s, s->n)) {
+			/* the source sends nothing: no block, no drop */
+		} else if (room) {
 			struct cap_index e;
 			mem_set(&e, 0, sizeof e);
 			e.off = s->wr;

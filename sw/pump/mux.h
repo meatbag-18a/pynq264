@@ -24,6 +24,20 @@
  * audio packet when >= 20 ms have passed since the last one, or into an adaptation-only
  * packet when >= 30 ms have passed and no audio packet is due (so the interval stays well
  * under the 40 ms limit, also without audio).
+ *
+ * Silence (mux_set_silence, mode A): an HDMI source sends no audio while it has nothing to
+ * play, and the PL then delivers no blocks. So that the stream always has a continuous audio
+ * track (players and recorders need one), the mux then makes SMPTE 302M PES of digital
+ * silence itself: all-zero samples, V = U = 0, C = a consumer channel status block for the
+ * rate, F on each silence PES's first sample; blocks of MUX_SIL_BLK samples at the current
+ * PMT rate (the last real rate, else the first PMT's), PTS = sample-exact continuation of
+ * the last audio PES (real or silence) on the capture clock. A silence block [p, p + d) is
+ * made once the packet clock has passed p + d + grace without a real block (grace =
+ * MUX_SIL_GRACE_90, at most half the PCR delay): a real block is seen ~4 ms after its last
+ * sample, so it is never overtaken by silence for the same time. Real audio after silence:
+ * the gap from the end of the silence to the real block's PTS is filled with silence first
+ * (rounded to whole samples, so the PTS continue within a sample), then the real block goes
+ * out unchanged. Real blocks always win: silence is made only when the source has none.
  * Pure: the audio comes from a source callback; host-tested. */
 #ifndef PUMP_MUX_H
 #define PUMP_MUX_H
@@ -38,6 +52,8 @@
 #define MUX_PCR_MAX_90  2700u   /* adaptation-only PCR packet after 30 ms */
 #define TS_PKT_BITS     (TS_PKT * 8u)
 #define MUX_VBR_SPAN_90 900u    /* VBR: a datagram spans at most 10 ms of packet time */
+#define MUX_SIL_BLK     192u    /* samples per silence block (as the PL's blocks) */
+#define MUX_SIL_GRACE_90 9000u  /* silence after 100 ms without real audio */
 #define MUX_VPRE_MAX    (PES_HDR_LEN + 3u + 6u + 64u)   /* PES hdr + stuffing + AUD + SPS/PPS */
 
 /* One audio block as the capture path delivers it: index fields and the sample words
@@ -80,6 +96,11 @@ struct mux_counters {
 	uint32_t late;                 /* blocks whose PTS was already behind the PCR */
 	int32_t min_lead90;            /* smallest PTS - PCR seen (90 kHz) */
 	uint32_t rate_changes;
+	uint32_t sil_blocks, sil_samples;   /* silence PES made (mux_set_silence) */
+	uint32_t sil_runs;             /* silence runs started */
+	uint32_t sil_jumps;            /* real audio after silence that does not continue it:
+	                                * starts > 2 ticks before the silence's end (overlap),
+	                                * or > 1 s after it (not filled); should be 0 */
 	uint64_t pkts, null_pkts, aud_pkts, psi_pkts, pcr_pkts, pcrs;
 	/* video */
 	uint32_t v_aus, v_idrs;
@@ -118,6 +139,16 @@ struct mux {
 	uint32_t vpre_len, vpre_off;
 	const uint8_t *vp[2];
 	uint32_t vn[2], vseg, voff;
+	/* silence */
+	int sil;                       /* enabled */
+	int sil_run;                   /* the last audio PES was silence */
+	uint32_t sil_grace90;
+	uint64_t a_end;                /* PTS where the last audio PES ended (start: t0) */
+	uint64_t sil_t0, sil_n;        /* the silence run: first PTS, samples made */
+	uint32_t sil_hz;
+	int pend;                      /* a real block taken from the source, behind gap fill */
+	struct aud_block pend_b;
+	uint64_t sil_w[MUX_SIL_BLK];   /* the silence sample words (C bits for sil_hz) */
 	struct mux_counters c;
 };
 
@@ -126,6 +157,8 @@ void mux_init(struct mux *m, const struct mux_src *src, uint32_t rate, uint32_t 
               uint64_t t0);
 /* Mode A: add the H.264 stream (before the first datagram). drop_nulls: capped VBR. */
 void mux_set_video(struct mux *m, const struct mux_vsrc *vsrc, int drop_nulls);
+/* Make silence when the source has no audio (before the first datagram) */
+void mux_set_silence(struct mux *m, int on);
 /* 90 kHz capture-clock time of the next packet (33-bit) */
 uint64_t mux_next_time(const struct mux *m);
 /* Fill one datagram payload: TS_PER_DGRAM packets */

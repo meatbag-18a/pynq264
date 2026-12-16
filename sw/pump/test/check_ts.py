@@ -24,6 +24,14 @@ Checks, written from ISO/IEC 13818-1 and SMPTE 302M (not from pump's code):
     script's decode sample for sample;
   - --strict-end: the file ends on a PES boundary, and (with --ffmpeg) ffmpeg's decode
     prints nothing (no invalid frame).
+  - --mute A-B[,C-D...] (synthetic source with pumphost --mute, silence on): PES of digital
+    silence are expected where the source sent nothing, A to B seconds after the first PES
+    (blocks of 192 samples: the window is rounded up to block boundaries). A PES whose
+    samples are all zero is silence: V = U = 0, C = the consumer channel status block for
+    the rate (copying permitted, fs, 24 bit) from its first sample, F on its first sample
+    only, inside a window (+-1 sample); the PTS continue across real/silence boundaries
+    within 3 ticks (90 kHz; the silence's PTS are rounded to whole samples); real PES stay
+    bit-exact and continuous by sample index between themselves.
   Mode A (Phase 7, --video, or whenever the PMT lists a video stream), from ISO/IEC 13818-1
   (2.14: H.264 in a TS) and H.264 Annex B:
   - PMT: H.264 (stream_type 0x1B) on PID 0x100, then the 302M audio; PCR PID 0x101;
@@ -40,7 +48,7 @@ Checks, written from ISO/IEC 13818-1 and SMPTE 302M (not from pump's code):
     chroma_location --chroma-location (default center: the VUI's chroma_sample_loc_type 1).
 
   check_ts.py FILE.ts [--rate BPS] [--allow-gaps] [--no-synth] [--ffmpeg] [--strict-end]
-              [--min-seconds S] [--wav OUT.wav] [--video] [--video-md5 FILE]
+              [--min-seconds S] [--wav OUT.wav] [--mute A-B,...] [--video] [--video-md5 FILE]
               [--min-video-frames N] [--no-video-decode] [--chroma-location NAME]
 """
 import hashlib
@@ -417,6 +425,8 @@ def main():
                     help="the file must end on a PES boundary and ffmpeg must decode it silently")
     ap.add_argument("--min-seconds", type=float, default=0, help="require this much audio")
     ap.add_argument("--wav", help="write the decoded audio (24-bit WAV)")
+    ap.add_argument("--mute", help="seconds A-B[,C-D] where the synthetic source was muted: "
+                    "silence expected there (pumphost --mute)")
     ap.add_argument("--video", action="store_true", help="require the H.264 stream (mode A)")
     ap.add_argument("--video-md5", help="per-frame MD5s of the expected decoded video (cycled)")
     ap.add_argument("--min-video-frames", type=int, default=0)
@@ -485,18 +495,52 @@ def main():
     if nsamp < a.min_seconds * fs:
         c.e("only %.3f s of audio" % (nsamp / fs))
 
+    # silence (--mute): all-zero PES, inside the mute windows, with valid V/U/C/F
+    sil = [False] * len(samples)
+    if a.mute:
+        wins = []
+        for w in a.mute.split(","):
+            lo, hi = (float(x) for x in w.split("-"))
+            blk = lambda t: -(-int(t * fs) // 192) * 192      # first muted block boundary
+            wins.append((blk(lo), blk(hi)))
+        cs = [0] * 24
+        cs[0], cs[3], cs[4] = 0x04, {48000: 0x02, 32000: 0x03}.get(fs, 0x00), 0x0B
+        nsil = 0
+        for i, (k, s, pts) in enumerate(samples):
+            if not s or any(l or r for l, r, _, _ in s):
+                continue
+            sil[i] = True
+            nsil += len(s)
+            for j, (_, _, vl, vr) in enumerate(s):
+                cb = cs[(j // 8) % 24] >> (j % 8) & 1
+                want = cb << 1 | (1 if j == 0 else 0)           # V U C F
+                if vl != want or vr != (want & 0xE):
+                    c.e("silence PES at PTS %d, sample %d: VUCF %x/%x, want %x/%x" % (
+                        pts, j, vl, vr, want, want & 0xE))
+                    break
+            if not any(w0 - 1 <= k and k + len(s) <= w1 + 1 for w0, w1 in wins):
+                c.e("silence PES at PTS %d (samples %d-%d) outside the mute windows %s" % (
+                    pts, k, k + len(s), wins))
+        info.append("silence: %d PES, %d samples (%.3f s), mute windows (samples) %s" % (
+            sum(sil), nsil, nsil / fs, wins))
+        if not nsil:
+            c.e("--mute: no silence in the stream")
+
     # continuity of the sample index (no gaps unless allowed). Synthetic: the PTS gives the
     # index exactly. Real source: the PL stamps blocks with +-2 ticks of jitter, so a PES that
-    # starts within 3 ticks of where the previous one ended continues it.
+    # starts within 3 ticks of where the previous one ended continues it. Across silence
+    # (--mute) the same 3 ticks.
     expect = None
     expect_pts = None
+    prev_sil = False
     gaps = 0
     run = None                   # real source: frames since the last F, None = not yet known
     f_seen = 0
     for i, (k, s, pts) in enumerate(samples):
         contiguous = True
+        by_pts = a.no_synth or sil[i] or prev_sil
         if expect is not None:
-            if a.no_synth:
+            if by_pts:
                 d = ((pts - int(round(expect_pts))) & MASK33)
                 d = d - (1 << 33) if d >= 1 << 32 else d
                 contiguous = abs(d) <= 3
@@ -512,6 +556,9 @@ def main():
             k = samples[i][0]
         expect = k + len(s)
         expect_pts = pts + len(s) * 90000 / fs
+        prev_sil = sil[i]
+        if sil[i]:
+            continue
         if not a.no_synth:
             if s and not (s[0][2] & 1):
                 c.e("PES at PTS %d: F bit not set on the first sample" % pts)
@@ -537,29 +584,31 @@ def main():
     if gaps:
         info.append("%d gaps in the audio (allowed)" % gaps)
 
-    if not a.no_synth and samples:
+    real = [x for i, x in enumerate(samples) if not sil[i]]
+    if not a.no_synth and real:
         from gen_pcm_test import samples as gen
         # The synthetic source restarts at sample 0 with each start; if the first datagrams
         # were lost, find the first received block in the sequence (192-sample steps).
-        last = samples[-1][0] + len(samples[-1][1])
+        last = real[-1][0] + len(real[-1][1])
         L = gen(last + 192 * 2500, 0x1234567 + fs, 24, -24)
         R = gen(last + 192 * 2500, 0x7654321 + fs, 24, -24)
-        first = samples[0][1][:4]
+        kf, first = real[0][0], real[0][1][:4]
         k0 = 0
         for k in range(0, 192 * 2500, 192):
-            if all(L[k + j] == x[0] and R[k + j] == x[1] for j, x in enumerate(first)):
+            if all(L[kf + k + j] == x[0] and R[kf + k + j] == x[1] for j, x in enumerate(first)):
                 k0 = k
                 break
-        samples = [(k + k0, s, pts) for k, s, pts in samples]
+        real = [(k + k0, s, pts) for k, s, pts in real]
         bad = 0
-        for k, s, pts in samples:
+        nreal = sum(len(s) for _, s, _ in real)
+        for k, s, pts in real:
             for j, (l, r, _, _) in enumerate(s):
                 if l != L[k + j] or r != R[k + j]:
                     bad += 1
                     if bad <= 3:
                         c.e("sample %d: got %d/%d want %d/%d" % (k + j, l, r, L[k + j], R[k + j]))
         info.append("synthetic PCM: %d samples compared from index %d, %d wrong%s" % (
-            nsamp, k0, bad, " -> BIT-EXACT" if bad == 0 and nsamp else ""))
+            nreal, k0, bad, " -> BIT-EXACT" if bad == 0 and nreal else ""))
         if bad:
             c.e("%d samples differ from the synthetic PCM" % bad)
 

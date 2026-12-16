@@ -196,6 +196,169 @@ static void mux_tests(void)
 	EQU("late block counted", 1, m.c.late);
 }
 
+/* ---- silence (mux_set_silence): audio PES of the mux's datagrams ---- */
+#define SPES_MAX 1024
+static struct { uint64_t pts; unsigned n, zero, vucf_ok; } spes[SPES_MAX];
+static unsigned nspes;
+
+/* Collect the audio PES starts of a datagram: PTS, sample count, all-zero (first packet) */
+static void collect_pes(const uint8_t *d)
+{
+	for (unsigned i = 0; i < TS_PER_DGRAM; i++) {
+		const uint8_t *p = d + 188 * i;
+		if (pid_of(p) != PID_AUDIO || !(p[1] & 0x40))
+			continue;
+		unsigned o = 4 + ((p[3] & 0x20) ? 1u + p[4] : 0u);
+		const uint8_t *e = p + o;
+		uint64_t pts = (uint64_t)(e[9] >> 1 & 7) << 30 | (uint64_t)e[10] << 22 |
+		               (uint64_t)(e[11] >> 1) << 15 | (uint64_t)e[12] << 7 | e[13] >> 1;
+		unsigned size = (unsigned)e[14] << 8 | e[15];
+		unsigned zero = 1, vucf_ok = 1;
+		/* the pairs in this packet: L/R bits zero; F (bit 0 of the L nibble) on pair 0 only */
+		for (unsigned k = 0; o + 18 + 7 * (k + 1) <= 188 && k < size / 7; k++) {
+			uint64_t v = 0;
+			for (int b = 0; b < 7; b++)
+				v = v << 8 | e[18 + 7 * k + b];
+			if ((v >> 32 & 0xFFFFFF) || (v >> 4 & 0xFFFFFF))
+				zero = 0;
+			if ((v >> 28 & 0xD) != (k == 0 ? 1u : 0u) || (v & 0xD))   /* V, U = 0; F */
+				vucf_ok = 0;
+		}
+		if (nspes < SPES_MAX) {
+			spes[nspes].pts = pts;
+			spes[nspes].n = size / 7;
+			spes[nspes].zero = zero;
+			spes[nspes].vucf_ok = vucf_ok;
+			nspes++;
+		}
+	}
+}
+
+/* Datagrams until the packet clock is at t (or the scripted queue is drained) */
+static void run_to(struct mux *m, uint64_t t)
+{
+	uint8_t d[TS_DGRAM];
+	while (pts_diff(t, mux_next_time(m)) > 0) {
+		mux_datagram(m, d);
+		collect_pes(d);
+	}
+}
+
+/* PES i continues PES i - 1 (at hz) within tol ticks */
+static int contiguous(unsigned i, uint32_t hz, unsigned tol)
+{
+	int64_t want = (int64_t)(spes[i - 1].n * 90000ull / hz);
+	int64_t d = pts_diff(spes[i].pts, spes[i - 1].pts) - want;
+	return d >= -(int64_t)tol && d <= (int64_t)tol;
+}
+
+static void silence_tests(void)
+{
+	static struct mux m;
+	static const struct mux_src src = { 0, s_get, s_rel };
+	static uint64_t w[192];
+	const uint64_t t0 = PTS_MASK - 50000;          /* crosses the 33-bit wrap */
+	for (int i = 0; i < 192; i++)
+		w[i] = (uint64_t)(i + 1) * 0x10001u | (i == 0 ? AUDW_B : 0);
+	qn = qh = 0;
+	nspes = 0;
+	mux_init(&m, &src, 4000000, 500, t0);
+	mux_set_silence(&m, 1);
+	EQU("silence: grace 100 ms (delay 500 ms)", 9000, m.sil_grace90);
+	/* no source audio: nothing within grace + one block, then 48 kHz silence from t0 */
+	run_to(&m, (t0 + 9000 + 360 - 300) & PTS_MASK);   /* a datagram is 237 ticks */
+	EQU("silence: none before the grace has passed", 0, m.c.sil_blocks);
+	run_to(&m, (t0 + 90000) & PTS_MASK);
+	CHECK("silence: ~1 s - 104 ms of blocks", m.c.sil_blocks >= 224 && m.c.sil_blocks <= 226);
+	EQU("silence: one run", 1, m.c.sil_runs);
+	EQU("silence: first PES at t0", t0, nspes ? spes[0].pts : 0);
+	unsigned bad = 0, nz = 0, vb = 0;
+	for (unsigned i = 0; i < nspes; i++) {
+		bad += i && !contiguous(i, 48000, 0);
+		nz += !spes[i].zero;
+		vb += !spes[i].vucf_ok;
+	}
+	EQU("silence: PES contiguous at 48 kHz (exact)", 0, bad);
+	EQU("silence: samples zero", 0, nz);
+	EQU("silence: V/U 0, F on the first sample", 0, vb);
+	EQU("silence: 192 samples per PES", 192, spes[1].n);
+	EQU("silence: none late", 0, m.c.late);
+	CHECK("silence: lead about delay - grace - block", m.c.min_lead90 > 9000 * 4 - 400 &&
+	      m.c.min_lead90 <= 45000 - 9000 - 360 + 10);
+	EQU("silence: no real blocks counted", 0, m.c.blocks);
+
+	/* a 44.1 kHz source starts: its first block (PTS 4.35 ms ago) after a gap behind the
+	 * silence: the gap is filled at 48 kHz, then the PMT changes, then the real PES */
+	uint64_t now = mux_next_time(&m);
+	uint64_t pr = (now - 392) & PTS_MASK;
+	unsigned n0 = nspes;
+	q[0] = (struct aud_block){ pr, 2, 0, 0, 0, { w, 0 }, { 192, 0 } };
+	q[1] = (struct aud_block){ (pr + 391) & PTS_MASK, 2, 1, 0, 0, { w, 0 }, { 192, 0 } };
+	qn = 2;
+	qh = 0;
+	run_to(&m, (now + 9000) & PTS_MASK);   /* ~26 fill PES take ~80 ms at 4 Mb/s */
+	EQU("transition: both real blocks muxed", 2, m.c.blocks);
+	unsigned ir = 0;
+	for (unsigned i = n0; i < nspes; i++)
+		if (spes[i].pts == pr)
+			ir = i;
+	CHECK("transition: the real PES with its own PTS", ir > n0);
+	bad = nz = 0;
+	for (unsigned i = n0; i < ir; i++) {
+		bad += !contiguous(i, 48000, 1);
+		nz += !spes[i].zero;
+	}
+	EQU("transition: gap fill contiguous (48 kHz, +-1 tick)", 0, bad);
+	EQU("transition: gap fill is silence", 0, nz);
+	CHECK("transition: real PES continues the fill (+-1 tick)", ir && contiguous(ir, 48000, 1));
+	CHECK("transition: real PES not zero", ir && !spes[ir].zero);
+	CHECK("transition: second real PES contiguous",
+	      ir && ir + 1 < nspes && contiguous(ir + 1, 44100, 0));
+	EQU("transition: PMT rate change once", 1, m.c.rate_changes);
+	EQU("transition: PMT rate 44100", 44100, m.aud_hz);
+	EQU("transition: no jump", 0, m.c.sil_jumps);
+
+	/* the source stops: silence again, at the last rate (44.1 kHz), from the real end */
+	unsigned n1 = nspes;
+	uint32_t runs = m.c.sil_runs;
+	run_to(&m, (now + 45000) & PTS_MASK);
+	EQU("stop: a new run", runs + 1, m.c.sil_runs);
+	EQU("stop: silence at 44.1 kHz", 44100, m.sil_hz);
+	CHECK("stop: silence after the real PES", n1 && nspes > n1 + 50 && contiguous(n1, 44100, 1));
+	bad = nz = 0;
+	for (unsigned i = n1; i < nspes; i++) {
+		bad += i > n1 && !contiguous(i, 44100, 1);   /* 391.84 ticks per block */
+		nz += !spes[i].zero;
+	}
+	EQU("stop: contiguous (44.1 kHz, +-1 tick)", 0, bad);
+	EQU("stop: zero", 0, nz);
+	EQU("stop: still one rate change", 1, m.c.rate_changes);
+
+	/* a real block that overlaps the silence already sent (should not happen: it would be
+	 * > 100 ms late): sent unchanged, counted */
+	now = mux_next_time(&m);
+	q[0] = (struct aud_block){ (m.a_end - 2000) & PTS_MASK, 2, 2, 0, 0, { w, 0 }, { 192, 0 } };
+	qn = 1;
+	qh = 0;
+	run_to(&m, (now + 100) & PTS_MASK);
+	EQU("overlap: counted as a jump", 1, m.c.sil_jumps);
+	EQU("overlap: the real block is still sent", 3, m.c.blocks);
+	EQU("no PES late", 0, m.c.late);
+
+	/* off (audio-only default): no silence at all */
+	static struct mux m2;
+	qn = qh = 0;
+	mux_init(&m2, &src, 4000000, 500, t0);
+	nspes = 0;
+	run_to(&m2, (t0 + 90000) & PTS_MASK);
+	EQU("silence off: no audio PES", 0, nspes);
+	EQU("silence off: no silence", 0, m2.c.sil_blocks);
+	/* a short PCR delay limits the grace to half of it */
+	mux_init(&m2, &src, 4000000, 40, t0);
+	mux_set_silence(&m2, 1);
+	EQU("silence: grace = delay / 2 (delay 40 ms)", 1800, m2.sil_grace90);
+}
+
 static void rtx_tests(void)
 {
 	static struct rtx r;
@@ -364,6 +527,7 @@ void ts_tests(void)
 {
 	vector_tests();
 	mux_tests();
+	silence_tests();
 	rtx_tests();
 	synth_tests();
 }
