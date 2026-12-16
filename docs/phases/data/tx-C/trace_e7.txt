@@ -1,0 +1,48 @@
+b.txp.lc.s       D3   pips   3  sum  0.308 ns  from ?? stuck at [('INT_R_X73Y127', 'GND_WIRE')] (0 unbitted candidates)
+b.txp.lc.s       D4   pips   3  sum  0.308 ns  from ?? stuck at [('INT_R_X73Y127', 'GND_WIRE')] (0 unbitted candidates)
+b.txp.lc.s       RST  pips  13  sum  2.437 ns  from CLBLM_L_X60Y54.CLBLM_LOGIC_OUTS18
+b.txp.lc.m       D1   pips   2  sum  0.138 ns  from ?? stuck at [('INT_R_X73Y128', 'VCC_WIRE')] (0 unbitted candidates)
+b.txp.lc.m       D2   pips   2  sum  0.138 ns  from ?? stuck at [('INT_R_X73Y128', 'VCC_WIRE')] (0 unbitted candidates)
+b.txp.lc.m       D3   pips   2  sum  0.138 ns  from ?? stuck at [('INT_R_X73Y128', 'VCC_WIRE')] (0 unbitted candidates)
+b.txp.lc.m       D4   pips   2  sum  0.138 ns  from ?? stuck at [('INT_R_X73Y128', 'VCC_WIRE')] (0 unbitted candidates)
+b.txp.lc.m       D5   pips   2  sum  0.138 ns  from ?? stuck at [('INT_R_X73Y128', 'VCC_WIRE')] (0 unbitted candidates)
+b.txp.lc.m       D6   pips   3  sum  0.308 ns  from ?? stuck at [('INT_R_X73Y128', 'GND_WIRE')] (0 unbitted candidates)
+b.txp.lc.m       D7   pips   3  sum  0.308 ns  from ?? stuck at [('INT_R_X73Y128', 'GND_WIRE')] (0 unbitted candidates)
+b.txp.lc.m       D8   pips   3  sum  0.308 ns  from ?? stuck at [('INT_R_X73Y128', 'GND_WIRE')] (0 unbitted candidates)
+b.txp.lc.m       RST  pips  11  sum  2.310 ns  from CLBLM_L_X60Y54.CLBLM_LOGIC_OUTS18
+b.txp.l2.s       D3   pips   9  sum  1.623 ns  from CLBLM_R_X71Y74.CLBLM_LOGIC_OUTS2
+b.txp.l2.s       D4   pips  10  sum  1.630 ns  from CLBLM_R_X71Y76.CLBLM_LOGIC_OUTS5
+b.txp.l2.s       RST  pips  12  sum  2.239 ns  from CLBLM_L_X60Y54.CLBLM_LOGIC_OUTS18
+b.txp.l2.m       D1   pips   9  sum  1.313 ns  from INT_R_X71Y96.LOGIC_OUTS3
+b.txp.l2.m       D2   pips   9  sum  1.494 ns  from CLBLL_L_X70Y74.CLBLL_LOGIC_OUTS3
+b.txp.l2.m       D3   pips   8  sum  1.377 ns  from INT_R_X71Y78.LOGIC_OUTS0
+b.txp.l2.m       D4   pips   9  sum  1.485 ns  from CLBLM_R_X71Y79.CLBLM_LOGIC_OUTS2
+b.txp.l2.m       D5   pips   9  sum  1.424 ns  from INT_R_X71Y78.LOGIC_OUTS1
+b.txp.l2.m       D6   pips   9  sum  1.451 ns  from CLBLM_R_X71Y78.CLBLM_LOGIC_OUTS18
+b.txp.l2.m       D7   pips   9  sum  1.388 ns  from INT_R_X71Y84.LOGIC_OUTS7
+b.txp.l2.m       D8   pips   9  sum  1.452 ns  from INT_R_X71Y78.LOGIC_OUTS19
+b.txp.l2.m       RST  pips  11  sum  2.310 ns  from CLBLM_L_X60Y54.CLBLM_LOGIC_OUTS18
+b.txp.l1.s       D3   pips   6  sum  0.688 ns  from INT_L_X66Y128.LOGIC_OUTS_L18
+b.txp.l1.s       D4   pips   6  sum  0.686 ns  from INT_L_X66Y128.LOGIC_OUTS_L3
+b.txp.l1.s       RST  pips  16  sum  2.866 ns  from CLBLM_L_X60Y54.CLBLM_LOGIC_OUTS18
+b.txp.l1.m       D1   pips  10  sum  1.673 ns  from CLBLL_L_X70Y83.CLBLL_LOGIC_OUTS7
+b.txp.l1.m       D2   pips   6  sum  0.740 ns  from INT_R_X65Y133.LOGIC_OUTS1
+b.txp.l1.m       D3   pips   7  sum  0.931 ns  from INT_R_X69Y116.LOGIC_OUTS19
+b.txp.l1.m       D4   pips   6  sum  0.797 ns  from INT_R_X69Y117.LOGIC_OUTS1
+b.txp.l1.m       D5   pips   9  sum  1.453 ns  from INT_L_X70Y90.LOGIC_OUTS_L17
+b.txp.l1.m       D6   pips   8  sum  1.310 ns  from INT_L_X70Y86.LOGIC_OUTS_L10
+b.txp.l1.m       D7   pips   7  sum  0.878 ns  from INT_R_X65Y124.LOGIC_OUTS19
+b.txp.l1.m       D8   pips   6  sum  0.730 ns  from INT_L_X66Y128.LOGIC_OUTS_L1
+b.txp.l1.m       RST  pips  15  sum  2.728 ns  from CLBLM_L_X60Y54.CLBLM_LOGIC_OUTS18
+b.txp.l0.s       D3   pips  10  sum  1.729 ns  from CLBLM_R_X69Y75.CLBLM_LOGIC_OUTS16
+b.txp.l0.s       D4   pips   7  sum  0.929 ns  from CLBLM_R_X69Y110.CLBLM_LOGIC_OUTS1
+b.txp.l0.s       RST  pips  12  sum  2.353 ns  from CLBLM_L_X60Y54.CLBLM_LOGIC_OUTS18
+b.txp.l0.m       D1   pips  10  sum  1.715 ns  from INT_R_X69Y75.LOGIC_OUTS8
+b.txp.l0.m       D2   pips   8  sum  1.400 ns  from CLBLL_L_X70Y83.CLBLL_LOGIC_OUTS18
+b.txp.l0.m       D3   pips  10  sum  1.760 ns  from INT_R_X69Y76.LOGIC_OUTS1
+b.txp.l0.m       D4   pips  10  sum  1.727 ns  from CLBLM_R_X69Y75.CLBLM_LOGIC_OUTS18
+b.txp.l0.m       D5   pips  10  sum  1.729 ns  from CLBLM_R_X69Y76.CLBLM_LOGIC_OUTS16
+b.txp.l0.m       D6   pips   9  sum  1.447 ns  from INT_R_X71Y80.LOGIC_OUTS3
+b.txp.l0.m       D7   pips   9  sum  1.458 ns  from INT_L_X70Y83.LOGIC_OUTS_L1
+b.txp.l0.m       D8   pips  10  sum  1.665 ns  from INT_R_X69Y75.LOGIC_OUTS1
+b.txp.l0.m       RST  pips  12  sum  2.305 ns  from CLBLM_L_X60Y54.CLBLM_LOGIC_OUTS18
