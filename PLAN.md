@@ -227,6 +227,20 @@ is still high quality, e.g. crowd_run 40.6 dB at 148 Mb/s (IDR-10).
   4f5b274, bench `sim/hdmi/run.py hpd_seq`). A pre-configuration
   pull-down cannot be set from the XDC. See `docs/todo-results.md` H.
   Workaround: press BTN2 once after a cold start.
+- **Input range override** (2026-12-15, user: TODO). The video front end picks its
+  colour conversion from the source's AVI InfoFrame with the CEA-861 defaults
+  (`rtl/fe/fe_frame.v`: RGB with Q = 0 on a CE format such as 1080p60 is taken as
+  limited 16-235). A PC that sends full-range RGB without setting Q = 2 then gets
+  stretched: crushed blacks, clipped whites, oversaturated colour (suspected in the
+  first board recordings: too dark, oversaturated; to be confirmed with
+  `tools/boardtest/run.sh --pattern`). Add a setting `in_range=auto|full|limited`:
+  two of the reserved `FE_CFG` bits ([3:2], docs/encoder-interface.md 0x7C,
+  docs/frontend-interface.md `fe_cfg`) override `rgb_lim` (and YCbCr `YQ`) in
+  `fe_frame`; the pump passes the setting through (`venc_pl_start`), docs/protocol.md.
+  Small RTL change with sim/fe benches (`test_frame`, `test_csc`, `test_video`); a new
+  bitstream but no floorplan change (the same plan D93 + `-o place-from` flow). Until
+  then: set the source to limited RGB or to label full range (e.g. Intel
+  `xrandr --set "Broadcast RGB" "Limited 16:235"`).
 
 ### Later TODOs (tooling)
 - **nextpnr: count LUT sites, not cells (T1). Done** (fork commit

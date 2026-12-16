@@ -73,6 +73,12 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   `build/handoff/bt29.tgz` (`tools/boardtest/make_bt.sh`; run.sh: JTAG load of the cp29 E5 bitstream + pump,
   mirrorctl mode A recording at 20 Mb/s, check_ts, results-bt29.tgz).
 
+- **Colours** (12-15): too dark / oversaturated / washed out in the board recordings. Suspected: full-range
+  RGB from the PC taken as limited by `fe_frame` (CEA-861 default for 1080p60). bt31 `run.sh --pattern`
+  and the new `fe_in`/`fe_in_range` status keys decide. TODO in PLAN "Later TODOs (HDMI)": an
+  `in_range=auto|full|limited` override via reserved `FE_CFG[3:2]` (new bitstream, no floorplan change).
+- **Rate control** (12-15): IDR QP pumping ("popping") fixed in 2d15f87 (agent); bt31 carries it.
+
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
   the first package whose post-placement timing is trustworthy for DSP paths. Netlist
