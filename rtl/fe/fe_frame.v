@@ -22,6 +22,9 @@
 // Y = 1 / 2 YCbCr 4:2:2 / 4:4:4: YQ = 1 full, else limited; BT.601 if C = 1, or C = 3 with
 // EC = 0, 2, 3 (xvYCC601, sYCC601, AdobeYCC601), or C = 0 and v_active <= 576; else BT.709
 // (BT.2020 is not converted). Y >= 3 (4:2:0 and reserved): unsupported.
+// Range override (cfg_range, fe_cfg[3:2]): 0 / 3 auto (the rules above), 1 full, 2 limited;
+// it replaces the range decision of every RGB input (DVI / no InfoFrame included) and of
+// YCbCr (YQ). A change of the effective format is a format change like any other.
 //
 // Stream: s_v with s_d (the tap pixel), s_sof on the frame's first pixel, s_eol on the
 // last pixel of each line, s_lastrow on every pixel of the last line. The per-frame
@@ -41,6 +44,7 @@ module fe_frame #(
 	input  wire [32:0] pts,          // 90 kHz PTS in this clock
 	input  wire        cfg_full,     // output range full
 	input  wire        cfg_every,    // encode every frame
+	input  wire [1:0]  cfg_range,    // input range: 0 / 3 auto, 1 full, 2 limited
 	input  wire        disc_set,     // downstream lost a frame
 	output reg         s_v = 1'b0,
 	output reg  [23:0] s_d,
@@ -102,7 +106,12 @@ module fe_frame #(
 	reg  [12:0] h_m1 = 13'd0, h_m2 = 13'd0;
 	reg  [11:0] v_m1 = 12'd0;
 	reg         w1 = 1'b0, w2 = 1'b0, v1 = 1'b0, v2 = 1'b0;
-	wire        rgb_lim = a_q == 2'd1 || (a_q != 2'd2 && a_vic >= 8'd2 && BUG != 18);
+	// range override (quasi-static); BUG 24: not applied to YCbCr; BUG 25: 3 taken as limited
+	wire        o_full = cfg_range == 2'd1;
+	wire        o_lim  = cfg_range == 2'd2 || (cfg_range == 2'd3 && BUG == 25);
+	wire        o_on   = o_full || o_lim;
+	wire        rgb_lim = o_on ? o_lim : a_q == 2'd1 || (a_q != 2'd2 && a_vic >= 8'd2 && BUG != 18);
+	wire        ycc_full = (o_on && BUG != 24) ? o_full : a_yq == 2'd1;
 	wire        is601 = a_c == 2'd1 || (a_c == 2'd3 && (a_ec == 3'd0 || a_ec == 3'd2 || a_ec == 3'd3)) ||
 	                    (a_c == 2'd0 && sd);
 	reg         full_r = 1'b0;              // cfg_full, registered
@@ -118,13 +127,13 @@ module fe_frame #(
 		sd <= v_active <= 12'd576;
 		if (pend) begin
 		end else if (!a_on) begin
-			f_type <= 3'd0; f_422 <= 1'b0; f_unsup <= 1'b0;
+			f_type <= {2'd0, o_lim}; f_422 <= 1'b0; f_unsup <= 1'b0;
 		end else if (a_y == 3'd0) begin
 			f_type <= {2'd0, rgb_lim}; f_422 <= 1'b0; f_unsup <= 1'b0;
 		end else if (a_y > 3'd2) begin
 			f_type <= 3'd0; f_422 <= 1'b0; f_unsup <= 1'b1;
 		end else begin
-			f_type <= {is601 ? 2'd2 : 2'd1, a_yq == 2'd1};
+			f_type <= {is601 ? 2'd2 : 2'd1, ycc_full};
 			f_422  <= a_y == 3'd1;
 			f_unsup <= 1'b0;
 		end

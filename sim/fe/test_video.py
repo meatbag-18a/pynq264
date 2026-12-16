@@ -132,6 +132,55 @@ async def formats_limited(dut):
     await formats(dut, 0)
 
 
+RANGE_STEPS = (
+    # avi fields, hdmi, override (fe_cfg[3:2]); every step changes the effective format
+    (dict(y=0, q=0, vic=16), 1, 0),            # RGB, CE default: limited
+    (dict(y=0, q=0, vic=16), 1, 1),            # ... forced full
+    (dict(y=0, q=0, vic=16), 1, 2),            # ... forced limited
+    (dict(y=0, q=2, vic=16), 1, 0),            # RGB Q = 2: full
+    (dict(y=0, q=2, vic=16), 1, 2),            # ... forced limited
+    (dict(y=2, c=2, yq=1), 1, 2),              # YCbCr 4:4:4 BT.709 YQ = 1, forced limited
+    (dict(y=2, c=2, yq=1), 1, 1),              # ... forced full
+    (dict(y=2, c=2, yq=0), 1, 3),              # YQ = 0, 3 = auto: limited
+    (dict(y=1, c=1, yq=0), 1, 1),              # YCbCr 4:2:2 BT.601 YQ = 0, forced full
+    (dict(y=1, c=1, yq=2), 1, 0),              # ... YQ = 2, auto: limited
+    (dict(), 0, 2),                            # DVI, forced limited
+    (dict(), 0, 0),                            # DVI, auto: full
+)
+
+
+@cocotb.test()
+async def range_override(dut):
+    """Input range override fe_cfg[3:2] (0 / 3 auto, 1 full, 2 limited) end to end against
+    the model: RGB and YCbCr inputs with Q / YQ = 0 / 1 / 2 and DVI; the override changes on
+    the fly (it reaches fe_frame through the fe_cfg synchroniser), each change of the
+    effective format reloads the coefficients between frames and never hands over a mixed
+    frame; flags carry the effective range."""
+    vid, enc, hp = await setup(dut, cfg=1)
+    rng = np.random.default_rng(40)
+    w, h = 48, 32
+    t = slow(w, h)
+    base = 0
+    for k, (avi, hdmi, ovr) in enumerate(RANGE_STEPS):
+        n = 6 if k == 0 else 4                 # the first: the mode detector starts up
+        word = M.avi_word(**avi)
+        dut.vid_avi.value = word
+        vid.hdmi = hdmi
+        dut.fe_cfg.value = 1 | (ovr << 2)
+        in_type, is422, ycc, lim, _ = M.decode_avi(word, hdmi, h, ovr)
+        frames = [rand_frame(rng, w, h, "random" if j % 2 else "ramp") for j in range(n)]
+        n0 = len(enc.frames)
+        await send(vid, t, frames)
+        new = enc.frames[n0:]
+        idx = match(new, expect(frames, 2 * in_type + 1, is422))
+        dut._log.info(f"{avi} hdmi={hdmi} override={ovr} -> set {2 * in_type + 1}: frames {idx}")
+        assert len(idx) >= 2 and idx == list(range(idx[0], n)), (avi, hdmi, ovr, idx)
+        check_meta(vid, new, idx, t, ycc=int(ycc), lim=int(lim), pts0=base)
+        base += n
+    await finish(dut, vid, hp, t)
+    assert int(dut.fe_err.value) == 0 and enc.drops == 0
+
+
 @cocotb.test()
 async def frame_rate(dut):
     """A source faster than the threshold (60 fps class) is encoded every second frame, a

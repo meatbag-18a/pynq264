@@ -102,6 +102,7 @@ async def init(dut, cfg_full=1, cfg_every=1):
     dut.pts.value = 0
     dut.cfg_full.value = cfg_full
     dut.cfg_every.value = cfg_every
+    dut.cfg_range.value = 0
     dut.disc_set.value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, 4)
@@ -192,6 +193,52 @@ async def avi_decode(dut):
             assert (s["sel"], s["is422"], s["ycc"], s["lim"]) == (2 * in_type + full, int(is422), int(ycc), int(lim)), \
                 ((hdmi, valid, y, q, yq, c, ec, vic, v, full), s)
         prev = key
+
+
+@cocotb.test()
+async def range_override(dut):
+    """Input range override (cfg_range = fe_cfg[3:2]: 0 / 3 auto, 1 full, 2 limited) against
+    the model: RGB with Q = 0 / 1 / 2 on CE and IT VICs, YCbCr 4:4:4 / 4:2:2 (BT.709 and
+    BT.601) with YQ = 0 / 1 / 2, DVI and no InfoFrame, both output ranges (frames cut after
+    one line). A change of the override alone (same InfoFrame, whole frames) is a format
+    change: one frame skipped, the next captured with the new set and the discontinuity flag."""
+    src = await init(dut)
+    combos = [(1, 1, 0, q, 0, 0, vic, 720) for q in range(3) for vic in (1, 16)]
+    combos += [(1, 1, y, 0, yq, c, 16, v) for y in (1, 2) for yq in range(3) for (c, v) in ((2, 720), (0, 480))]
+    combos += [(0, 1, 0, 0, 0, 0, 16, 720), (1, 0, 0, 0, 0, 0, 16, 720)]
+    for full in (1, 0):
+        dut.cfg_full.value = full
+        for (hdmi, valid, y, q, yq, c, vic, v) in combos:
+            avi = M.avi_word(valid, y, c, 0, q, yq, vic)
+            dut.avi.value = avi
+            m = mode_word(8, v)
+            for ovr in (0, 1, 2, 3, 1, 0, 2):
+                dut.cfg_range.value = ovr
+                k0 = len(src.sofs)
+                for _ in range(3):
+                    await src.frame(8, v, mode=m, hdmi=hdmi, lines=1)
+                in_type, is422, ycc, lim, uns = M.decode_avi(avi, hdmi, v, ovr)
+                case = (hdmi, valid, y, q, yq, c, vic, v, full, ovr)
+                assert not uns and int(dut.unsup.value) == 0, case
+                new = src.sofs[k0:]
+                assert len(new) >= 2, (case, new)
+                s = new[-1]
+                assert (s["sel"], s["is422"], s["ycc"], s["lim"]) == (2 * in_type + full, int(is422), int(ycc), int(lim)), \
+                    (case, s)
+    # the override flips the effective format: the next frame is skipped, then captured
+    # with the new set and disc = 1
+    dut.cfg_full.value = 1
+    dut.avi.value = M.avi_word(1, 0, 0, 0, 0, 0, 16)           # RGB, Q = 0, VIC 16: limited
+    dut.cfg_range.value = 0
+    for _ in range(3):
+        await src.frame(8, 2)
+    assert src.sofs[-1]["sel"] == 3
+    k0, n0 = len(src.sofs), src.nframe
+    dut.cfg_range.value = 1
+    for _ in range(3):
+        await src.frame(8, 2)
+    new = src.sofs[k0:]
+    assert [(s["n"] - n0, s["sel"], s["disc"], s["lim"]) for s in new] == [(2, 1, 1, 0), (3, 1, 0, 0)], new
 
 
 @cocotb.test()

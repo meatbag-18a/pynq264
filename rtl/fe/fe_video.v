@@ -13,13 +13,14 @@
 // The passthrough does not depend on this block: its only inputs from the HDMI side are
 // the tap, the mode detector's values, the AVI fields and the PTS.
 //
-// Clock crossings: the FIFOs; fe_cfg[1:0] (quasi-static) by two flops into the pixel
+// Clock crossings: the FIFOs; fe_cfg[3:0] (quasi-static) by two flops into the pixel
 // clock; the PTS by Gray code (pts_sync); `unsup` (a level) and the overflow event (a
 // toggle) by two flops into FCLK0; the video reset, stretched to 32 pixel clocks, by two
 // flops into FCLK0 (it flushes the FIFOs' read sides and ends the frame in progress).
 //
 // fe_cfg: [0] output range full (1) or limited (0); [1] encode every frame (0: every
-// second frame of sources faster than 37.5 fps). fe_err (sticky until fe_enable falls):
+// second frame of sources faster than 37.5 fps); [3:2] input range override (0 / 3 auto
+// from the AVI InfoFrame, 1 full, 2 limited; fe_frame). fe_err (sticky until fe_enable falls):
 // [0] AXI write error, [1] FIFO overflow (a frame was lost in the pixel domain), [2]
 // unsupported mode or input format, [3] internal framing error (should never be set).
 `default_nettype none
@@ -104,8 +105,8 @@ module fe_video #(
 		else
 			vrst_p <= vrst && vrst_cnt != 5'd31;
 
-	wire [1:0]  cfg_v;
-	sync_bits #(2) scfg (.clk(vid_clk), .d(fe_cfg[1:0]), .q(cfg_v));
+	wire [3:0]  cfg_v;
+	sync_bits #(4) scfg (.clk(vid_clk), .d(fe_cfg[3:0]), .q(cfg_v));
 	wire [32:0] pts_v;
 	pts_sync spts (.clk(vid_clk), .gray(pts_gray), .pts(pts_v));
 
@@ -119,7 +120,7 @@ module fe_video #(
 	wire [3:0]  hdr_vpad;
 	wire        hdr_disc, hdr_ycc, hdr_lim;
 	fe_frame #(.HALVE_BELOW(HALVE_BELOW), .BUG(BUG)) frame (.clk(vid_clk), .rst(vrst), .tap(vid_tap), .mode(vid_mode),
-		.avi(vid_avi), .pts(pts_v), .cfg_full(cfg_v[0]), .cfg_every(cfg_v[1]), .disc_set(ovf),
+		.avi(vid_avi), .pts(pts_v), .cfg_full(cfg_v[0]), .cfg_every(cfg_v[1]), .cfg_range(cfg_v[3:2]), .disc_set(ovf),
 		.s_v(s_v), .s_d(s_d), .s_sof(s_sof), .s_eol(s_eol), .s_lastrow(s_lastrow), .s_abort(s_abort),
 		.sel_req(sel_req), .csc_sel(sel), .csc_ready(csc_ready), .hold(csc_hold), .is422(is422), .hdr_pts(hdr_pts), .hdr_mbw(hdr_mbw), .hdr_mbh(hdr_mbh),
 		.hdr_vpad(hdr_vpad), .hdr_disc(hdr_disc), .hdr_ycc(hdr_ycc), .hdr_lim(hdr_lim), .unsup(unsup));

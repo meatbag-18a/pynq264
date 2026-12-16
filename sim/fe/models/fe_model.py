@@ -128,18 +128,24 @@ def avi_word(valid=1, y=0, c=0, ec=0, q=0, yq=0, vic=0):
     return (valid << 20) | (vic << 12) | (yq << 10) | (q << 8) | (ec << 5) | (c << 3) | y
 
 
-def decode_avi(avi, hdmi, v_active):
-    """The format decision of fe_frame: -> (in_type, is422, ycc, limited, unsupported)."""
+def decode_avi(avi, hdmi, v_active, ovr=0):
+    """The format decision of fe_frame: -> (in_type, is422, ycc, limited, unsupported).
+    ovr: input range override (fe_cfg[3:2]): 0 / 3 auto, 1 full, 2 limited."""
     valid = (avi >> 20) & 1
     vic, yq, q = (avi >> 12) & 0xFF, (avi >> 10) & 3, (avi >> 8) & 3
     ec, c, y = (avi >> 5) & 7, (avi >> 3) & 3, avi & 7
     if not (hdmi and valid):
-        return 0, False, False, False, False
+        lim = ovr == 2
+        return (1 if lim else 0), False, False, lim, False
     if y == 0:
         lim = q == 1 or (q in (0, 3) and vic >= 2)
+        if ovr in (1, 2):
+            lim = ovr == 2
         return (1 if lim else 0), False, False, lim, False
     if y > 2:
         return 0, False, False, False, True
     lim = yq != 1
+    if ovr in (1, 2):
+        lim = ovr == 2
     is601 = c == 1 or (c == 3 and ec in (0, 2, 3)) or (c == 0 and v_active <= 576)
     return (4 if is601 else 2) + (0 if lim else 1), y == 1, True, lim, False

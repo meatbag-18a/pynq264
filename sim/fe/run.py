@@ -70,12 +70,15 @@ BUGS = [
     (22, "pack", None, "fe_pack: busy_r ignores the chroma side's flags"),
     (23, "ds", None, "fe_ds: side signals not delayed with the registered line-buffer data"),
     (21, "csc", None, "fe_csc: offset / coefficient load strobes swapped"),
+    (24, "frame", "range_override", "fe_frame: input range override not applied to YCbCr"),
+    (25, "frame", "range_override", "fe_frame: input range override 3 taken as limited (not auto)"),
     # the same faults seen from fe_video end to end
     (4, "video", "rgb_small", "fe_ds rounding, end to end"),
     (11, "video", "rgb_small", "fe_inwr Cr offset, end to end"),
     (15, "video", "frame_rate", "fe_frame rate rule, end to end"),
     (16, "video", "mode_change_and_loss", "fe_frame line length, end to end"),
     (10, "video", "wide_backpressure", "fe_inwr row padding, end to end"),
+    (24, "video", "range_override", "fe_frame range override for YCbCr, end to end"),
 ]
 
 
