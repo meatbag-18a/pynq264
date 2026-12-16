@@ -88,6 +88,12 @@ module enc_top (
     output wire [31:0] sim_n_err
 );
     // ---------------------------------------------------------------- crossings
+    // the hard reset registered once here (timing: the core clock's reset synchroniser sits in
+    // the top, unlabelled, and floorplanning put it in the capture rectangle; cp31 E8's routed
+    // limit went from it through LUTs to S1. Now its only load is this register, and every
+    // block below sees the same reset one clock later)
+    reg         rst_q = 1'b1;
+    always @(posedge clk) rst_q <= rst;
     wire        x_srst_req, x_f_req, x_f_idr, x_srst_ack, x_f_ack, x_ev_commit, x_ev_err, x_ev_axi;
     wire        x_busy, x_ring_wait, x_axi_sticky, x_force_done;
     wire [1:0]  x_f_buf;
@@ -148,7 +154,7 @@ module enc_top (
     wire [31:0] nw_f_start, nw_f_len, nw_alloc, ring_size;
     wire [31:12] ring_base;
 
-    enc_seq seq (.clk(clk), .rst(rst),
+    enc_seq seq (.clk(clk), .rst(rst_q),
         .x_srst_req(x_srst_req), .x_f_req(x_f_req), .x_f_buf(x_f_buf), .x_f_pts(x_f_pts),
         .x_f_mbw(x_f_mbw), .x_f_mbh(x_f_mbh), .x_f_idr(x_f_idr), .x_f_dropped(x_f_dropped),
         .x_ring_base(x_ring_base), .x_ring_size(x_ring_size), .x_ref_base(x_ref_base),
@@ -181,7 +187,7 @@ module enc_top (
     wire [63:0] rd_data, wr_data;
     wire        wr_req_valid, wr_req_ready, wr_valid, wr_ready, wr_last;
 
-    h264_core core (.clk(clk), .rst(rst || core_rst),
+    h264_core core (.clk(clk), .rst(rst_q || core_rst),
         .start(core_start), .busy(core_busy), .done(core_done),
         .mb_width(mb_width), .mb_height(mb_height), .qp(c_qp), .slice_type(!c_idr), .idr(c_idr),
         .frame_num(frame_num), .idr_pic_id(idr_pic_id), .wd_limit(wd_limit),
@@ -204,20 +210,20 @@ module enc_top (
         .sim_n_err(sim_n_err));
 
     // ---------------------------------------------------------------- DDR side
-    enc_feeder feeder (.clk(clk), .rst(rst), .start(fd_start), .base(fd_base), .mbw(mb_width),
+    enc_feeder feeder (.clk(clk), .rst(rst_q), .start(fd_start), .base(fd_base), .mbw(mb_width),
         .mbh(mb_height), .abort(fd_abort), .busy(fd_busy), .err(fd_err),
         .pix_valid(pix_valid), .pix_ready(pix_ready), .pix_data(pix_data), .pix_sof(pix_sof),
         .pix_eol(pix_eol),
         .araddr(in_araddr), .arlen(in_arlen), .arvalid(in_arvalid), .arready(in_arready),
         .rdata(in_rdata), .rresp(in_rresp), .rlast(in_rlast), .rvalid(in_rvalid), .rready(in_rready));
 
-    enc_axird refrd (.clk(clk), .rst(rst), .flush(flush), .idle(rr_idle), .err(rr_err),
+    enc_axird refrd (.clk(clk), .rst(rst_q), .flush(flush), .idle(rr_idle), .err(rr_err),
         .req_valid(rd_req_valid), .req_ready(rd_req_ready), .req_addr(rd_req_addr), .req_len(rd_req_len),
         .dat_valid(rd_valid), .dat_ready(rd_ready), .dat_data(rd_data), .dat_last(rd_last),
         .araddr(ref_araddr), .arlen(ref_arlen), .arvalid(ref_arvalid), .arready(ref_arready),
         .rdata(ref_rdata), .rresp(ref_rresp), .rlast(ref_rlast), .rvalid(ref_rvalid), .rready(ref_rready));
 
-    enc_axiwr recwr (.clk(clk), .rst(rst), .flush(flush), .idle(rw_idle), .flushing(rw_flushing),
+    enc_axiwr recwr (.clk(clk), .rst(rst_q), .flush(flush), .idle(rw_idle), .flushing(rw_flushing),
         .err(rw_err),
         .req_valid(wr_req_valid), .req_ready(wr_req_ready), .req_addr(wr_req_addr), .req_len(wr_req_len),
         .dat_valid(wr_valid), .dat_ready(wr_ready), .dat_data(wr_data),
@@ -225,7 +231,7 @@ module enc_top (
         .wdata(rec_wdata), .wstrb(rec_wstrb), .wlast(rec_wlast), .wvalid(rec_wvalid), .wready(rec_wready),
         .bresp(rec_bresp), .bvalid(rec_bvalid), .bready(rec_bready));
 
-    enc_nalwr nalwr (.clk(clk), .clr(nw_clr || rst), .stop(flush), .axi_idle(nw_axi_idle),
+    enc_nalwr nalwr (.clk(clk), .clr(nw_clr || rst_q), .stop(flush), .axi_idle(nw_axi_idle),
         .ring_base(ring_base), .ring_size(ring_size), .rd_ptr(rd_ptr_c),
         .open(nw_open), .close(nw_close), .f_done(nw_f_done), .f_start(nw_f_start), .f_len(nw_f_len),
         .f_axi_err(nw_f_axi_err), .f_ovf(nw_f_ovf), .ring_wait(x_ring_wait), .alloc(nw_alloc),
