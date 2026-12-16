@@ -91,7 +91,8 @@ const char *venc_pl_open(uint16_t *w, uint16_t *h)
 	return 0;
 }
 
-const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit, int full_range, int every_frame)
+const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit, int full_range, int every_frame,
+                                     unsigned in_range)
 {
 	encw(ENC_CTRL, 0);
 	encw(ENC_RING_BASE, NAL_RING_BASE);
@@ -99,7 +100,9 @@ const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit, i
 	encw(ENC_IN_BASE, ENC_IN_BASE_ADDR);
 	encw(ENC_REF_BASE, ENC_REF_BASE_ADDR);
 	/* 50/60 fps sources are halved (PLAN.md: 1080p30) unless frames=all; the range must match the SPS's VUI */
-	encw(ENC_FE_CFG, (full_range ? ENC_FE_FULL_RANGE : 0u) | (every_frame ? ENC_FE_EVERY_FRAME : 0u));
+	/* in_range overrides the input range the front end takes from the AVI InfoFrame */
+	encw(ENC_FE_CFG, (full_range ? ENC_FE_FULL_RANGE : 0u) | (every_frame ? ENC_FE_EVERY_FRAME : 0u) |
+	                 ENC_FE_IN_RANGE(in_range));
 	encw(ENC_IDR_INTERVAL, idr_interval);
 	encw(ENC_WD_LIMIT, wd_limit);
 	return &hal;

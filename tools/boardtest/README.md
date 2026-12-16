@@ -18,7 +18,7 @@ RJ45 straight to this host).
 
 ```bash
 sha256sum -c bt34.tgz.sha256 && tar xzf bt34.tgz && cd bt34
-./run.sh          # 60 s, 1080p60 (frames=all), 100 Mb/s; --seconds S --bitrate R --frames half|all --qp-min N
+./run.sh          # 60 s, 1080p60 (frames=all), 100 Mb/s; --seconds S --bitrate R --frames half|all --qp-min N --in-range auto|full|limited
 ./run.sh --pattern --seconds 20   # colour check: shows tools/pattern.png full screen on this host, checks the codes
                                   # (from a terminal on that desktop; --screen N if the board is display N)
 ```

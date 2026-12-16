@@ -70,6 +70,10 @@
 
 #define ENC_FE_FULL_RANGE   (1u << 0)   /* output range: 1 full (reset), 0 limited */
 #define ENC_FE_EVERY_FRAME  (1u << 1)   /* 1: encode every frame of 50/60 fps sources */
+#define ENC_FE_IN_RANGE(x)  (((x) & 3u) << 2) /* input range override: 0 / 3 auto (AVI InfoFrame), */
+#define ENC_FE_IN_AUTO      0u                /*   1 full, 2 limited */
+#define ENC_FE_IN_FULL      1u
+#define ENC_FE_IN_LIMITED   2u
 #define ENC_FE_ERR_AXI      (1u << 0)   /* FE_STATUS: input-frame write error */
 #define ENC_FE_ERR_OVF      (1u << 1)   /*            FIFO overflow */
 #define ENC_FE_ERR_MODE     (1u << 2)   /*            unsupported mode or input format */

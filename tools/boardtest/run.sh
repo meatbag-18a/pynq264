@@ -2,15 +2,18 @@
 # Mode A board test on the PYNQ-Z1 from this host (JTAG over the board's micro-USB, Ethernet
 # straight to the board). See README.md. Usage:
 #   ./run.sh [--seconds S] [--bitrate R] [--frames all|half] [--qp-min N] [--pattern]
+#            [--in-range auto|full|limited]
 #            (defaults: 60 s, 100M, all = 1080p60, qp_min 10 = the board's default)
 #   --pattern: show tools/pattern.png full screen on this host (the HDMI source) during the
 #   recording (mpv, feh or ffplay; this host's desktop session) and check the recorded colours;
 #   --screen N: the display (0, 1, ...) that feeds the board, if this host has more than one
+#   --in-range: input range override (pump in_range, FE_CFG[3:2]); auto (default) follows the
+#   source's AVI InfoFrame, full / limited force it (a PC sending full-range RGB unlabelled)
 # Steps: checks -> load (ps7_init, bitstream, pump) -> wait for the board on the network ->
 # status -> record mode A (H.264 + audio) -> check -> ./collect.sh
 set -uo pipefail
 cd "$(dirname "$0")"
-SECS=60; RATE=100M; FRAMES=all; QPMIN=""; PATTERN=0; SCREEN=""
+SECS=60; RATE=100M; FRAMES=all; QPMIN=""; PATTERN=0; SCREEN=""; INRANGE=auto
 while [[ $# -gt 0 ]]; do case $1 in
 	--seconds) SECS=$2; shift 2 ;;
 	--bitrate) RATE=$2; shift 2 ;;
@@ -18,6 +21,8 @@ while [[ $# -gt 0 ]]; do case $1 in
 	--qp-min) QPMIN=$2; shift 2 ;;
 	--pattern) PATTERN=1; shift ;;
 	--screen) SCREEN=$2; shift 2 ;;
+	--in-range) INRANGE=$2; shift 2
+		case $INRANGE in auto|full|limited) ;; *) echo "--in-range: auto, full or limited" >&2; exit 2 ;; esac ;;
 	*) echo "unknown option $1" >&2; exit 2 ;;
 esac; done
 mkdir -p out; exec > >(tee -a out/run.log) 2>&1
@@ -93,9 +98,9 @@ if [[ $PATTERN == 1 ]]; then
 fi
 
 # --- record mode A: H.264 + audio from the PL, ${SECS} s
-log "recording ${SECS} s: mode=a source=pl bitrate=${RATE} frames=${FRAMES}${QPMIN:+ qp_min=$QPMIN}"
+log "recording ${SECS} s: mode=a source=pl bitrate=${RATE} frames=${FRAMES}${QPMIN:+ qp_min=$QPMIN} in_range=${INRANGE}"
 "${MC[@]}" record out/rec.mkv --seconds "$SECS" --ts out/rec.ts \
-	--set mode=a --set source=pl --set bitrate="$RATE" --set frames="$FRAMES" ${QPMIN:+--set qp_min=$QPMIN} 2>&1 | tee out/record.log
+	--set mode=a --set source=pl --set bitrate="$RATE" --set frames="$FRAMES" ${QPMIN:+--set qp_min=$QPMIN} --set in_range="$INRANGE" 2>&1 | tee out/record.log
 rc=${PIPESTATUS[0]}
 log "mirrorctl record exit $rc"
 [[ -n $VPID ]] && kill $VPID 2>/dev/null

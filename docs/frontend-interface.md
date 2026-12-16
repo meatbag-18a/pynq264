@@ -57,7 +57,7 @@ From the encoder half to the video half:
 | signal | meaning |
 |---|---|
 | `fe_enable` | 0: the video half writes nothing and gives all buffers back |
-| `fe_cfg[31:0]` | quasi-static configuration from the registers: [0] output range (1 = full, default), [1] encode every frame (0 = halve 50/60 fps sources, default), [7:2] reserved; the encoder half adds the register and documents it |
+| `fe_cfg[31:0]` | quasi-static configuration from the registers: [0] output range (1 = full, default), [1] encode every frame (0 = halve 50/60 fps sources, default), [3:2] input range override (0 = auto, default, and 3: from the AVI InfoFrame with the CEA-861 defaults; 1 = full; 2 = limited; replaces the range decision for RGB, DVI and no InfoFrame included, and YCbCr `YQ`), [7:4] reserved; the encoder half adds the register and documents it |
 | `in_base[31:0]`, `axi_cache[3:0]`, `axi_prot[2:0]` | as above |
 | `rel_valid`, `rel_buf[1:0]` | pulse: the encoder is done with buffer `rel_buf`; it is free again |
 
@@ -69,7 +69,7 @@ From the video half to the encoder half:
 | `frm_buf[1:0]` | which buffer |
 | `frm_pts[32:0]` | 90 kHz PTS of the frame's first active line |
 | `frm_mbw[7:0]`, `frm_mbh[7:0]` | size in MBs (120 × 68 for 1080p) |
-| `frm_flags[7:0]` | [0] first frame after a mode change or a drop (the sequencer makes it an IDR), [1] input was YCbCr, [2] input range limited; rest 0 |
+| `frm_flags[7:0]` | [0] first frame after a mode change or a drop (the sequencer makes it an IDR), [1] input was YCbCr, [2] input range limited (as used, after the `fe_cfg[3:2]` override); rest 0 |
 | `drop_pulse` | one frame was dropped because no buffer was free |
 | `fe_err[3:0]` | sticky until `fe_enable` falls: [0] AXI write error, [1] FIFO overflow, [2] unsupported mode (interlaced, or larger than 1920 × 1088), [3] internal framing error (the FCLK0-side MB / row count disagrees with the frame header; should never fire) |
 

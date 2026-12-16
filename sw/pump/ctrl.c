@@ -28,6 +28,7 @@ void ctrl_init(struct ctrl *c, const struct ctrl_ops *ops)
 	c->cfg.qp_max = QP_MAX_DEFAULT;
 	c->cfg.full_range = 1;
 	c->cfg.every_frame = 0;
+	c->cfg.in_range = CFG_IN_RANGE_AUTO;
 	c->cfg.idr = IDR_DEFAULT;
 	c->cfg.bitrate = BITRATE_DEFAULT;
 }
@@ -56,13 +57,15 @@ unsigned ctrl_cfg_str(const struct ctrl_cfg *cfg, char *buf, unsigned cap)
 		fmt_snprintf(d, sizeof d, "%u", (unsigned)cfg->delay_ms);
 	return clamp(fmt_snprintf(buf, cap, "port=%u format=%s source=%s ts_rate=%u rtx_mbps=%u "
 	                          "delay_ms=%s synth_fs=%u mode=%s bitrate=%u rc=%s qp_min=%u "
-	                          "qp_max=%u idr=%u range=%s frames=%s", (unsigned)cfg->port,
+	                          "qp_max=%u idr=%u range=%s frames=%s in_range=%s", (unsigned)cfg->port,
 	                          ctrl_format_name(cfg->format), src_names[cfg->source & 1],
 	                          (unsigned)cfg->ts_rate, (unsigned)cfg->rtx_mbps, d,
 	                          (unsigned)cfg->synth_fs, cfg->mode == CFG_MODE_A ? "a" : "audio",
 	                          (unsigned)cfg->bitrate, cfg->rc == CFG_RC_VBR ? "vbr" : "cbr",
 	                          (unsigned)cfg->qp_min, (unsigned)cfg->qp_max, (unsigned)cfg->idr,
-	                          cfg->full_range ? "full" : "limited", cfg->every_frame ? "all" : "half"), cap);
+	                          cfg->full_range ? "full" : "limited", cfg->every_frame ? "all" : "half",
+	                          cfg->in_range == CFG_IN_RANGE_FULL ? "full" :
+	                          cfg->in_range == CFG_IN_RANGE_LIM ? "limited" : "auto"), cap);
 }
 
 /* word w (length n) equals s */
@@ -189,6 +192,15 @@ static const char *set_one(struct ctrl_cfg *cfg, const char *w, size_t n)
 			cfg->every_frame = 1;
 		else
 			return "err bad-value frames";
+	} else if (eqn(w, k, "in_range")) {
+		if (eqn(v, vn, "auto"))
+			cfg->in_range = CFG_IN_RANGE_AUTO;
+		else if (eqn(v, vn, "full"))
+			cfg->in_range = CFG_IN_RANGE_FULL;
+		else if (eqn(v, vn, "limited"))
+			cfg->in_range = CFG_IN_RANGE_LIM;
+		else
+			return "err bad-value in_range";
 	} else if (eqn(w, k, "synth_fs")) {
 		if (!word_uint(v, vn, &x) || (x != 32000 && x != 44100 && x != 48000))
 			return "err bad-value synth_fs";

@@ -10,8 +10,10 @@
  * else a short reason ("no-encoder-design", ...). Reads GP0 only after checking that the PL
  * is configured and the level shifters are on. */
 const char *venc_pl_open(uint16_t *w, uint16_t *h);
-/* Program the ring, IDR interval and watchdog with the engine disabled; returns the HAL */
-const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit, int full_range, int every_frame);
+/* Program the ring, IDR interval, watchdog and front end (output range, frame rate, input
+ * range override in_range = ENC_FE_IN_*) with the engine disabled; returns the HAL */
+const struct venc_hal *venc_pl_start(unsigned idr_interval, uint32_t wd_limit, int full_range, int every_frame,
+                                     unsigned in_range);
 /* Reset and enable (after venc_start has written the first QP) */
 void venc_pl_enable(void);
 void venc_pl_stop(void);

@@ -115,7 +115,7 @@ shifters are on, as for the capture engine.
 | 0x70 | PTS_HI | RO | [0] PTS bit 32 as of the last PTS_LO read |
 | 0x74 | IN_BASE | RW | input frame buffers: buffer i at IN_BASE + i × 4 MiB, i = 0–2; 4 KiB aligned. Reset 0x0E000000. Change only while disabled; taken at the soft reset |
 | 0x78 | REF_BASE | RW | reference frames at REF_BASE and REF_BASE + 4 MiB; 8 MiB aligned ([22:0] read 0). Reset 0x0A800000. Taken at the soft reset |
-| 0x7C | FE_CFG | RW | video half configuration (frontend-interface.md `fe_cfg`): [0] output range full (1, reset) or limited, [1] encode every frame of 50/60 fps sources (0, reset: every second one). Change only while disabled |
+| 0x7C | FE_CFG | RW | video half configuration (frontend-interface.md `fe_cfg`): [0] output range full (1, reset) or limited, [1] encode every frame of 50/60 fps sources (0, reset: every second one), [3:2] input range override (0, reset, or 3: auto from the AVI InfoFrame; 1 full; 2 limited; RGB and YCbCr input). Change only while disabled |
 | 0x80 | FE_STATUS | RO | [3:0] video half errors `fe_err` ([0] AXI write error, [1] FIFO overflow, [2] unsupported mode, [3] internal framing error; sticky until disable), [4] the encoder holds no input frame; of the last frame taken: [15:8] MBs wide, [23:16] MBs high, [31:24] its flags (frontend-interface.md `frm_flags`) |
 
 Counters are 32-bit, wrap, and are cleared by the soft reset. Offsets from 0x84 read 0.

@@ -31,6 +31,9 @@
 #define CFG_MODE_A          1       /* H.264 + audio (Phase 7) */
 #define CFG_RC_CBR          0       /* = RC_CBR (rc.h) */
 #define CFG_RC_VBR          1
+#define CFG_IN_RANGE_AUTO   0       /* = FE_CFG[3:2]: from the AVI InfoFrame (CEA-861 defaults) */
+#define CFG_IN_RANGE_FULL   1
+#define CFG_IN_RANGE_LIM    2
 #define CFG_DELAY_AUTO      0u      /* delay_ms=auto: 100 ms audio only, 500 ms mode A */
 
 #define TS_RATE_MIN         3500000u    /* audio needs ~3.04 Mb/s of TS at 48 kHz */
@@ -60,6 +63,7 @@ struct ctrl_cfg {
 	uint8_t qp_min, qp_max;
 	uint8_t full_range;         /* 1 full (default), 0 limited */
 	uint8_t every_frame;        /* frames=all: encode every frame of 50/60 fps sources (0: every second) */
+	uint8_t in_range;           /* input range override: CFG_IN_RANGE_* (FE_CFG[3:2]) */
 	uint16_t idr;               /* IDR interval in frames, 1 = all intra */
 	uint32_t bitrate;           /* video b/s (CBR target, VBR cap) */
 };

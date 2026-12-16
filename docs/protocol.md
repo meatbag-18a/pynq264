@@ -68,6 +68,7 @@ source: `err pl-not-configured`, `err pl-level-shifters-off`, `err no-capture-de
 | `idr` | 1-600 | 10 | IDR interval in frames (1 = all intra) |
 | `range` | `full`, `limited` | `full` | colour range signalled in the SPS VUI (`video_full_range_flag`) and used by the PL colour converter |
 | `frames` | `half`, `all` | `half` | mode A frame rate for 50/60 fps sources: `half` encodes every second frame (1080p30, the Phase 7 target), `all` every frame (1080p60/50; encoder `FE_CFG[1]`) |
+| `in_range` | `auto`, `full`, `limited` | `auto` | mode A input range: `auto` takes it from the source's AVI InfoFrame (CEA-861: RGB with Q = 0 on a CE format such as 1080p60 is limited; YCbCr: YQ = 1 full, else limited); `full` / `limited` override that for RGB and YCbCr input, e.g. a PC that sends full-range RGB without signalling it (encoder `FE_CFG[3:2]`). `range` is the output range |
 
 Errors: `err bad-key`, `err bad-value <key>`, `err bad-request`. Settings are kept until pump
 restarts and are listed at the end of every `status` reply.
@@ -275,7 +276,7 @@ other rate (fs code 0, 88.2 kHz and up) are skipped and counted (`aud_skipped`).
 
 ```
 $ python3 tools/pumpctl.py set ts_rate=4000000 synth_fs=48000
-ok set port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=auto synth_fs=48000 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full frames=half
+ok set port=5004 format=ts source=synth ts_rate=4000000 rtx_mbps=300 delay_ms=auto synth_fs=48000 mode=audio bitrate=240000000 rc=cbr qp_min=10 qp_max=51 idr=10 range=full frames=half in_range=auto
 $ python3 tools/pumpctl.py run --format rtx --seconds 20 --out rec.ts
 ok start 192.168.2.100:5004 rtx
 ...

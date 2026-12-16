@@ -180,7 +180,7 @@ void tsnet_poll(void)
 		if (tn.mode_a) {
 			struct venc_cfg vc = { c->bitrate, c->rc, c->qp_min, c->qp_max, c->idr,
 			                       c->full_range, tn.vw, tn.vh, tn.delay_ms };
-			venc_start(&tn.venc, venc_pl_start(c->idr, 150000u, c->full_range, c->every_frame), &vc);
+			venc_start(&tn.venc, venc_pl_start(c->idr, 150000u, c->full_range, c->every_frame, c->in_range), &vc);
 			venc_pl_enable();
 			mux_set_video(&tn.s.mux, &vsrc, c->rc == CFG_RC_VBR);
 		}
