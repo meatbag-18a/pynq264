@@ -217,7 +217,7 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
 
 ### 6.2 Running and resuming
 
-- `STALL_ROUTE_MIN=1440 ./run.sh` (screen session `cp-<tag>`), `./collect.sh` any time → the one
+- `STALL_ROUTE_MIN=1440 ./run.sh` (screen session `cp-<tag>`), `./collect.sh` any time (its table: Fmax per clock, core / pixel / aclk / sys, after placement and routed, `!` = below target; `TABLE_ONLY=1 DIR=<unpacked results> rtl/h264/eval/handoff/collect.sh` prints it for old results) → the one
   `results-<tag>.tgz` to bring back (unpack under `build/`, never into `build/handoff/`).
 - **Resume after a shutdown:** `VARIANTS="<jobs not done>" ./run.sh`: a finished placement job
   (`out/X/exit` = 0) is reused, killed jobs start from scratch; close a stale screen session first.

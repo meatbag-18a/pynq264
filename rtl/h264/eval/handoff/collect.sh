@@ -4,21 +4,50 @@
 # runs) and the top.fasm of every variant that routed. routed.json files stay behind.
 set -uo pipefail
 cd "$(dirname "$0")"
-TAG=$(cat TAG); S=summary; mkdir -p $S
+if [[ -z ${TABLE_ONLY:-} ]]; then TAG=$(cat TAG); S=summary; mkdir -p $S; fi
 export PRJXRAY_DB_DIR=$PWD/tools/db
-{
-printf '%-4s %-6s %-6s %-8s %-8s %-7s %-11s %-11s %s\n' var iters min@it min last routed placed_fmax routed_fmax "clock router [placer]"
+# One row per job; for each clock we care about (core, pixel, FCLK0 = aclk, clk_sys) its Fmax after placement
+# ("P", the first report in the log: the placer's, or the reload's before routing) and after routing ("R", the
+# last report; "-" until the route finishes). "!" marks a clock below its target. TABLE_ONLY=1 [DIR=results dir]
+# prints just this table (also for an unpacked results-<tag>.tgz).
+fmax_cols() {   # <placement pnr.log or -> <route pnr.log or -> <routed yes|no>: "core P/R  px P/R  aclk P/R  sys P/R"
+	awk -v routed="$3" '
+		/Max frequency for clock/ {
+			match($0, /clock +'"'"'[^'"'"']*'"'"'/); c = substr($0, RSTART, RLENGTH); sub(/clock +'"'"'/, "", c); sub(/'"'"'$/, "", c)
+			k = c ~ /clk_core$/ ? "core" : c ~ /clk_px$/ ? "px" : c == "aclk" ? "aclk" : c ~ /clk_sys$/ ? "sys" : ""
+			if (k == "") next
+			match($0, /: [0-9.]+ MHz/); f = substr($0, RSTART + 2, RLENGTH - 6) + 0
+			v = sprintf("%.1f%s", f, $0 ~ /FAIL/ ? "!" : "")
+			if (FILENAME == ARGV[1] && !(k in first)) first[k] = v
+			if (FILENAME == ARGV[2]) last[k] = v
+		}
+		END {
+			n = split("core px aclk sys", K, " ")
+			for (i = 1; i <= n; i++) { k = K[i]; printf "%-15s ", (k in first ? first[k] : "-") "/" ((routed == "yes" && k in last) ? last[k] : "-") }
+		}' "$1" "$2"
+}
+table() {
+printf '%-4s %-6s %-6s %-8s %-8s %-7s %-15s %-15s %-15s %-15s %s\n' var iters min@it min last routed "core P/R" "pixel P/R" "aclk P/R" "sys P/R" "clock router [placer]"
 for d in out/*/; do
-	v=$(basename "$d"); [[ $v == P ]] && continue; [[ -f $d/pnr.log ]] || continue
-	[[ $(grep -P "^$v\t" ROUTE_VARIANTS | cut -f3) == place ]] && continue   # placement-only: summary/place.txt
-	c=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" $d/pnr.log | sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/' |
-		awk '{if(NR==1||$2<m){m=$2;mi=$1} l=$2; it=$1} END{printf "%-6s %-6s %-8s %-8s", it, mi, m, l}')
-	r=no; grep -q "Program finished normally" $d/pnr.log && [[ -f $d/top.fasm ]] && r=yes
-	pf=$(grep -m1 "Max frequency" $d/pnr.log | grep -oE "[0-9.]+ MHz" | head -1)
-	f=-; [[ $r == yes ]] && f=$(grep "Max frequency" $d/pnr.log | tail -1 | grep -oE "[0-9.]+ MHz" | head -1)
-	printf '%-4s %s %-7s %-11s %-11s %s\n' "$v" "$c" $r "${pf:--}" "$f" "$(grep -P "^$v\t" ROUTE_VARIANTS | cut -f2,4,5 | tr '\t' ' ')"
+	v=$(basename "$d"); [[ $v == P && ! -f $d/pnr.log ]] && continue; [[ -f $d/pnr.log ]] || continue
+	line=$(grep -P "^$v\t" ROUTE_VARIANTS 2>/dev/null)
+	if [[ $(cut -f3 <<<"$line") == place ]] || ! grep -q "iter=" $d/pnr.log; then
+		c=$(printf '%-6s %-6s %-8s %-8s' - - - -); r=place
+	else
+		c=$(grep -oE "iter=[0-9]+ wires=[0-9]+ overused=[0-9]+" $d/pnr.log | sed -E 's/iter=([0-9]+).*overused=([0-9]+)/\1 \2/' |
+			awk '{if(NR==1||$2<m){m=$2;mi=$1} l=$2; it=$1} END{printf "%-6s %-6s %-8s %-8s", it, mi, m, l}')
+		r=no; grep -q "Program finished normally" $d/pnr.log && [[ -f $d/top.fasm ]] && r=yes
+	fi
+	if [[ $r == place ]]; then pl=$d/pnr.log; rl=/dev/null
+	else   # a route reloads a placement: its "P" figures are that placement job's (none for a shipped placement)
+		src=$(grep -oE "^[^ ]+ $v start \(reload flow\): placer '\(reloaded placement out/[^)]+\)" run.log 2>/dev/null | tail -1 | sed -E 's/.*out\/([^)]+)\)$/\1/')
+		pl=/dev/null; [[ -n $src && -f out/$src/pnr.log ]] && pl=out/$src/pnr.log; rl=$d/pnr.log
+	fi
+	printf '%-4s %s %-7s %s%s\n' "$v" "$c" $r "$(fmax_cols $pl $rl $r)" "$(cut -f2,4,5 <<<"$line" | tr '\t' ' ')"
 done
-} > $S/table.txt
+}
+if [[ -n ${TABLE_ONLY:-} ]]; then cd "${DIR:-.}" && table; exit; fi
+table > $S/table.txt
 cat $S/table.txt
 # router iteration 1 per job, against the expected figure where the variants file has one
 grep -E ": iteration 1: " run.log > $S/iter1.txt 2>/dev/null && cat $S/iter1.txt
