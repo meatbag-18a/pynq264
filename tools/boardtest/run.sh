@@ -106,15 +106,16 @@ log "HDMI status words (after)"; ocd "init; hdmi_st 0; shutdown" | tee out/hdmis
 if [[ -s out/rec.ts ]]; then
 	python3 tools/check_ts.py out/rec.ts --no-synth --video --ffmpeg --allow-gaps --min-seconds $((SECS / 2)) \
 		--wav out/rec.wav > out/check.txt 2>&1; log "check_ts exit $?"; tail -20 out/check.txt
+	grep -q "^0 PES, 0 samples" out/check.txt && log "NOTE: no audio in the stream: the source sent no HDMI audio (check_ts fails on that alone)"
 	ffprobe -hide_banner -show_streams -show_format out/rec.mkv > out/ffprobe.txt 2>&1
 	ffprobe -hide_banner -v error -select_streams v -show_entries frame=pts_time,pict_type,pkt_size -of csv=p=0 out/rec.ts > out/frames.csv 2>&1
 	log "video frames: $(grep -c . out/frames.csv) ($(awk -F, 'NR==2{a=$1} {b=$1} END{if (b>a) printf "%.2f fps", (NR-1)/(b-a)}' out/frames.csv))"
 	for t in 5 $((SECS / 2)) $((SECS - 5)); do
-		ffmpeg -hide_banner -loglevel error -y -ss $t -i out/rec.mkv -frames:v 1 out/frame_${t}s.png
+		ffmpeg -hide_banner -loglevel error -y -ss $t -i out/rec.ts -map 0:v -frames:v 1 out/frame_${t}s.png
 	done
 	ffmpeg -hide_banner -loglevel error -y -i out/rec.ts -t 10 -c copy out/clip10s.ts
 	if [[ $PATTERN == 1 ]]; then
-		python3 tools/pattern.py check out/rec.mkv --at $((SECS / 2)) > out/pattern_check.txt 2>&1
+		python3 tools/pattern.py check out/rec.ts --at $((SECS / 2)) > out/pattern_check.txt 2>&1
 		log "colour check: $(tail -1 out/pattern_check.txt)"
 	fi
 	grep -oE "fe_in=[a-z]+ fe_in_range=[a-z]+" out/status_after.txt | head -1 | sed 's/^/front end input: /' 

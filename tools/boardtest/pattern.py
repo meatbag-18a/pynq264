@@ -70,7 +70,7 @@ def ycc(rgb, matrix=709, in_limited=False, expand=False):
 
 def frame(rec, at):
     r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", str(at), "-i", rec,
-                        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv444p", "-"],
+                        "-map", "0:v", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv444p", "-"],
                        capture_output=True, check=True)
     b = r.stdout
     if len(b) < 3 * W * H:
@@ -102,6 +102,11 @@ def check(rec, at):
     for k, e in sorted(err.items(), key=lambda kv: kv[1]):
         print(f"  rms error vs '{k}': {(e / (3 * len(patches()))) ** 0.5:6.1f} codes")
     best = min(err, key=err.get)
+    rms = (err[best] / (3 * len(patches()))) ** 0.5
+    if rms > 15:
+        print(f"pattern not visible in the recording (best rms {rms:.1f} codes): was it shown on the display "
+              f"that feeds the board? (run.sh --screen N)")
+        sys.exit(2)
     print(f"best match: {best}")
 
 
