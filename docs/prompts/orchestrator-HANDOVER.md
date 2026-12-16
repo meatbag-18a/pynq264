@@ -68,7 +68,10 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
 
 - **FIRST BITSTREAM (12-15 21:38):** cp29 E5 routed (0 overused at iteration 34); clk_core 74.88, aclk 83.02 →
   FCLK0 / 13 = 76.92 MHz (pump updated). `build/bit/results-cp29-E5/mode_a_top.bit` (fc2f4f87…). Next: board
-  bring-up (§6 item 6). The standing trigger below (upstream PR) is now due: ask the user.
+  bring-up (§6 item 6). Upstream PR agent started 12-15 ~21:44 with the user's OK (brief below).
+- **Board IP is now 192.168.2.254/24** (user; host 192.168.2.100). **Board test package**
+  `build/handoff/bt29.tgz` (`tools/boardtest/make_bt.sh`; run.sh: JTAG load of the cp29 E5 bitstream + pump,
+  mirrorctl mode A recording at 20 Mb/s, check_ts, results-bt29.tgz).
 
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
