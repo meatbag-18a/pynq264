@@ -116,6 +116,13 @@ module p_refwin #(
 );
     // q = v / 3 for v < 512, as (v * 171) >> 9
     function [7:0] div3; input [8:0] v; reg [17:0] p; begin p = v * 9'd171; div3 = p[16:9]; end endfunction
+    // the same as tables of a 7-bit input (LUTs, no multiplier: yosys put the multiplies of
+    // wpl and ctr3 on DSP48E1s without registers, which took no floorplan region label and were
+    // placed far away, cp29-cp31): wpl_of(w) = ceil(2 w / 3), mod3_7(v) = v mod 3
+    function [6:0] wpl_of; input [6:0] w; integer i;
+        begin wpl_of = 7'd0; for (i = 0; i < 128; i = i + 1) if (w == i) wpl_of = (2 * i + 2) / 3; end endfunction
+    function [1:0] mod3_7; input [6:0] v; integer i;
+        begin mod3_7 = 2'd0; for (i = 0; i < 128; i = i + 1) if (v == i) mod3_7 = i % 3; end endfunction
 
     assign rd_req_len = 6'd47;
     assign rd_ready = 1'b1;
@@ -128,9 +135,12 @@ module p_refwin #(
         if (start) begin
             fw <= mb_width;
             fh <= mb_height;
-            wpl <= div3({1'b0, mb_width, 1'b0} + 9'd2);
             stride <= {mb_width, 8'd0} + {1'b0, mb_width, 7'd0};
         end
+    // wpl from the local fw, one clock after start (first use: refill data or a luma read,
+    // both many clocks after start)
+    always @(posedge clk)
+        wpl <= wpl_of(fw);
 
     // ================================================================ tile order
     // next tile of refstore.refill_order after (c, r); slot = r mod 3
@@ -507,11 +517,9 @@ module p_refwin #(
     reg  [6:0]  c1_w;
     reg  [2:0]  c1_x;
     reg         c1_cr;
-    reg  [6:0]  ctr3;
     reg  [1:0]  csl;
     always @(posedge clk) begin
-        ctr3 = div3({2'b0, c0_y[9:3]});
-        csl = c0_y[9:3] - {ctr3[5:0], 1'b0} - ctr3;
+        csl = mod3_7(c0_y[9:3]);
         c1_l <= {csl, 3'd0} + c0_y[2:0];
         c1_w <= c0_x[9:3];
         c1_x <= c0_x[2:0];
