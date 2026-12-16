@@ -2564,6 +2564,37 @@ at edb4684 (bt35b's); `exit.sh --only 1`; results `build/results-bt36/`. 1080p30
 
 None of these has a region for `enc.nalwr`, so a route is likely to stop at the same nalwr path as E7.
 
+### cp32: clk_core fixes and floorplan D93f (VM, 2026-12-16)
+
+Agent report `docs/phases/data/cp32-core-timing.md` (0530f05). Netlist `build/areafix/cp32_dsp` (rtl/h264 4ad7a68):
+- enc_nalwr burst issue from registers (0c0390d; cp31 E7's routed limit): wsta `sent_w` 4,738 → 1,975 ps;
+- u_win's div3 as 7-bit tables (f0c7f11): the two unregistered DSPs gone (DSP48E1 82 → 80);
+- the core-clock hard reset registered once in enc_top (4ad7a68; cp31 E8's routed limit, a reset synchroniser
+  held in the capture rectangle fanning out to 184 loads).
+- Synthesis (checked by main): LUT 33,739 → 33,835, FF +36, CARRY4 −6, DSP −2, BRAM unchanged. Gates (the
+  agent's figures): enc benches and broken variants 19/19, p_refwin / p_s1 benches and BUG variants, core
+  regression 54/54 identical including cycle counts.
+- Floorplan **D93f** (ac352d9): D93 + `enc.nalwr/feeder/recwr/refrd` at x 53–59 y 0–100 (D93e, the agent), the
+  capture rectangle y 0–95, `u_cavlc/u_feed/u_sh` at x 151–186 y 96–156 (user: off `u_mbw`).
+- **Pre-flight audit** (`rtl/h264/eval/floorplan/audit.py`, `build/floorplan/audit_D93f_cp32.txt`): no stray
+  DSPs, no reset synchroniser in the capture region, the AXI masters regioned. Left free on purpose (plan B):
+  `u_cb` (898 cells; its `ir_t` drives only `u_mbw`) and `u_wr` (657; a strip region would cut BRAM spare to
+  8 %; the agent suggests a running row-start address instead of `a_y * fw` in p_recwr.v:95).
+- Package **cp32** (`make_cp32.sh`, sha256 08717473…): P1 (D93f, seed 1) → E1 alone; then P2, P3 (random
+  seeds), P4 (lut-density 0.68) with routes. Not done: item 4 (`u_p.c16` → p_pdec 90.6, `u_wr.b_n` → s2_ipred,
+  the feeder / pix_ready loop).
+
+### Placement tools and `-o timing-opt` (VM, 2026-12-16)
+
+`rtl/h264/eval/placement/` (README): `dump.sh` (bels of a host placement via gdb), `refine.sh` (`-o place-from`
++ refinement + metrics, ~5 min), `paths.py` (a clock's worst paths grouped by RTL source and region label),
+`edit.py` (move cells). Checked: dump.sh on cp31 P7m (76,847 cells) and refine.sh reproduce P7m exactly
+(clk_core 88.14); edit.py reproduces the hand-made P7m byte for byte.
+- **`-o timing-opt=2`** (upstream's timing-driven placement pass, 30 rounds) after P7m's refinement: clk_core's
+  worst path unchanged (88.14, enc.nalwr), `u_p.c16 → dmvy` 92.06 → 90.29: no use here (it moves cells ≤ 2
+  tiles; the limits are 100-tile hops). **`-o timing-opt=4,30` crashes** in round 0: `Assertion failure: index <
+  length (common/kernel/relptr.h:56)` (fork 4ed0f189; `build/whatif/P7m/opt4/pnr.log`).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

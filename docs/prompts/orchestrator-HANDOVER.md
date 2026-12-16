@@ -61,6 +61,11 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   **bt36 built** (11:30): cp31 E7 bitstream 9940cc4a… + pump edb4684 (bt35b's, clean); `bt36.tgz` sha256
   fef1120d…. **Colour check PASS** (07-results "Colour check on the board (bt36)"): all Phase 7 exit steps done
   except the game step (skipped by the user). cp31 P8/PH/P9 still routing (07-results "cp31: the other jobs").
+- **~13:30: cp32 built** (07-results "cp32"): agent fixes (nalwr issue, div3 tables, registered core reset) +
+  floorplan D93f; `cp32.tgz` sha256 08717473…. cp31 finished: E7 72.33 (the bitstream), E8 69.31, SC 71.54.
+  New tools: placement what-ifs `rtl/h264/eval/placement/`, pre-flight `rtl/h264/eval/floorplan/audit.py`.
+  bt38 = bt36 + run.sh fixes (ping wait, EPERM hint, record --force). Next: cp32 results; then the CAVLC K=4
+  agent (PLAN timing TODOs; `u_cavlc` has room in D93f); item 4 paths; maybe regions/RTL for u_cb / u_wr.
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist

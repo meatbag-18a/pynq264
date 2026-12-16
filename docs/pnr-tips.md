@@ -183,9 +183,16 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
   from a multiply) are matched only through their nets; two of u_win's `div3` DSPs never are (labels `-`)
   and land in the far corner, setting clk_core (cp31 P7: 79.47 → 88.14 with them moved). Check
   `labels.tsv` for unlabelled DSP/BRAM cells of a regioned block.
-- **Editing a placement by hand**: dump the bels of any placed JSON with gdb on a reload run (`break
-  jsonwrite.cc:240`, then `build/p5core/dump_place.py` in frame 0; tile = y·187 + x, DSP site 0/1 = bel
-  index 6/25), edit lines, and refine with `-o place-from` (VM, ~2.5 min). `build/cp31_core/` has the commands.
+- **Placement what-ifs on the VM** (`rtl/h264/eval/placement/`, README there): `dump.sh` takes any host
+  placement's bels (gdb on a reload run), `refine.sh` binds them with `-o place-from` and runs only the
+  refinement (~5 min; FOCUS=core puts clk_core's paths first in the metrics), `paths.py` groups a clock's worst
+  paths by RTL source and region label, `edit.py` moves cells (e.g. a stray DSP into its column) for the next
+  refine. P7 → P7m (two DSPs moved): clk_core 79.47 → 88.14 after placement.
+- **Pre-flight audit before every package**: `rtl/h264/eval/floorplan/check.sh <plan> <netlist>` then
+  `rtl/h264/eval/floorplan/audit.py <labels.tsv> <synth top.json>`: (A) DSP/BRAM/LUT-RAM of regioned blocks
+  left unlabelled, (B) blocks mostly unlabelled (unconstrained: pulled apart), (C) registers/DSPs/BRAMs held in
+  another region than most of their loads (cp31 E8: a core reset synchroniser inside the capture rectangle).
+  Every routed clk_core limit so far was one of these, not logic depth. Exit status 1 on A or C.
 
 ## 5. Routing
 
