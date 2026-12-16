@@ -44,6 +44,10 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
 - cp24 `E0n`: status not reported by the user yet.
 
 
+- **Standing trigger (user, 12-15):** when `rtl/top/bitstream.sh` first writes a mode A bitstream, ask the
+  user to approve the upstream control-set legaliser PR work; on a yes, send
+  `docs/prompts/upstream-ctrlset-legaliser-PR-brief.md` to one parallel-nextpnr session. Not before.
+
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
   the first package whose post-placement timing is trustworthy for DSP paths. Netlist
