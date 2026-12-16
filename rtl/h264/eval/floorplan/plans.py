@@ -62,3 +62,8 @@ _S3F = (151, 96, 186, 156)
 PLANS['D93f'] = ([('b.', _CAPF), ('fe.', _CAPF)]
                  + [(p, _CAPF) if p == 'ps.cap.' else (p, _S3F) if p in (C + 'u_cavlc.', C + 'u_feed.', C + 'u_sh.') else (p, r)
                     for p, r in PLANS['D93e']])
+# Plan D93g (2026-12-16): D93f + agent C's OREG stage (hdmi_tx_phy: 31 keep-named oreg_* flip-flops, tx1, in front
+# of the OSERDESE2 inputs) in the CLB column next to the HDMI OUT IOIs (x 176, y 16-35). The prefix must be exactly
+# `b.txp.oreg_` (a plain `b.txp.` catches the repeater flops and tx_rst through net aliases). 31 FFs nested in the
+# capture rectangle: check "31 of 31 labelled cells constrained" in the log (docs/phases/data/tx-C.md).
+PLANS['D93g'] = PLANS['D93f'] + [('b.txp.oreg_', (176, 16, 176, 35))]

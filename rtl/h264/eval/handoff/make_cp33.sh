@@ -4,7 +4,9 @@
 #   - DIAG = 1: the hdmi_diag drop-out counters on JTAG USER3 (e9b8f17; read with hdmi_status.py --diag);
 #   - agent B's TX clock (48ac034): the HDMI OUT clocks from a LOW-bandwidth PLL in bank 35 fed by the input
 #     clock, through a 16-entry elastic buffer; RX events no longer stop the clock to the TV (docs/phases/data/tx-B.md).
-# Supersedes cp33d (DIAG only). Three placements at once; any routed job is enough.
+#   - agent C's OREG stage (d3389ba): one tx1 register stage in front of the OSERDES inputs (31 FF), placed in
+#     the CLB column next to the HDMI OUT IOIs by plan D93g = D93f + `b.txp.oreg_`:176,16,176,35.
+# Supersedes cp33d (DIAG only) and the first cp33 build (without OREG, netlist build/areafix/cp33_noC_dsp). Three placements at once; any routed job is enough.
 #   P1 (seed 1), P2, P3 (random seeds) -> E1, E2, E3 (cp29 E5's router, 2 threads each)
 # Derived from make_cp33d.sh, whose header follows.
 # Package cp33d: a DIAGNOSTIC mode A image: cp32's design (rtl/h264 4ad7a68, floorplan D93f) with the hdmi_diag
@@ -78,6 +80,7 @@ case $VARIANT in
 esac
 grep -q "DIAG=1" "$N/synth.rev" || { echo "make_cp33: $N/synth.rev lacks DIAG=1 (area.sh DIAG=1)" >&2; exit 1; }
 grep -q "PLLE2_ADV_X1Y2" "$N/top.json" || { echo "make_cp33: $N/top.json has no TX clean-up PLL (TX_CLEAN)" >&2; exit 1; }
+grep -q "b.txp.oreg_q0" "$N/top.json" || { echo "make_cp33: $N/top.json has no OREG stage (hdmi_tx_phy OREG)" >&2; exit 1; }
 # cp22 must be the all-DSP build: refuse a netlist without both defines.
 for d in SAD_DSP PACC_DSP; do
 	grep -q -- "-D$d" "$N/synth.rev" || { echo "make_cp33: $N/synth.rev lacks -D$d (CORE_DEFS='-DSAD_DSP -DPACC_DSP')" >&2; exit 1; }
@@ -92,7 +95,7 @@ FD='-o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_win.:58,0,97,124 
 FC='-o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_win.:58,0,97,124 -o region=enc.core.u_psad.:58,0,97,124 -o region=enc.core.u_p.u_me.:58,0,97,124 -o region=enc.core.u_p.u_mc.:58,0,97,124 -o region=enc.core.ly_:58,0,97,124 -o region=enc.core.psad_:58,0,97,124 -o region=enc.core.u_p.:58,95,97,140 -o region=enc.core.u_x.u_q.:68,0,118,60 -o region=enc.core.u_x.u_fwd.:68,0,118,60 -o region=enc.core.u_x.u_ldc.:68,0,118,60 -o region=enc.core.u_x.:81,30,118,104 -o region=enc.core.u_ip.:58,105,118,156 -o region=enc.core.u_mbw.:119,104,150,156 -o region=enc.core.u_pk.:119,104,150,156 -o region=enc.core.u_arb.:119,104,150,156 -o region=enc.core.u_cavlc.:143,104,186,156 -o region=enc.core.u_feed.:143,104,186,156 -o region=enc.core.u_sh.:143,104,186,156 -o region=ps.cap.:119,0,183,103 -o region=enc.seq.:58,0,97,124'
 SP='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 2'
 SP4='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 4'
-RD=$(python3 -I rtl/h264/eval/floorplan/plan.py --args-all D93f)   # capture regions included
+RD=$(python3 -I rtl/h264/eval/floorplan/plan.py --args-all D93g)   # capture regions included
 printf '%s\n' "$H0" \
 	"P1"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72"$'\t-\t-\t0' \
 	"P2"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72 -r"$'\t-\t-\t0' \
@@ -107,7 +110,8 @@ cat > "$T/readme.md" <<EOT
 
 **What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\`: cp32's design (v0.1 + colour fix + the clk_core fixes,
 floorplan D93f), plus (1) the HDMI OUT clocks from their own low-bandwidth PLL next to the output pins (TX_CLEAN),
-and (2) the drop-out counters on JTAG (DIAG = 1). If the TV still drops out, the counters say what happened.
+(2) one register stage right before the output serialisers, placed next to the pins (OREG, plan D93g), and
+(3) the drop-out counters on JTAG (DIAG = 1). If the TV still drops out, the counters say what happened.
 
 | job | when | what |
 |---|---|---|
