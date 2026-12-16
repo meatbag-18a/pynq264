@@ -368,7 +368,10 @@ def edid_proxy_text(v):
 
 def show(f):
     if f["magic"] != 0x48444D49:
-        print(f"no HDMI design found (magic {f['magic']:08x}); is the Phase 2/3 bitstream loaded?")
+        print(f"no USER1 HDMI register (magic {f['magic']:08x}): no Phase 2-4 HDMI bitstream is loaded. A mode A bitstream "
+              "has no USER1 register (and its builds since cp29 have no --diag counters either): read its HDMI status with "
+              "`mirrorctl --board 192.168.2.254 status` (hdmi_st, hdmi_mode, hdmi_khz) or the board-test package's "
+              "`hdmi_st` (tools/boardtest run.sh).")
         return
     print(f"design:      {DESIGNS.get(f['design'], f['design'])}")
     print(f"rx clock:    {f['rx_clock_khz'] / 1000:.3f} MHz (raw TMDS clock)   MMCM class "
