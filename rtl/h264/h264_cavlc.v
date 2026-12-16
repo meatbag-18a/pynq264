@@ -698,7 +698,7 @@ module h264_cavlc #(
     // s_rdy drives only S, G, V and X. Throughput stays one token per clock
     // and the U -> V -> G latency is unchanged (X is filled only on a
     // stall); the extra entry lets the upstream run one token further.
-    localparam TW = 4 * 18 + 9 + 5 + 4 + 3;   // token: 4 x {code, len}, ct, ctl, has[3:0], hasct, run, last
+    localparam TW = 1 + 4 * 18 + 9 + 5 + 4 + 3;   // token: big, 4 x {code, len}, ct, ctl, has[3:0], hasct, run, last
     reg         v_valid, x_valid;
     reg  [TW-1:0] v_tok, x_tok;
     wire        g_en;               // G loads (S takes G or G empty)
@@ -710,8 +710,27 @@ module h264_cavlc #(
     wire [17:0] lw2 = lvl_code(u_lc[2], u_sl[2], u_lt[2], 1'b0);
     wire [17:0] lw3 = lvl_code(u_lc[3], u_sl[3], u_lt[3], 1'b0);
     wire        u_lv = (u_typ == TK_LV);
-    // U's token: {lane 3..0 as {len[4:0], code[12:0]}, ct, ctl, has[3:0], hasct, run, last}
-    wire [TW-1:0] u_tok = {lw3, lw2, lw1, lw0, u_code, u_len, u_lv && u_h[3], u_lv && u_h[2], u_lv && u_h[1], u_lv,
+    // a + b > 32 as gates (no '+', which maps to a CARRY4 chain)
+    function gt32;
+        input [4:0] a, b;
+        integer j;
+        reg c;
+        reg [4:0] s;
+        begin
+            c = 1'b0;
+            for (j = 0; j < 5; j = j + 1) begin
+                s[j] = a[j] ^ b[j] ^ c;
+                c = (a[j] & b[j]) | (a[j] & c) | (b[j] & c);
+            end
+            gt32 = c && (s != 5'd0);
+        end
+    endfunction
+    // big: a level pair over 32 bits (G takes the token unjoined; decided
+    // here so that V/X's load enable sees a register)
+    wire        u_big = u_lv && (gt32(lw0[17:13], u_h[1] ? lw1[17:13] : 5'd0)
+                                 || (u_h[2] && gt32(lw2[17:13], u_h[3] ? lw3[17:13] : 5'd0)));
+    // U's token: {big, lane 3..0 as {len[4:0], code[12:0]}, ct, ctl, has[3:0], hasct, run, last}
+    wire [TW-1:0] u_tok = {u_big, lw3, lw2, lw1, lw0, u_code, u_len, u_lv && u_h[3], u_lv && u_h[2], u_lv && u_h[1], u_lv,
                            u_first, u_run, u_last};
     wire [TW-1:0] v_d = x_valid ? x_tok : u_tok;  // select is a register
 
@@ -739,8 +758,8 @@ module h264_cavlc #(
     wire [8:0]  v_ct;
     wire [4:0]  v_ctl;
     wire [3:0]  v_has;
-    wire        v_hasct, v_run, v_last;
-    assign {v_l3, v_c3, v_l2, v_c2, v_l1, v_c1, v_l0, v_c0, v_ct, v_ctl, v_has, v_hasct, v_run, v_last} = v_tok;
+    wire        v_hasct, v_run, v_last, v_bigr;
+    assign {v_bigr, v_l3, v_c3, v_l2, v_c2, v_l1, v_c1, v_l0, v_c0, v_ct, v_ctl, v_has, v_hasct, v_run, v_last} = v_tok;
 `ifdef SIM
     // S2 clamps levels to +-2063 (Baseline, level_prefix <= 15 at suffixLength 0);
     // n_lvl_err counts violations (the bench requires 0)
@@ -777,7 +796,8 @@ module h264_cavlc #(
     // over 28 bits), so S has no split mode; its words are never more than
     // every piece alone. S spends >= 2 clocks on one of the two passes
     // (a pair over 32 bits is two words), so the extra G load costs no
-    // output clock. The split is decided from V's registered lengths.
+    // output clock. The split is decided at the U -> V/X move (u_big, a
+    // token bit), so v_en is made of registers and s_rdy only.
     reg         g_valid;
     reg  [8:0]  g_ct;
     reg  [4:0]  g_ctl;
@@ -797,7 +817,14 @@ module h264_cavlc #(
     wire [12:0] vc3 = v_has[3] ? v_c3 : 13'd0;
     wire [5:0]  vl01 = {1'b0, vl0} + {1'b0, vl1};
     wire [5:0]  vl23 = {1'b0, vl2} + {1'b0, vl3};
-    wire        v_big = (vl01 > 6'd32) || (vl23 > 6'd32);
+    wire        v_big = v_bigr;     // registered at the U -> V/X move
+`ifdef SIM
+    always @(posedge clk)
+        if (!rst && v_valid && v_bigr != (gt32(vl0, vl1) || gt32(vl2, vl3))) begin
+            $display("%0t: h264_cavlc: ERROR: V's big flag disagrees with its lengths", $time);
+            n_lvl_err = n_lvl_err + 1;
+        end
+`endif
     wire        v_p1 = v_big && v_has[2] && !g_hold;    // this load is pass 1 of two
     assign      v_en = !v_valid || (g_en && !v_p1);
     // the unjoined lanes of this pass
