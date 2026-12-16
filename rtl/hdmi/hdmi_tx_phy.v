@@ -7,9 +7,12 @@
 // hop into the OSERDESE2 D and RST pins is not timed by nextpnr (its chipdb
 // has no OSERDESE2 arcs: docs/phases/data/tx-C.md), so it is kept short by
 // placement instead: these flip-flops drive only the OSERDESes, and the P&R
-// puts them next to the OLOGIC sites with a soft region on their names,
-// `-o region=b.txp.oreg:176,16,176,35` (HDMI OUT, bank 35). The hop from the
+// puts them next to the OLOGIC sites with a soft region on their net names,
+// `-o region=b.txp.oreg_:176,16,176,35` (HDMI OUT, bank 35). The hop from the
 // repeater register to this stage is fabric to fabric and timed (clk_x1).
+// The oreg_* names are the only names of these nets in this module, so the
+// region prefix matches them and nothing else (the repeater's flops drive
+// b.txp.q0..2, rx_rst_ctrl's drives b.txp.rst).
 module hdmi_tx_phy #(
 	parameter integer OREG = 1
 ) (
@@ -20,33 +23,29 @@ module hdmi_tx_phy #(
 	output wire       clk_p, clk_n,
 	output wire [2:0] d_p, d_n
 );
-	wire [9:0] d0, d1, d2;
-	wire       srst;
+	(* shreg_extract = "no" *) reg [9:0] oreg_q0, oreg_q1, oreg_q2;
+	(* shreg_extract = "no" *) reg       oreg_rst;
 	generate if (OREG) begin : oreg
-		(* shreg_extract = "no" *) reg [9:0] r0, r1, r2;
-		(* shreg_extract = "no" *) reg       rr;
 		always @(posedge clk_x1) begin
-			r0 <= q0;
-			r1 <= q1;
-			r2 <= q2;
-			rr <= rst;
+			oreg_q0  <= q0;
+			oreg_q1  <= q1;
+			oreg_q2  <= q2;
+			oreg_rst <= rst;
 		end
-		assign d0 = r0;
-		assign d1 = r1;
-		assign d2 = r2;
-		assign srst = rr;
 	end else begin : direct
-		assign d0 = q0;
-		assign d1 = q1;
-		assign d2 = q2;
-		assign srst = rst;
+		always @* begin
+			oreg_q0  = q0;
+			oreg_q1  = q1;
+			oreg_q2  = q2;
+			oreg_rst = rst;
+		end
 	end endgenerate
 
 	wire [3:0] s;
-	xil_oserdes10 l0 (.clk_x5(clk_x5), .clk_x1(clk_x1), .rst(srst), .d(d0), .q(s[0]));
-	xil_oserdes10 l1 (.clk_x5(clk_x5), .clk_x1(clk_x1), .rst(srst), .d(d1), .q(s[1]));
-	xil_oserdes10 l2 (.clk_x5(clk_x5), .clk_x1(clk_x1), .rst(srst), .d(d2), .q(s[2]));
-	xil_oserdes10 lc (.clk_x5(clk_x5), .clk_x1(clk_x1), .rst(srst), .d(10'b0000011111), .q(s[3]));
+	xil_oserdes10 l0 (.clk_x5(clk_x5), .clk_x1(clk_x1), .rst(oreg_rst), .d(oreg_q0), .q(s[0]));
+	xil_oserdes10 l1 (.clk_x5(clk_x5), .clk_x1(clk_x1), .rst(oreg_rst), .d(oreg_q1), .q(s[1]));
+	xil_oserdes10 l2 (.clk_x5(clk_x5), .clk_x1(clk_x1), .rst(oreg_rst), .d(oreg_q2), .q(s[2]));
+	xil_oserdes10 lc (.clk_x5(clk_x5), .clk_x1(clk_x1), .rst(oreg_rst), .d(10'b0000011111), .q(s[3]));
 	xil_tmds_obuf b0 (.i(s[0]), .o_p(d_p[0]), .o_n(d_n[0]));
 	xil_tmds_obuf b1 (.i(s[1]), .o_p(d_p[1]), .o_n(d_n[1]));
 	xil_tmds_obuf b2 (.i(s[2]), .o_p(d_p[2]), .o_n(d_n[2]));
