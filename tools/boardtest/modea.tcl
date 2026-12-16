@@ -29,3 +29,5 @@ proc modea_run {bin {base 0x04000000}} {
     resume
     echo "pump started"
 }
+
+set _quiet {}   ;# OpenOCD prints a script's last result: keep it empty
