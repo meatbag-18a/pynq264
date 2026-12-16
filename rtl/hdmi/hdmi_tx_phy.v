@@ -10,9 +10,12 @@
 // puts them next to the OLOGIC sites with a soft region on their net names,
 // `-o region=b.txp.oreg_:176,16,176,35` (HDMI OUT, bank 35). The hop from the
 // repeater register to this stage is fabric to fabric and timed (clk_x1).
-// The oreg_* names are the only names of these nets in this module, so the
-// region prefix matches them and nothing else (the repeater's flops drive
-// b.txp.q0..2, rx_rst_ctrl's drives b.txp.rst).
+// `keep` holds the oreg_* names through synthesis (without it yosys names
+// these nets b.txp.l0.d etc. and the prefix matches nothing); the prefix
+// matches these 31 flops and nothing else (the repeater's flops drive
+// b.txp.q0..2, rx_rst_ctrl's drives b.txp.rst). In a design without other
+// regions add `-o region=b.:none`, or neighbour voting pulls in the tx reset
+// synchroniser (mode A's `b.` region labels it already).
 module hdmi_tx_phy #(
 	parameter integer OREG = 1
 ) (
@@ -23,8 +26,8 @@ module hdmi_tx_phy #(
 	output wire       clk_p, clk_n,
 	output wire [2:0] d_p, d_n
 );
-	(* shreg_extract = "no" *) reg [9:0] oreg_q0, oreg_q1, oreg_q2;
-	(* shreg_extract = "no" *) reg       oreg_rst;
+	(* keep, shreg_extract = "no" *) reg [9:0] oreg_q0, oreg_q1, oreg_q2;
+	(* keep, shreg_extract = "no" *) reg       oreg_rst;
 	generate if (OREG) begin : oreg
 		always @(posedge clk_x1) begin
 			oreg_q0  <= q0;
