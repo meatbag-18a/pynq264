@@ -59,6 +59,7 @@ struct ctrl_cfg {
 	uint8_t rc;                 /* CFG_RC_CBR / CFG_RC_VBR */
 	uint8_t qp_min, qp_max;
 	uint8_t full_range;         /* 1 full (default), 0 limited */
+	uint8_t every_frame;        /* frames=all: encode every frame of 50/60 fps sources (0: every second) */
 	uint16_t idr;               /* IDR interval in frames, 1 = all intra */
 	uint32_t bitrate;           /* video b/s (CBR target, VBR cap) */
 };
