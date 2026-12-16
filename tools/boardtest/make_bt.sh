@@ -27,10 +27,10 @@ echo "$TAG" > "$P/TAG"
 # Smoke test on the VM (no board here): run.sh and exit.sh must get as far as the network check and
 # stop there with its message; a script that exits before that never reaches the user's board either.
 ST=build/tmp/bt_smoke; rm -rf "${ST:?}"; mkdir -p "$ST"; cp -a "$P" "$ST/"
-( cd "$ST/$TAG" && SUDO="" ./run.sh --seconds 5 > smoke_run.txt 2>&1; true )
+( cd "$ST/$TAG" && SUDO="" ./run.sh --seconds 5 > smoke_run.txt 2>&1 || true )
 grep -q "192.168.2.x address\|host address for the board" "$ST/$TAG/smoke_run.txt" \
 	|| { echo "smoke test: run.sh did not reach the network check:"; cat "$ST/$TAG/smoke_run.txt"; exit 1; }
-( cd "$ST/$TAG" && printf '\nq\n' | SUDO="" ./exit.sh --from 2 --avsync-min 1 > smoke_exit.txt 2>&1; true )
+( cd "$ST/$TAG" && printf '\nq\n' | SUDO="" ./exit.sh --from 2 --avsync-min 1 > smoke_exit.txt 2>&1 || true )
 grep -q "192.168.2.x address\|host address for the board" "$ST/$TAG/smoke_exit.txt" \
 	|| { echo "smoke test: exit.sh step 2 did not reach run.sh's network check:"; cat "$ST/$TAG/smoke_exit.txt"; exit 1; }
 echo "smoke test: run.sh and exit.sh reach the network check"
