@@ -72,6 +72,13 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   `build/areafix/cp33b_dsp`. CAVLC K=4 agent on master (`docs/prompts/agent-cavlc-k4.md`), I-frame runs deferred
   (user). **cp33d** = cp32 + DIAG=1 (`make_cp33d.sh`, `build/handoff/cp33d.tgz` sha256 f3a32cdc…, three placements at
   once): the counters show on the host with `hdmi_status.py --diag --watch 2 --json` while mode A runs.
+- **~15:05: cp33 = the one TV drop-out package** (`make_cp33.sh`, `build/handoff/cp33.tgz` sha256 6fea361b…,
+  supersedes cp33d): cp32's core (4ad7a68) + DIAG = 1 + agent B's TX PLL (48ac034) + agent C's OREG stage
+  (d3389ba), plan D93g (D93f + `b.txp.oreg_`:176,16,176,35). Agent A (MMCM bandwidth) done, not merged (branch
+  worktree-agent-afaaa9225cfe213d0; B made it moot for the TX). Agent C found OSERDESE2 untimed in the chipdb and is
+  now adding OSERDES timing in a fork branch (user). CAVLC lead agent (`docs/prompts/agent-cavlc-k4-trim.md`):
+  K = 4 + 4-code walker + header merge, trimming to ~+500 LUT with three sub-agents; first agent's numbers in
+  `docs/phases/data/cavlc-k4.md` (worst I frame 223.7 cycles/MB = 109.5 MHz for 1080p60 per frame).
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
