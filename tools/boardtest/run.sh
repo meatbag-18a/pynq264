@@ -127,7 +127,7 @@ fi
 
 # --- record mode A: H.264 + audio from the PL, ${SECS} s
 log "recording ${SECS} s: mode=a source=pl bitrate=${RATE} frames=${FRAMES}${QPMIN:+ qp_min=$QPMIN} in_range=${INRANGE} ${X265[*]}"
-"${MC[@]}" record $O/rec.mkv --seconds "$SECS" --ts $O/rec.ts "${X265[@]}" \
+"${MC[@]}" record $O/rec.mkv --force --seconds "$SECS" --ts $O/rec.ts "${X265[@]}" \
 	--set mode=a --set source=pl --set bitrate="$RATE" --set frames="$FRAMES" ${QPMIN:+--set qp_min=$QPMIN} --set in_range="$INRANGE" 2>&1 | tee $O/record.log
 rc=${PIPESTATUS[0]}
 log "mirrorctl record exit $rc"
