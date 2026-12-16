@@ -460,9 +460,14 @@ module h264_cavlc #(
     // =====================================================================
     // W: levelCode, magnitude flags (4 lanes)
     // =====================================================================
-    // One carry chain per lane: with x = v ^ {16{sign}} (|v| - 1 for v < 0,
-    // v for v > 0), levelCode = 2|v| - 2 + sign - adj (adj = 2 on lane 0 of
-    // a block's first token when T1 < 3) is {x - !sign - adj/2, sign}.
+    // One short carry chain per lane: with x = v ^ {16{sign}} (|v| - 1 for
+    // v < 0, v for v > 0), levelCode = 2|v| - 2 + sign - adj (adj = 2 on
+    // lane 0 of a block's first token when T1 < 3) is {x - n, sign},
+    // n = !sign + adj/2. Only its bits 11:0 reach V (lvl_code), so the
+    // chain is 11 bits (x - n as ~n - ~x: the CARRY4 DI operand is then
+    // constant above bit 1, no LUT per bit) and its carry out (x[10:0] >= n)
+    // gives "levelCode bits 16:12 not all zero" = x[15:12] != 0 or (x[11]
+    // and no borrow), all the class below needs of them.
     // gt (|level| > 3 << (k-1), for Q's maps) comes from x directly:
     // |v| > t <=> sign ? x >= t : x > t. The levelCode's 8 limit flags
     // (< 14, < 30, < 15 << s for s = 1..6) form a thermometer (15 << 1 is
@@ -471,12 +476,13 @@ module h264_cavlc #(
     // and the 19-bit escape (sl 0, lc < 30) is w_m <= 1. Each threshold
     // is a reduction (lc >> s >= 15: a bit above s + 3 set, or bits
     // s + 3..s all ones), no carry chain. Verified exhaustively (all
-    // 16-bit levels, both adj values) against the comparisons it replaces.
+    // 16-bit levels, both adj values) against the 17-bit levelCode and the
+    // comparisons they replace.
     reg         w_valid;
     reg  [1:0]  w_typ;
     reg  [8:0]  w_code;
     reg  [4:0]  w_len;
-    reg  [16:0] w_lc [0:3];
+    reg  [11:0] w_lc [0:3];         // levelCode bits 11:0
     reg  [5:1]  w_gt [0:3];         // |level| > 3 << (k-1), k = 1..5
     reg  [2:0]  w_m [0:3];          // thresholds 14, 30, 60, .. 960 reached by the levelCode
     reg  [3:1]  w_h;
@@ -512,16 +518,16 @@ module h264_cavlc #(
 
     reg  [15:0] wx [0:3];
     reg  [1:0]  wn [0:3];
-    reg  [16:0] wlc [0:3];
+    reg  [11:0] wd [0:3];           // {x[10:0] >= n, (x - n)[10:0]}
+    reg  [16:0] wlc [0:3];          // levelCode; bits 16:12 = "any of them set" (for the class)
     integer     wk;
     always @* begin
         for (wk = 0; wk < 4; wk = wk + 1) begin
             wx[wk] = t_v[wk] ^ {16{t_v[wk][15]}};
-            // !sign + adj/2, 0..2
+            // n = !sign + adj/2, 0..2
             wn[wk] = (wk == 0 && t_first && t_t1lt3) ? {!t_v[wk][15], t_v[wk][15]} : {1'b0, !t_v[wk][15]};
-            // x - n written as ~n - ~x: the chain's first operand (CARRY4 DI)
-            // is then constant above bit 1, so no LUT per bit makes it
-            wlc[wk] = {{14'h3FFF, ~wn[wk]} - (t_v[wk] ^ {16{!t_v[wk][15]}}), t_v[wk][15]};
+            wd[wk] = {1'b1, 9'h1FF, ~wn[wk]} - {1'b0, t_v[wk][10:0] ^ {11{!t_v[wk][15]}}};
+            wlc[wk] = {{5{(|wx[wk][15:12]) || (wx[wk][11] && wd[wk][11])}}, wd[wk][10:0], t_v[wk][15]};
         end
     end
 
@@ -534,7 +540,7 @@ module h264_cavlc #(
             w_code   <= t_code;
             w_len    <= t_len;
             for (wk = 0; wk < 4; wk = wk + 1) begin
-                w_lc[wk] <= wlc[wk];
+                w_lc[wk] <= wlc[wk][11:0];
                 w_gt[wk] <= gt_flags(wx[wk], t_v[wk][15]);
                 w_m[wk]  <= lc_cls(wlc[wk]);
             end
@@ -573,7 +579,7 @@ module h264_cavlc #(
     reg  [1:0]  q_typ;
     reg  [8:0]  q_code;
     reg  [4:0]  q_len;
-    reg  [16:0] q_lc [0:3];
+    reg  [11:0] q_lc [0:3];
     reg  [2:0]  q_m [0:3];
     reg  [17:0] q_sl [1:4];         // [k]: 6 entries of 3 bits, start s = 1 in bits 2:0
     reg  [3:1]  q_h;
@@ -625,7 +631,7 @@ module h264_cavlc #(
     reg  [1:0]  u_typ;
     reg  [8:0]  u_code;
     reg  [4:0]  u_len;
-    reg  [16:0] u_lc [0:3];
+    reg  [11:0] u_lc [0:3];
     reg  [2:0]  u_sl [0:3];
     reg  [3:0]  u_lt;               // normal code (prefix < 15)
     reg         u_e19;              // lane 0, suffixLength 0: 19-bit escape
@@ -729,10 +735,10 @@ module h264_cavlc #(
     assign      v_rdy = !x_valid;               // registered: U -> V/X move
     wire        v_en = !v_valid || g_en;        // V loads (G takes V or V empty)
     wire        u_mv = u_valid && !x_valid;     // U's token moves this clock
-    wire [17:0] lw0 = lvl_code(u_lc[0][11:0], u_sl[0], u_lt[0], u_e19);
-    wire [17:0] lw1 = lvl_code(u_lc[1][11:0], u_sl[1], u_lt[1], 1'b0);
-    wire [17:0] lw2 = lvl_code(u_lc[2][11:0], u_sl[2], u_lt[2], 1'b0);
-    wire [17:0] lw3 = lvl_code(u_lc[3][11:0], u_sl[3], u_lt[3], 1'b0);
+    wire [17:0] lw0 = lvl_code(u_lc[0], u_sl[0], u_lt[0], u_e19);
+    wire [17:0] lw1 = lvl_code(u_lc[1], u_sl[1], u_lt[1], 1'b0);
+    wire [17:0] lw2 = lvl_code(u_lc[2], u_sl[2], u_lt[2], 1'b0);
+    wire [17:0] lw3 = lvl_code(u_lc[3], u_sl[3], u_lt[3], 1'b0);
     wire        u_lv = (u_typ == TK_LV);
     // U's token: {lane 3..0 as {len[4:0], code[12:0]}, ct, ctl, has[3:0], hasct, run, last}
     wire [TW-1:0] u_tok = {lw3, lw2, lw1, lw0, u_code, u_len, u_lv && u_h[3], u_lv && u_h[2], u_lv && u_h[1], u_lv,
@@ -777,11 +783,23 @@ module h264_cavlc #(
                     $display("%0t: h264_cavlc: ERROR: |level| > 2063", $time);
                     n_lvl_err = n_lvl_err + 1;
                 end
+    // the full 17-bit levelCode (W keeps bits 11:0), through W, Q, U
+    reg [16:0] w_lcs [0:3], q_lcs [0:3], u_lcs [0:3];
+    always @(posedge clk)
+        for (sk_ = 0; sk_ < 4; sk_ = sk_ + 1) begin
+            if (w_rdy)
+                w_lcs[sk_] <= {(t_v[sk_][15] ? -t_v[sk_] : t_v[sk_]), 1'b0} - 17'd2 + {16'd0, t_v[sk_][15]}
+                              - ((sk_ == 0 && t_first && t_t1lt3) ? 17'd2 : 17'd0);
+            if (q_rdy)
+                q_lcs[sk_] <= w_lcs[sk_];
+            if (u_rdy)
+                u_lcs[sk_] <= q_lcs[sk_];
+        end
     always @(posedge clk)
         if (!rst && u_valid && v_rdy && u_typ == TK_LV)
             for (sk_ = 0; sk_ < 4; sk_ = sk_ + 1)
                 if ((sk_ == 0 || u_h[sk_])
-                    && u_lc[sk_] >= ((u_sl[sk_] == 3'd0) ? 17'd30 : (17'd15 << u_sl[sk_])) + 17'd4096) begin
+                    && u_lcs[sk_] >= ((u_sl[sk_] == 3'd0) ? 17'd30 : (17'd15 << u_sl[sk_])) + 17'd4096) begin
                     $display("%0t: h264_cavlc: ERROR: level outside the Baseline escape range", $time);
                     n_lvl_err = n_lvl_err + 1;
                 end
