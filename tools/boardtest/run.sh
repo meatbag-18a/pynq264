@@ -90,8 +90,18 @@ fi
 
 # --- wait for the board on the network (PHY autonegotiation takes a few seconds)
 up=0
-for i in $(seq 1 60); do ping -c1 -W1 -I "$HOSTIP" $BOARD >/dev/null 2>&1 && { up=1; break; }; sleep 1; done
-[[ $up == 1 ]] || { log "board does not answer ping at $BOARD (see $O/uart.log)"; [[ $COLLECT == 1 ]] && ./collect.sh; exit 1; }
+log "waiting for the board on the network (ping $BOARD from $HOSTIP, up to 60 s)"
+for i in $(seq 1 60); do
+	pr=$(ping -c1 -W1 -I "$HOSTIP" $BOARD 2>&1) && { up=1; break; }
+	if grep -qi "not permitted" <<<"$pr"; then
+		log "this host refuses to send to $BOARD (ping: $(grep -i 'not permitted' <<<"$pr" | head -1)): a firewall output rule"
+		log "or a VPN kill switch blocks it. Check: ip route get $BOARD; sudo nft list ruleset | grep -inE 'drop|reject|policy'"
+		[[ $COLLECT == 1 ]] && ./collect.sh; exit 1
+	fi
+	(( i % 10 == 0 )) && log "  still waiting ($i s)"
+	sleep 1
+done
+[[ $up == 1 ]] || { log "board does not answer ping at $BOARD (see $O/uart.log; ip route get $BOARD)"; [[ $COLLECT == 1 ]] && ./collect.sh; exit 1; }
 log "board answers ping"
 sleep 3
 log "HDMI status words (before)"; ocd "init; hdmi_st 0; shutdown" | tee $O/hdmist_before.txt
