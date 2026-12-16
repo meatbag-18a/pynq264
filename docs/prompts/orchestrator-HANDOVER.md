@@ -60,6 +60,11 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   (plan C) and S1–S4 on it; binary 87b44d4c. cp28 never ran. **Rebuilt 20:03 without the diag counters** (3244b68, mode A DIAG = 0:
   +44 LUT / +41 FF over cp26), sha256 5633fae6…. The fork's passthrough timing failure was its placement, not
   its router or delay model (03-dropout-survey §8.x: the fork routes the original's placement at 174/140 MHz).
+- **cp29 P5 hung** in placer1's refinement (vendor/nextpnr.md `sa-region-window`); fixed (6241cf2d) and P5's
+  placement restored from the user's core dump with `-o place-from` (4ed0f189, pinned). **cp29 rebuilt 21:13**
+  (sha256 f38e34f6…): ships the refined P5 placement (clk_core 85.11, clk_px 201.37, clk_sys 163.37, aclk
+  100.63 after placement); E5 alone, then S1–S4 on it. Branches `sa-region-window` and `region-legalise-fallback`
+  are local only.
 
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):

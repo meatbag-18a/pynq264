@@ -4,6 +4,12 @@
 # fork region-legalise-fallback 87b44d4c (as cp28's rebuild). cp28 was never run.
 #   P5 (plan D93) group 0, alone; E5 (EB's router on P5, 4 threads) group 0, alone after P5;
 #   then PC (plan C = B + ps.cap + enc.seq: cp26 PB's placement no longer fits the netlist) and S1-S4 on PC.
+# Second build (2026-12-15 ~21:15): P5 ran on the host and hung in placer1's refinement (random_bel_for_cell
+# looped forever for a soft-region LUT outside its region beside a BRAM column). Fork branch sa-region-window
+# (6241cf2d: the search window widens instead; 4ed0f189: -o place-from=FILE). P5's placement was read from the
+# user's core dump and refined on the VM with -o place-from (29 iterations, 3 min): it ships as out/P5/placed.json
+# (post-placement clk_core 85.11, clk_px 201.37, clk_sys 163.37, aclk 100.63). So no placement job:
+#   E5 (router on P5, 4 threads) group 0, alone;  then S1-S4 on P5 (group 1).
 # Derived from make_cp28.sh; its header follows.
 # Package cp28: more router settings on cp26's PB placement (plan B, shipped). cp27's results (minimum overused
 # wires): R1 congestion growth 2.0 + box budget 2,762 (it. 8); R2 1.0 + box budget 1,935 (16); R3 0.5 without the
@@ -48,7 +54,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 H=rtl/h264/eval/handoff
-BIN=${1:-build/nextpnr-cp28/obj/nextpnr-himbaechel}   # rtl/h264/eval/handoff/build_host_nextpnr.sh
+BIN=${1:-build/nextpnr-cp29/obj/nextpnr-himbaechel}   # rtl/h264/eval/handoff/build_host_nextpnr.sh
 VARIANT=${VARIANT:?VARIANT=dsp or VARIANT=base}
 case $VARIANT in
 	dsp)  N=${NETLIST:-build/areafix/cp29_dsp};  TAG=${TAG:-cp29} ;;
@@ -69,31 +75,27 @@ FC='-o region=enc.core.u_s1.:0,105,57,156 -o region=enc.core.u_win.:58,0,97,124 
 SP='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 2'
 SP4='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 4'
 printf '%s\n' "$H0" \
-	"P5"$'\t-\tplace\t-\t'"$PL $RG119 -o lut-density=0.72 $FD"$'\t-\t-\t0' \
 	"E5"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP4"$'\t-\t-\tP5\t0' \
-	"PC"$'\t-\tplace\t-\t'"$PL $RG119 -o lut-density=0.72 $FC"$'\t-\t-\t1' \
-	"S1"$'\t-\trule\t'"--router2-cong-mult 0.25 --router2-bb-budget $SP"$'\t-\t-\tPC\t1' \
-	"S2"$'\t-\trule\t'"--router2-cong-mult 0.35 --router2-bb-budget $SP"$'\t-\t-\tPC\t1' \
-	"S3"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP"$'\t-\t-\tPC\t1' \
-	"S4"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget --router2-bb-budget-max 40 $SP"$'\t-\t-\tPC\t1' > "$T/variants"
+	"S1"$'\t-\trule\t'"--router2-cong-mult 0.25 --router2-bb-budget $SP"$'\t-\t-\tP5\t1' \
+	"S2"$'\t-\trule\t'"--router2-cong-mult 0.35 --router2-bb-budget $SP"$'\t-\t-\tP5\t1' \
+	"S3"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP"$'\t-\t-\tP5\t1' \
+	"S4"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget --router2-bb-budget-max 40 $SP"$'\t-\t-\tP5\t1' > "$T/variants"
 GP="0 1"; PAR=4
 printf '%s\n' 'clk_px 155' 'clk_sys 130' 'clk_core 86' 'clk_rd 95' > "$T/gates"
 cat > "$T/readme.md" <<EOT
-# $TAG: mode A with the HDMI drop-out fixes; plan D93 first, then plan C with router settings
+# $TAG: route P5's placement (mode A with the HDMI drop-out fixes)
 
-**What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\`: master 3244b68 = mode A plus the TV drop-out fixes
-(99 ms sink-HPD qualification, qualified-lock resets, separate TX reset; on, fixed at build time). No diagnostic
-counters in mode A (DIAG = 0: +44 LUT / +41 FF over cp26 instead of +383 / +747). nextpnr from fork branch region-legalise-fallback (\`87b44d4c\`, the fixed legaliser).
+**What it runs.** \`$(cat "$N/synth.rev" 2>/dev/null)\` (mode A + the TV drop-out fixes, no diagnostic counters).
+The placement ships as out/P5/placed.json: cp29's first P5 (plan D93), read from the core dump of the run that
+hung in refinement and refined to the end on the VM with the fixed nextpnr (fork sa-region-window \`4ed0f189\`).
+After placement: clk_core 85.11, clk_px 201.37, clk_sys 163.37, aclk 100.63 MHz.
 
 | job | when | what |
 |---|---|---|
-| P5 | first, alone | plan D93: one soft region per core block, u_x off the P cluster, ps.cap + enc.seq regions |
-| E5 | after P5, alone | router: congestion growth 0.5 + box budget, 4 threads |
-| PC | after E5 | plan C (cp26's plan B + ps.cap + enc.seq) placement |
-| S1-S4 | after PC, together | box budget, growth 0.25 / 0.35 / 0.5 / 0.5 with a 40-tile box, 2 threads each |
+| E5 | first, alone | router: congestion growth 0.5 + box budget, 4 threads |
+| S1-S4 | after E5, together | box budget, growth 0.25 / 0.35 / 0.5 / 0.5 with a 40-tile box, 2 threads each |
 
-A log line "placed outside its region" is the fixed legaliser's fallback, not an error. If a job reaches 0
-overused wires, \`./collect.sh\` and bring it back.
+If a job reaches 0 overused wires, \`./collect.sh\` and bring it back.
 
 \`\`\`bash
 sha256sum -c $TAG.tgz.sha256
@@ -107,12 +109,12 @@ Peak RSS: placement ~1.3 GB, router ~2.3 GB. The binary keeps its debug
 info; keep \`bin/\` unchanged during the run. Clock targets: clk_core 71.67, clk_px 148.5, tclk_g 148.5,
 clk_sys 125, FCLK0 90.91 MHz (83.33 acceptable). Bring back \`results-$TAG.tgz\` into \`build/handoff/\` on the VM.
 EOT
-CHIPDB=${CHIPDB:-build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin} \
+PLACED="P5=build/p5core/refine/placed.json" PLACED_NOTE="cp29 P5 (plan D93) from the host core dump, refined on the VM with -o place-from" CHIPDB=${CHIPDB:-build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin} \
 	PLACER_ARGS="" ROUTE_ARGS="-o carry-trim=on --timing-allow-fail" FREQ=90.91 FLOW=reload STALL_MIN=300 PARALLEL=$PAR GROUP_PARALLEL="$GP" \
 	VARIANTS_FILE="$T/variants" GATES="$T/gates" README_EXTRA="$T/readme.md" \
 	$H/make_package.sh $TAG $N/top.json $N/top.xdc "$BIN"
 P=build/handoff/$TAG
 echo 1 > $P/SKIP_PLACE   # no job P: every placement is a variant
-(cd $P && sha256sum inputs/* chipdb/* bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
+(cd $P && sha256sum inputs/* chipdb/* out/P5/placed.json bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
 tar czf build/handoff/$TAG.tgz -C build/handoff $TAG
 (cd build/handoff && sha256sum $TAG.tgz > $TAG.tgz.sha256); ls -la build/handoff/$TAG.tgz

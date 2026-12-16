@@ -714,3 +714,25 @@ fix). Not pushed (needs the user's OK); not pinned yet (the orchestrator moves t
   per pass says how many) instead of ending the run; whether any cell stays outside its rectangle
   is in the soft-region report after placement. Not tested on the full design (not allowed on the
   VM).
+
+## Branch `sa-region-window` (from `region-legalise-fallback` 87b44d4c; pinned; not pushed)
+
+- `6241cf2d` placer1: `random_bel_for_cell` widens its window after many misses instead of looping forever.
+  - **Why.** cp29 P5 (plan D93) hung for good in HeAP's simulated-annealing refinement. A soft-region cell
+    placed outside its region (allowed: soft) has its search centre clamped to the region's edge; at
+    diameter 1 the window there (±2 × ±1 tiles) held no LUT bel inside the region: `u_x`'s rectangle starts
+    at x 93, a BRAM column, and the LUT columns there are 92 (outside) and 97. The draw loop had no exit.
+    Core dump (user's host): thread 1 in `random_bel_for_cell` (placer1.cc:806), cell
+    `$abc$2539913$lut$aiger2539912$182368` (SLICE_LUTX) of `$SOFT_REGION13[enc.core.u_x.]` at tile 2897.
+    Most region edges of plans C and D93 have no LUT column within two tiles, so any plan could hit it.
+  - **How.** After `64*(2dx+1)*(2dy+1)+1024` misses the window doubles, up to the region (or the device);
+    when even that finds nothing, no move (both callers handle `BelId()`). Draws that succeed before the
+    first doubling are unchanged, so designs that never hit it are placed as before.
+- `4ed0f189` placer_heap: `-o place-from=FILE` (lines `cell<TAB>tile<TAB>index`): bind a complete earlier
+  placement of the same packed netlist, check every bel, and only run the refinement with HeAP's settings.
+  - **Use.** P5's placement was read from the core (gdb Python, `build/p5core/dump_place.py`: 76,872 cells,
+    13 s) and refined on the VM in 3 min (29 iterations, wirelen 1,563,108 → 1,540,426); it ships in cp29 as
+    `out/P5/placed.json`. After placement: clk_core 85.11, clk_px 201.37, clk_sys 163.37, aclk 100.63 MHz
+    (the extracted placement before this refinement: 83.92 / 201.37 / 157.55 / 98.75).
+- Host binary `build/nextpnr-cp29/obj/nextpnr-himbaechel` (version 1.0.0-658-g4ed0f189, sha256 e3491413…),
+  `build/nextpnr-cp29/build_host.sh` (as cp28's: Skylake, LTO, TCMalloc, debug info).
