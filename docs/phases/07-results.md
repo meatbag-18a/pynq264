@@ -2326,6 +2326,19 @@ always a scene-cut IDR or easy content. The exception is desktop 20M 60 CBR: 4.4
 coded, not a closed loop), the new controller picks 23–25 for the IDRs the board coded at 47–51.
 Not verified on the board yet.
 
+### Colour: full-range RGB taken as limited (board, 2026-12-15)
+
+`tools/boardtest` bt34 `--pattern` (results `build/results-bt34/`): the user's PC (AMD Radeon, Linux, Xfce,
+1080p60 RGB) sends full-range RGB without Q = 2 in its AVI InfoFrame; `fe_frame` follows CEA-861 (RGB,
+Q = 0, CE format → limited) and stretches. Pump status `fe_in=rgb fe_in_range=limited`; `pattern.py check`:
+best match "full RGB taken as limited", 4.0 codes rms (correct 7.3, BT.601 11.1). Levels 0–16 → Y 0, 20 →
+5, 228 → 248, 236–255 → 255; the grey ramp ×1.16 (34 → 21, 221 → 240). This is the user's crushed blacks and
+clipped highlights (detail lost in bright skin). Viewing in VLC 3 with VA-API added its own range error
+(mpv shows the files correctly). Fix: the input range override (PLAN "Later TODOs (HDMI)", agent, b2eafb6 on);
+workaround: Kodi "Use limited colour range (16-235)".
+Also seen: the source sends no HDMI audio while a still image is shown; the TS then has no audio PES and
+the MKV an empty audio track (a later item: silence from the pump instead).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
