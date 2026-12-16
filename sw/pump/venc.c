@@ -61,10 +61,15 @@ static unsigned qn(const struct venc *v)
 void venc_poll(struct venc *v)
 {
 	struct venc_frame f;
+	unsigned np = 0;
+	int got = 0, prev_ok = 0;
+	uint8_t prev_qp = 0;
 	while (qn(v) < VENC_Q && v->hal.get(v->hal.ctx, &f)) {
 		v->hal.pop(v->hal.ctx);
 		v->c.dropped_in += f.dropped;
-		unsigned np;
+		got = 1;
+		prev_ok = !f.err;
+		prev_qp = f.qp;
 		if (f.err) {
 			/* the PL makes the next frame an IDR; the bytes are released in order later */
 			v->c.err_frames++;
@@ -94,12 +99,26 @@ void venc_poll(struct venc *v)
 		}
 		v->q[v->qt % VENC_Q] = f;
 		v->qt++;
-		/* the next frame to latch a QP: after the one being encoded, if any */
+	}
+	/* One decision per poll, after all the frames reported: the next frame to latch a QP is
+	 * the one after the frame being encoded, if any. In flight are then exactly the frame
+	 * being encoded (it latched the QP decided at the previous poll) or none, and that QP or
+	 * the last reported frame's is the step limit's reference. (Deciding per reported frame,
+	 * a decision superseded before its frame started stayed in the projection, counting the
+	 * frame just reported, an IDR say, twice, and was the step reference for a frame that
+	 * followed another QP.) */
+	if (got) {
 		unsigned N = v->cfg.idr_interval;
 		if (v->hal.busy(v->hal.ctx)) {
 			if (v->rc.n_inflight == 0)
 				rc_add_inflight(&v->rc, np % N == 0, v->c.qp_last);
+			else
+				rc_keep_inflight(&v->rc, 1);
 			np++;
+		} else {
+			rc_flush_inflight(&v->rc);
+			if (prev_ok)
+				rc_prev_qp(&v->rc, prev_qp);
 		}
 		unsigned qp = rc_next_qp(&v->rc, np % N == 0, np % N);
 		v->hal.set_next(v->hal.ctx, qp, 0);

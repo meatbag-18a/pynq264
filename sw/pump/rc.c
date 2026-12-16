@@ -50,7 +50,6 @@ void rc_init(struct rc *r, const struct rc_cfg *c)
 	r->period90 = 3000;
 	/* starting guess: P frames 0.5 bit/pixel at QP 26, IDR 2.5x, x2.5 per 6 QP */
 	r->m[0].s = 56;
-	r->m[1].s = 56;
 	r->m[0].a = rc_log2_q8((uint64_t)(c->mbs ? c->mbs : 8160) * 128u) + 56 * 26;
 	r->m[1].a = 338;            /* log2(2.5) */
 	r->last_qp = 0xFF;
@@ -64,14 +63,26 @@ uint32_t rc_budget(const struct rc *r)
 
 uint64_t rc_predict(const struct rc *r, int idr, unsigned qp)
 {
-	int32_t l = idr ? r->m[0].a + r->m[1].a - r->m[1].s * (int32_t)qp
-	                : r->m[0].a - r->m[0].s * (int32_t)qp;
+	/* an IDR is the P prediction at the same QP times the IDR/P ratio: one slope for both,
+	 * so a wrong slope only errs over the distance from the QPs the model was fitted at */
+	int32_t l = r->m[0].a - r->m[0].s * (int32_t)qp + (idr ? r->m[1].a : 0);
 	return rc_exp2_q8(l);
 }
 
 void rc_flush_inflight(struct rc *r)
 {
 	r->n_inflight = 0;
+}
+
+void rc_prev_qp(struct rc *r, unsigned qp)
+{
+	r->last_qp = (uint8_t)(qp > 51 ? 51 : qp);
+}
+
+void rc_keep_inflight(struct rc *r, unsigned n)
+{
+	if (r->n_inflight > n)
+		r->n_inflight = (uint8_t)n;
 }
 
 static void push_inflight(struct rc *r, uint64_t p)
@@ -105,7 +116,7 @@ unsigned rc_next_qp(struct rc *r, int idr, unsigned pos)
 	unsigned k = c->idr_interval > pos ? c->idr_interval - pos : 1u;
 	if (k > RC_HORIZON)
 		k = RC_HORIZON;
-	int64_t target = c->mode == RC_VBR ? buf * 3 / 4 : buf / 4;
+	int64_t target = c->mode == RC_VBR ? buf * 3 / 4 : buf / 2;
 	int64_t T = (int64_t)k * B + target - fp;
 	if (T < (int64_t)k * B / 8)
 		T = (int64_t)k * B / 8;
@@ -124,8 +135,9 @@ unsigned rc_next_qp(struct rc *r, int idr, unsigned pos)
 		if (q > hi)
 			q = hi > c->qp_max ? c->qp_max : hi;
 	}
-	/* the frame cap (not above qp_max) and the buffer room (up to 51: the stream must stay
-	 * in time whatever the QP limits say) */
+	/* the frame cap (within the step limit and qp_max: it shapes the rate, a frame over it
+	 * is still in time) and the buffer room (up to 51: the stream must stay in time whatever
+	 * the QP limits say) */
 	int64_t after = fp > B ? fp - B : 0;
 	int64_t room = buf - after;
 	/* scene-cut guard: a worst-case frame fits in the room left after the frames in flight */
@@ -138,8 +150,11 @@ unsigned rc_next_qp(struct rc *r, int idr, unsigned pos)
 	if (room < B / 4)
 		room = B / 4;
 	int64_t cap = (int64_t)c->icap_q2 * B / 4;
+	unsigned cap_hi = r->last_qp <= 51 ? (unsigned)r->last_qp + RC_QP_STEP : 51u;
+	if (cap_hi > c->qp_max)
+		cap_hi = c->qp_max;
 	int raised = 0;
-	while (q < c->qp_max && cap > 0 && (int64_t)rc_predict(r, idr, q) > cap) {
+	while (q < cap_hi && cap > 0 && (int64_t)rc_predict(r, idr, q) > cap) {
 		q++;
 		raised = 1;
 	}
@@ -161,7 +176,11 @@ static void refit(struct rc_model *m, unsigned qp, int32_t l)
 	if (m->seen) {
 		int d = (int)qp - (int)m->last_qp;
 		if (d >= 2 || d <= -2) {
+			/* clamp the observation first: a content change that coincides with a QP step
+			 * (a still picture after the IDR, then motion) moves s by at most 1/4 of the
+			 * range instead of to a limit in one frame */
 			int32_t s_obs = (m->last_l - l) / d;
+			s_obs = s_obs < RC_S_MIN ? RC_S_MIN : s_obs > RC_S_MAX ? RC_S_MAX : s_obs;
 			int32_t s = (3 * m->s + s_obs) / 4;
 			m->s = s < RC_S_MIN ? RC_S_MIN : s > RC_S_MAX ? RC_S_MAX : s;
 		}
@@ -204,12 +223,25 @@ void rc_update(struct rc *r, int idr, unsigned qp, uint32_t bits, uint32_t perio
 		int32_t a_obs = l + m->s * (int32_t)qp;
 		m->a = m->seen ? m->a + (a_obs - m->a) * 3 / 4 : a_obs;
 		m->seen = 1;
+		/* the first P frame after an IDR: the IDR/P ratio is the smaller of the IDR vs the
+		 * P model before it (right unless the IDR was a scene cut) and vs this P frame
+		 * (right at a cut, too large when the P after an IDR of a still picture is nearly
+		 * free). The smaller one: an IDR predicted too large is raised (pumping), one
+		 * predicted too small only costs the P frames after it a little. */
+		if (r->idr_pending) {
+			struct rc_model *mi = &r->m[1];
+			int32_t obs = mi->last_l + m->s * (int32_t)mi->last_qp - m->a;
+			mi->a = obs < r->idr_pre ? obs : r->idr_pre;
+			mi->a = mi->a < 0 ? 0 : mi->a > RC_D_MAX ? RC_D_MAX : mi->a;
+		}
+		r->idr_pending = 0;
 	} else {
-		/* An IDR's surprise is mostly content (scene cuts land on IDRs too): 3/4 of the
-		 * error moves the P model, 1/4 the IDR/P offset, which stays within 1x..64x */
+		/* Until the next P frame tells content from IDR/P ratio, the IDR's surprise is
+		 * read as mostly content (scene cuts land on IDRs too): 3/4 of the error moves
+		 * the P model, 1/4 the IDR/P offset (which stays within 1x..64x) */
 		struct rc_model *m = &r->m[1];
-		refit(m, qp, l);
-		int32_t err = l + m->s * (int32_t)qp - r->m[0].a - m->a;
+		int32_t err = l + r->m[0].s * (int32_t)qp - r->m[0].a - m->a;
+		r->idr_pre = l + r->m[0].s * (int32_t)qp - r->m[0].a;
 		if (m->seen) {
 			r->m[0].a += err * 3 / 4;
 			m->a += err / 4;
@@ -218,5 +250,8 @@ void rc_update(struct rc *r, int idr, unsigned qp, uint32_t bits, uint32_t perio
 		}
 		m->a = m->a < 0 ? 0 : m->a > RC_D_MAX ? RC_D_MAX : m->a;
 		m->seen = 1;
+		m->last_l = l;
+		m->last_qp = (uint8_t)qp;
+		r->idr_pending = 1;
 	}
 }

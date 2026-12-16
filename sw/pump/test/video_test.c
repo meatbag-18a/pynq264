@@ -305,12 +305,17 @@ static void rc_tests(void)
 	c.qp_max = 30;
 	rc_run(&o, &c, k * 64, 3.0, 300, 2);
 	CHECK("ceiling: QP >= qp_max", o.qp_lo >= 30);
-	/* frame cap: IDR 12x P, all P at the converged QP -> IDRs <= ~4x budget (raised QP) */
+	/* frame cap: IDR 12x P, all P at the converged QP -> the IDR's QP is raised towards the
+	 * 4x cap, but by at most RC_QP_STEP over the P frame before it (the cap shapes the rate,
+	 * it does not override the step limit): 5.7x at one QP for all -> 4.55x at P + 4 */
 	c.qp_max = 51;
 	rc_run(&o, &c, k, 12.0, 600, 2);
 	char w[96];
-	snprintf(w, sizeof w, "cap: largest IDR %.2f x budget (cap 4x)", o.max_i / 1333333.0);
-	CHECK(w, o.max_i <= 1333333u * 4u * 105u / 100u);
+	snprintf(w, sizeof w, "cap: largest IDR %.2f x budget (cap 4x, within the step)",
+	         o.max_i / 1333333.0);
+	CHECK(w, o.max_i <= 1333333u * 5u);
+	snprintf(w, sizeof w, "cap: QP %u..%u within RC_QP_STEP", o.qp_lo, o.qp_hi);
+	CHECK(w, o.qp_hi - o.qp_lo <= RC_QP_STEP);
 	CHECK("cap: counted", o.capped > 0);
 	/* all intra */
 	c.idr_interval = 1;
@@ -387,7 +392,7 @@ static void venc_tests(void)
 	busy = 1;
 	venc_poll(&v);
 	EQU("all index entries taken", 4, hq_h);
-	EQU("a QP written per entry", 5, n_set);
+	EQU("one QP written per poll (4 entries in one poll, after the first QP)", 2, n_set);
 	EQU("frames counted (not the aborted one)", 3, v.c.frames);
 	EQU("aborted frames counted", 1, v.c.err_frames);
 	EQU("input drops counted", 2, v.c.dropped_in);

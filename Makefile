@@ -97,11 +97,12 @@ pump-test:
 		--height 180 --bitrate 2000000 --rc vbr --range limited --start90 8589800000
 	python3 sw/pump/test/check_ts.py build/pump/vb.ts --min-seconds 4.9 --ffmpeg --video \
 		--video-md5 $(PUMP_VMD5) --min-video-frames 145
-	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 240000000 --check-cbr 3
-	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --check-cbr 3
-	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 20000000 --check-cbr 3
-	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --idr 1 --check-cbr 3
-	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --idr 30 --check-cbr 3
-	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --rc vbr --check-cbr 6
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 240000000 --check-cbr 3 --check-qp-jumps 4
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --check-cbr 3 --check-qp-jumps 4
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 20000000 --check-cbr 3 --check-qp-jumps 4
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --idr 1 --check-cbr 3 --check-qp-jumps 4
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --idr 30 --check-cbr 3 --check-qp-jumps 4
+	build/pump/pumphost file - --seconds 45 $(PUMP_RCSIM) --bitrate 50000000 --rc vbr --check-cbr 6 --check-qp-jumps 4
+	sw/pump/test/rc_matrix.sh build/pump/pumphost
 	sw/pump/test/loopback.sh build/pump
 FORCE:

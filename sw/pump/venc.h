@@ -13,7 +13,10 @@
 #include "mux.h"
 #include "rc.h"
 
-#define VENC_Q              16u     /* index entries taken from the PL, not yet muxed */
+#define VENC_Q              128u    /* index entries taken from the PL, not yet muxed: the
+                                     * frames in the PCR delay (2 s at 60 fps) and then some;
+                                     * when full, frames are reported to the rate control
+                                     * late and its QPs land on later frames */
 #define VENC_LATENCY_MS     100u    /* capture (1 frame) + encode (<= 2 frames at 30 fps) */
 #define VENC_DELAY_AUTO_A   500u    /* delay_ms=auto: PCR delay in mode A */
 #define VENC_DELAY_AUTO     100u    /* delay_ms=auto: audio only */

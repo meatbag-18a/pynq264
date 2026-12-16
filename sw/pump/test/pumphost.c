@@ -22,7 +22,9 @@
  *       (exit 1 unless every scenario segment not padded averages within TOL % of the
  *       target, its 1 s windows within 2 TOL %, and no AU is late, no overflow, no drops)
  *       --check-qp-jumps N (exit 1 if the QP of any coded frame differs from the one before
- *       it by more than N; this includes an IDR vs the P frames on either side)
+ *       it by more than N, an IDR vs the P frames on either side included; not counted: the
+ *       first IDR period (at least 10 frames) after the start and after a scene cut of the
+ *       --scenario, where the timing guarantees may override the step limit)
  *       Prints "rcsim:" lines: rate per 1 s window vs the target, padding, buffer, QPs.
  *   pumphost udp [--ctrl-port 15000] [--bind 127.0.0.1] [--loss P] [--nack-loss P]
  *                [--seed N] [--once]
@@ -134,7 +136,7 @@ static struct hostenc {
 	double check_tol;                 /* --check-cbr: tolerance in % (0 = no check) */
 	int check_jump;                   /* --check-qp-jumps: max |dQP| allowed (-1 = no check) */
 	unsigned prev_qp, prev_idr;       /* QP steps between consecutive coded frames */
-	unsigned max_dqp, max_idr_dqp, n_idr_dqp, n_hiqp, n_jumps;
+	unsigned max_dqp, max_dqp_cut, max_idr_dqp, n_idr_dqp, n_hiqp, n_jumps;
 	int sum_idr_dqp;
 } he;
 static struct venc venc;
@@ -202,7 +204,7 @@ static void he_reset(uint64_t t0, unsigned idr_interval, unsigned fps, unsigned 
 	memset(he.qp_hist, 0, sizeof he.qp_hist);
 	memset(he.floor_frames, 0, sizeof he.floor_frames);
 	he.prev_qp = 0xFF;
-	he.max_dqp = he.max_idr_dqp = he.n_idr_dqp = he.n_hiqp = he.n_jumps = 0;
+	he.max_dqp = he.max_dqp_cut = he.max_idr_dqp = he.n_idr_dqp = he.n_hiqp = he.n_jumps = 0;
 	he.sum_idr_dqp = 0;
 }
 
@@ -292,10 +294,21 @@ static void he_poll(uint64_t now)
 		if (he.prev_qp <= 51) {
 			int d = (int)he.cur_qp - (int)he.prev_qp;
 			unsigned ad = (unsigned)(d < 0 ? -d : d);
-			if (ad > he.max_dqp)
-				he.max_dqp = ad;
+			/* the start and a scene cut in the trace (a segment boundary): their first IDR
+			 * period (at least 10 frames) is not normal operation (the model knows nothing / the wrong content,
+			 * and the guard and the buffer room may override the step limit there to keep
+			 * the stream in time) */
+			unsigned sg = 0;
+			while (sg + 1 < he.nscn && he.cur_n >= he.scn_end[sg])
+				sg++;
+			unsigned seg0 = sg ? he.scn_end[sg - 1] : 0;
+			int at_cut = he.cur_n - seg0 < (he.idr_interval > 10 ? he.idr_interval : 10u);
 			if (he.check_jump >= 0 && ad > (unsigned)he.check_jump)
-				he.n_jumps++;
+				he.n_jumps += !at_cut;
+			if (at_cut && ad > he.max_dqp_cut)
+				he.max_dqp_cut = ad;
+			else if (!at_cut && ad > he.max_dqp)
+				he.max_dqp = ad;
 			if (he.cur_idr && !he.prev_idr) {       /* IDR vs the P frame before it */
 				if (ad > he.max_idr_dqp)
 					he.max_idr_dqp = ad;
@@ -520,8 +533,9 @@ static int rc_report(const struct ctrl_cfg *c, unsigned fps)
 		}
 	}
 	fprintf(stderr, "rcsim: scene-cut guard raised %u frames\n", (unsigned)st->guarded);
-	fprintf(stderr, "rcsim: QP steps: max |dQP| frame to frame %u, IDR - previous P: max |dQP| "
-	        "%u, mean %+.2f; frames at QP >= 45: %u\n", he.max_dqp, he.max_idr_dqp,
+	fprintf(stderr, "rcsim: QP steps: max |dQP| frame to frame %u (in the IDR period after the "
+	        "start or a scene cut: %u), IDR - previous P: max |dQP| %u, mean %+.2f; frames at QP >= 45: %u\n",
+	        he.max_dqp, he.max_dqp_cut, he.max_idr_dqp,
 	        he.n_idr_dqp ? (double)he.sum_idr_dqp / he.n_idr_dqp : 0.0, he.n_hiqp);
 	if (he.check_jump >= 0 && he.n_jumps) {
 		fprintf(stderr, "rcsim: CHECK FAILED: %u QP steps larger than %d\n", he.n_jumps,
