@@ -52,7 +52,9 @@ OFL=($SUDO env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" "$PWD/bin/openFPGALoader")   #
 miss=""
 for t in openocd ffmpeg ffprobe python3 ping ip; do command -v $t >/dev/null || miss="$miss $t"; done
 [[ -z $miss ]] || { log "missing on this host:$miss"; exit 1; }
-if (( ${#X265[@]} )); then ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx265 || { log "--x265-*: this host's ffmpeg has no libx265"; exit 1; }; fi
+if (( ${#X265[@]} )); then   # not `| grep -q` under pipefail: grep's early exit kills ffmpeg (141)
+	enc=$(ffmpeg -hide_banner -encoders 2>/dev/null); [[ $enc == *libx265* ]] || { log "--x265-*: this host's ffmpeg has no libx265"; exit 1; }
+fi
 
 # --- network: the board is 192.168.2.254/24 (compiled into pump, PLAN.md); this host's 192.168.2.x
 # address on that port (192.168.2.100). Nothing on the host is changed.
