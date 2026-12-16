@@ -21,6 +21,8 @@ yosys reads with `-sv`). Xilinx primitives only in `xil/`.
 | `hdmi_rx_core.v` | 3 aligners + deskew + decode + mode detect + error counters |
 | `hdmi_rx_phy.v` | TMDS clock -> MMCM (x5/x1, DRP-reprogrammable), 3 x IDELAYE2 + ISERDESE2 1:10, raw-clock /16 toggle |
 | `rx_clock_ctrl.v` | RX clock supervisor: measures the TMDS clock, picks the MMCM class (15-240 MHz in 4 classes), reprograms, resets until locked |
+| `rx_rst_ctrl.v` | Recovered-clock resets (drop-out fixes F2/F3, docs/phases/03-dropout-survey.md §7): `lockf` = reset on the supervisor's `cls_valid` instead of the raw MMCM LOCKED (glitches < 1 ms reset nothing), `txsplit` = TX serialisers out of IDELAYCTRL losses, `txresync` (off) = 16-clock TX-only reset after a filtered glitch; all off = the old `reset_sync(~LOCKED \| ~idc_rdy)` |
+| `hdmi_diag.v` | Drop-out diagnostics on BSCANE2 USER3 (IR 0x22, 320 bits, sysclk): sticky counters (sink HPD edges + shortest level, qualified changes, source HPD drops by cause, repeater blanks + longest, lane unlocks, LOCKED lows + longest, RX/TX resets, msys/IDELAYCTRL losses, BTN0/BTN2), last-event seconds; holds the fix mode bits (`hdmi_status.py --diag / --diag-clear / --modes`) |
 | `mmcm_drp.v` | XAPP888 DRP sequencer (read-modify-write of `mmcm_drp.vh` under MMCM reset) |
 | `hdmi_repeater.v` | Phase 3 symbol-level repeater (blanking control tokens until locked) |
 | `edid_i2c.v` | DDC slave, 256-byte EDID from `edid.hex`; `EXT = 1`: bytes from `edid_proxy` while it serves a proxied EDID (the ROM is the fallback) |
@@ -41,7 +43,7 @@ yosys reads with `-sv`). Xilinx primitives only in `xil/`.
 | `aud_jtag.v` | JTAG DR: status (1536 bits) then capture words from a given address, ctrl = last 32 bits shifted in |
 | `gen_tables.py` | Writes `tone_1k.hex`, `edid.hex`, `tmds_tables.vh` (valid-code ROMs) and `mmcm_drp.vh` (DRP values per class) |
 | `xil/` | Thin wrappers: OSERDESE2/ISERDESE2 pairs, IDELAYE2, IDELAYCTRL, MMCME2_ADV, BUFG, IBUFDS(_DIFF_OUT), OBUFDS, IOBUF, BSCANE2 (`xil_bscan`: status/ctrl DR; `xil_bscan_port`: raw TAP signals) |
-| `top/` | Board tops: `hdmi_tx_top` (+`_720p`), `hdmi_rx_top`, `hdmi_passthrough_top` (both on `hdmi_rx_board.v`, 15-240 MHz input; the passthrough top has `AUDIO = 1`: `hdmi_audio` on the tap, design code 4, and `EDID_PROXY = 1`: `edid_proxy` on HDMI OUT's DDC, status in USER1 bits 544-575, ctrl bit 3 = re-read). Source HPD: low 1 s after configuration, 200 ms drops on BTN2 / JTAG / sink HPD change / `edid_proxy.replug`, held low while `edid_proxy.hold` |
+| `top/` | Board tops: `hdmi_tx_top` (+`_720p`), `hdmi_rx_top`, `hdmi_passthrough_top` (both on `hdmi_rx_board.v`, 15-240 MHz input; the passthrough top has `AUDIO = 1`: `hdmi_audio` on the tap, design code 4, and `EDID_PROXY = 1`: `edid_proxy` on HDMI OUT's DDC, status in USER1 bits 544-575, ctrl bit 3 = re-read). Source HPD: low 1 s after configuration, 200 ms drops on BTN2 / JTAG / sink HPD change / `edid_proxy.replug`, held low while `edid_proxy.hold`. Sink HPD changes count only after 99 ms stable (`HPD_QUAL`, mode bit `hpdq`), also for `edid_proxy`. Every `hdmi_rx_board` top (mode A too) has `hdmi_diag` on USER3 and `FIX_MODES` = hpdq, lockf, txsplit on at configuration |
 | `spike/spike_top.v` | Phase 0 primitive spike (P&R/bitstream check of every primitive used) |
 | `spike/mmcm_probe_top.v` | MMCMs in RX classes C/D, for `sim/hdmi/check_mmcm_drp.py` |
 | `../ps7/` | PS7 + M_AXI_GP0 register block (`ps7_gp0.v`, `ps7_regs.v`) and `top/ps7_gate_top.v` (from audio-mechanic; `jtag/bringup.sh gate`) |

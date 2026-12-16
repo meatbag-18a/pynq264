@@ -1,7 +1,8 @@
 // Mode A top (Phase 7): the functional integration that mode_a_draft_top.v stands in for.
 //   hdmi_rx_board  passthrough repeater, audio, EDID proxy (rtl/hdmi), DEBUG = 0,
 //                  STATUS_GP0 = 1, MSYS_CORE = 1 (clk_core 71.67 MHz from msys), CAPTURE = 2
-//                  (capture engine and PS7 outside)
+//                  (capture engine and PS7 outside); drop-out fixes on and hdmi_diag on
+//                  BSCANE2 USER3 (the only JTAG user chain in this top; hdmi_status.py --diag)
 //   ps7_mode_a     PS7 (GP0, HP0-3, IRQF2P[1:0]), GP0 split, audio capture engine (rtl/ps7)
 //   fe_video       video half of the front end (rtl/fe): tap -> YCbCr 4:2:0, MB-tiled input
 //                  frames in DDR through S_AXI_HP1

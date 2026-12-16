@@ -6,10 +6,13 @@
 #   (rtl/h264/eval/pnr.sh generates it). Outputs in build/hdmi/<top>/.
 #   SEED=n picks the placer seed. Clocks the XDC does not constrain (PS7 FCLK0, BSCAN TCK)
 #   are timed at FREQ MHz (default 100, FCLK0 after ps7_init).
+#   OUT=<dir> writes there instead of build/hdmi/<top>/ (e.g. to keep a known-good image).
+#   NEXTPNR_HIMBAECHEL_BIN=<binary> picks the nextpnr (pynq/opt/bin/nextpnr-xilinx shim; default
+#   the PATH's nextpnr-himbaechel = the fork; the original openXC7 one is nextpnr-himbaechel.orig).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 TOP=$1; shift
-B=build/hdmi/$TOP
+B=${OUT:-build/hdmi/$TOP}
 DB=build/chipdb/chipdb-xc7z020clg400-1.bin
 PART=xc7z020clg400-1
 mkdir -p "$B"

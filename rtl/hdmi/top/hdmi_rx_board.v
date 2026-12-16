@@ -47,6 +47,14 @@
 //   for the IDELAYCTRL (its only load; 200 +- 10 MHz), CLKOUT1 / 15 = 71.67 MHz on clk_core
 //   (BUFG) for mode A's encoder core, so the core needs no MMCM of its own. MSYS_CORE = 0:
 //   VCO 1000 MHz, / 5 = 200 MHz, clk_core = 0.
+// Drop-out fixes and diagnostics (docs/phases/03-dropout-survey.md §7), in every top:
+//   hpdq     a sink HPD change starts the 200 ms source drop (and an edid_proxy re-read) only
+//            after HPD_QUAL (99 ms) stable (hpd_seq.vh)
+//   lockf    the RX/TX resets follow rx_clock_ctrl's cls_valid, not the raw MMCM LOCKED
+//   txsplit  the TX serialisers have their own reset, without the IDELAYCTRL condition
+//   txresync (off) a short TX-only reset after a LOCKED glitch that lockf filtered
+//   (rx_rst_ctrl.v); FIX_MODES sets them at configuration, hdmi_diag (DIAG = 1, BSCANE2 USER3,
+//   also with DEBUG = 0) holds them at run time and counts the events (hdmi_status.py --diag).
 // ps_clk: the PS's FCLK0 (CAPTURE, else 0), the capture engine's clock, for mode A's
 //   register block and input-frame writer.
 // vid_*: the capture tap's decoded video and the mode detector, in the recovered clock
@@ -225,7 +233,13 @@ module hdmi_rx_board #(
 	wire [11:0] v_total, v_active;
 	wire        h_pol, v_pol, interlaced;
 	wire [15:0] frames;
-	hdmi_rx_core core (.clk(rx1), .rst(rx_rst), .rescan(rescan), .clr(clr), .raw0(raw0), .raw1(raw1), .raw2(raw2),
+	// the RX core's synchronous reset from a local register (timing: the reset_sync output in
+	// rx_rst_ctrl was placed far from the lane aligners, a 4.8 ns route to their resets; clk_px
+	// 140.9 MHz). One clock later in both directions; the async assert still reaches the
+	// ISERDES/OSERDES and the core freezes anyway while the clock is gone.
+	reg core_rst = 1'b1;
+	always @(posedge rx1) core_rst <= rx_rst;
+	hdmi_rx_core core (.clk(rx1), .rst(core_rst), .rescan(rescan), .clr(clr), .raw0(raw0), .raw1(raw1), .raw2(raw2),
 		.dly_ld(dly_ld), .dly_tap(dly_tap), .s0(s0), .s1(s1), .s2(s2), .s_valid(s_valid),
 		.tap_de(tap_de), .tap_hsync(tap_hs), .tap_vsync(tap_vs), .tap_rgb(tap_rgb), .tap_isl(tap_isl),
 		.tap_isl_start(tap_isl_start), .tap_isl_nib(tap_nib), .tap_hdmi(tap_hdmi),
@@ -372,9 +386,13 @@ module hdmi_rx_board #(
 	// flags and the system-clock fields are live.
 	reg [511:0] snap = 0;
 	reg [19:0]  scnt = 0;
+	// snapshot enable registered (timing: the scnt == 0 decode drove the ~400-flop CE net
+	// directly, clk_px's worst path in the drop-out-fix build, 141.5 MHz); one clock later
+	reg         snap_go = 1'b0;
 	always @(posedge rx1) begin
 		scnt <= scnt + 20'd1;
-		if (scnt == 0)
+		snap_go <= (scnt == 20'hfffff);
+		if (snap_go)
 			snap <= {crc, islands, frames, 4'd0, v_active, 4'd0, v_total, 3'd0, h_active, 3'd0, h_total,
 			         err_disp, err_inv, relocks, 7'd0, delays, scans, 4'd0, offsets, 1'd0, eye_start,
 			         1'd0, eye_len, 96'd0};
