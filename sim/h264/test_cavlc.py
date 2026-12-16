@@ -22,7 +22,8 @@ levels (classes split at the thresholds 3 << (s - 1)), ~11k blocks.
 Broken-variant self-test (must FAIL): build with the DUT parameter BUG=1
 (suffixLength escalation capped at 3), BUG=2 (a stalled coeff_token
 word is overwritten by the next token), ... BUG=6 (lane 3 gets lane 2's
-suffixLength), BUG=7 (a split token loses its last piece), e.g. with
+suffixLength), BUG=7 (the second pass of a big token, a level
+pair over 32 bits, loses lane 3), e.g. with
 sim/h264/run_variant.py cavlc BUG=1. CAVLC_BLOCKS sets the block count.
 """
 import itertools
