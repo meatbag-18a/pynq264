@@ -2526,6 +2526,23 @@ cp31's first placement P7 (D93, random seed 12686277591255735576) gave clk_core 
   without a DSP), and regions for `enc.nalwr` / `enc.feeder` / `enc.recwr` (cp29's routed limit was
   `enc.feeder.st`).
 
+### cp31 E7: routed, all clocks pass (host, 2026-12-16)
+
+E7 (cp29 E5's router, 4 threads) on P7: 79,528 overused wires at iteration 1, 2 from 50 to 52, **0 at 53**,
+1,472 s, peak RSS 2.6 GB. Routed: clk_core **72.33** (target 71.67), clk_px 167.76, clk_sys 132.59, tclk_g
+462.32, aclk **103.19** (passes 90.91 = IO PLL / 11; the pump keeps / 13 = 76.92 until changed).
+Bitstream `build/bit/results-cp31-E7/mode_a_top.bit` (`rtl/top/bitstream.sh build/results-cp31 E7`), sha256
+9940cc4a0030d64c860171e72df909272e79db29253011ec2bfe97cdf18d277a: v0.1 + the input range override.
+- **Routed clk_core limit** (13.82 ns, 11.16 routing): `enc.nalwr.sent_w[7]` (57,34) → the 29-bit `avail =
+  alloc_w - sent_w` chain at (57,92–96) → `big` compare (`enc_nalwr.v:176`, at 73,28) → (92,65/69) `issue` →
+  CE of the AW registers at (57,29). P7's estimate for it was 88.1 MHz (+22 % in routing: long hops of an
+  unregioned block). The `r_w` → corner-DSP path (P7's placement limit, 79.47) routed faster than this.
+- **cp31m**: P7m differs from P7 only in that DSP pair and local refinement, so the nalwr path stays;
+  expect its routed clk_core near E7's, not the 88 of its placement estimate.
+- The rest of cp31 (PH, P8, P9, SC) was still running at collection; SC at 17,747 after 5 iterations.
+- Next: the agent brief `docs/prompts/agent-cp32-core-timing.md` (nalwr chain, unregioned u_win DSPs,
+  regions for the encoder blocks, the 90–92 MHz core paths) → netlist cp32_dsp.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

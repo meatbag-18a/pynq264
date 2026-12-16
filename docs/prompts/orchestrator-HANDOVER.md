@@ -54,6 +54,11 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
 - **~11:00: cp31m built** (07-results "cp31 P7: clk_core"): cp31 P7 placed at clk_core 79.47 because two
   unregioned u_win div3 DSPs sat in the far corner; P7m moves them (88.14 after placement). `cp31m.tgz`
   (sha256 71953685…) routes P7m (EM, then EN). Either cp31's E7 or cp31m's EM can give the bitstream.
+- **~11:25: cp31 E7 routed** (clk_core 72.33, all clocks pass; bitstream `build/bit/results-cp31-E7/`,
+  9940cc4a…; 07-results "cp31 E7"). Routed limit: `enc.nalwr` issue chain (unregioned). cp31m won't help it.
+  A sub-agent (Opus 5.5 medium) works on `docs/prompts/agent-cp32-core-timing.md` → `build/areafix/cp32_dsp`;
+  its report goes to `docs/phases/data/cp32-core-timing.md`. Then package cp32 (plan from the agent).
+  Board package for the colour check: `tools/boardtest/make_bt.sh <tag> build/bit/results-cp31-E7/mode_a_top.bit`.
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
