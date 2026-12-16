@@ -285,16 +285,33 @@ order of expected value (measure each with a P&R A/B, no seed sweeps):
   (~180 cycles/MB at ~1,750 bits/MB): a faster bitstream path (K = 4 CAVLC,
   merged header words, or a second CAVLC engine for chroma) would bring
   I frames near the ~135-cycle pipeline floor, which alone drops the
-  per-frame requirement from ≈ 88 to ≈ 71 MHz. Rate control can help too:
-  a per-frame I-size cap or IDR every 5 (smaller I frames).
+  per-frame requirement from ≈ 88 to ≈ 71 MHz. **Feasibility (forked agent, 2026-12-16, estimates):**
+  K = 4 CAVLC (4 levels per clock; the per-level suffixLength update composed one stage ahead, carry-
+  lookahead style, so the loop is one 7:1 mux of 3 bits, shallower than today's two chained `sl_upd`) +
+  merged header words → ~120–130 cycles/MB on large I frames, +~550–950 LUT inside S3's corner (never
+  congested so far; `u_cavlc`'s region needs room: plan D93f). Rejected: a second CAVLC engine (~2,400 LUT,
+  packer still 1 word/clock), PS offload (coefficients are transformed pixel data; also too slow). Packer
+  shift on spare DSPs only if K = 4 tokens spill past 32 bits. **No quality levers** (user, 2026-12-16):
+  no I-frame caps or shorter IDR periods to save cycles; the bitrate budget is for quality.
 - **Lower the floor (~129 cycles/MB for P).** Raise S2's quantiser-port
   throughput (0.93 rows/cycle), overlap more across MBs, the P_Skip
   bypass of S2 (optional list), keep ME at 8 refinement points.
 - **Tooling.** The nextpnr fork's `carry-di-bypass=fit` mode and T1 (site
   counting) for when mode A joins the platform; timing-driven placement
-  options of nextpnr-xilinx.
+  options of nextpnr-xilinx (`-o timing-opt=R,N`: tried on cp31 P7m, 07-results).
+- **Post-placement register duplication ("Broseph optimization", user, 2026-12-16: TODO, not now).** A fork
+  pass in the spirit of Vivado's phys_opt: after placement, replicate registers whose loads are far apart or
+  numerous (each copy placed at its loads' centroid) and re-time. Every routed clk_core limit so far was
+  distance, not depth (cp29 feeder, cp31 E7 nalwr, E8 a reset synchroniser). Likely in the parallel-nextpnr
+  session's area; there is a proposal note referenced in xilinx.cc ("docs/physopt-pass-proposal.md in the
+  tools repository").
 
 ### Later TODOs (quality)
+- **A keyframe every frame (user's ideal, 2026-12-16).** Quality comes first and the bitrate (up to 240 Mb/s)
+  is there to buy it. The user's (maybe unachievable) ideal is an intra frame every frame. H.264 all-intra
+  needs the I-frame cycle work above at 1080p60 (at 1080p30 today's ~160–180 cycles/MB already fit: ~44 MHz
+  needed); the pump's `idr=` setting may allow a short IDR period for a board test. Mode B (JPEG-LS, intra
+  only, parked) is this ideal by construction.
 - **Coarse motion search.** v1's predictive ME only refines ±2 pel
   around its candidates (zero, mvp, A/B/C, co-located), so motion that no
   candidate already lies near is never found: in the model a uniform 10 × 6
