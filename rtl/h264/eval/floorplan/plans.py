@@ -53,3 +53,12 @@ PLANS['D93'] = _ux((93, 10, 118, 104))
 # (nalwr's data FIFO) for y 0-100, where P7 put most of their cells next to the PS7's HP pins; overlaps the
 # P cluster only on BRAM column 59.
 PLANS['D93e'] = PLANS['D93'] + grp(['enc.nalwr.', 'enc.feeder.', 'enc.recwr.', 'enc.refrd.'], (53, 0, 59, 100))
+# Plan D93f (2026-12-16, user): D93e with the capture rectangle 8 rows lower (x 119-183, y 0-95; b., fe. and ps.cap.;
+# 56-58 % LUT-full at y 0-103 in cp31) and S3's u_cavlc / u_feed / u_sh moved off u_mbw's columns (x 143-150 were
+# shared since plan B; rule: u_cavlc must not overlap u_mbw) into x 151-186, y 96-156, room for the planned
+# 4-levels-per-clock CAVLC. Watch the capture side's routing (clk_px, clk_sys) on its first route.
+_CAPF = (119, 0, 183, 95)
+_S3F = (151, 96, 186, 156)
+PLANS['D93f'] = ([('b.', _CAPF), ('fe.', _CAPF)]
+                 + [(p, _CAPF) if p == 'ps.cap.' else (p, _S3F) if p in (C + 'u_cavlc.', C + 'u_feed.', C + 'u_sh.') else (p, r)
+                    for p, r in PLANS['D93e']])

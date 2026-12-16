@@ -2,7 +2,8 @@
 """Evaluate -o region floorplans against a placed design (demand) and prjxray's tile grid (capacity).
 
 plan.py <placed.pkl from congestion/pnr_index.py> <plan name>[,<plan>]|all [labels.tsv from -o region-labels]
-plan.py --args <plan name>   (prints the -o region options of the plan)
+plan.py --args <plan name>   (prints the -o region options of the plan, without the default capture regions)
+plan.py --args-all <plan>    (the capture regions b. / fe. too: CAP below, or the plan's own b. / fe. entries)
 
 Plans are in PLANS below (each a list of (prefix, rect)); the capture regions b. / fe. are part of
 every plan. Labelling emulates the fork (soft_regions.cc): a cell takes the longest prefix matching
@@ -113,8 +114,13 @@ def demand(cells, lab):
     for l in pos: D[l]['pos'] = len(pos[l])
     return D
 
+def with_cap(regs):
+    # the capture regions b. / fe.: CAP, unless the plan gives its own (D93f shrinks the capture rectangle)
+    own = {p for p, r in regs}
+    return [c for c in CAP if c[0] not in own] + regs
+
 def evaluate(name, regs, cells, bn, fan, nb, labels_file=None):
-    regs = CAP + regs
+    regs = with_cap(regs)
     lab = label(cells, bn, fan, nb, [p for p, r in regs])
     D = demand(cells, lab)
     print(f'\n=== plan {name}')
@@ -200,7 +206,10 @@ def args(name):
 
 if __name__ == "__main__" and sys.argv[1] != "--none":
     if sys.argv[1] == '--args':  # plan.py --args <plan>: the core's -o region options (without the capture's)
-        print(args(sys.argv[2])); sys.exit(0)
+        print(' '.join(f'-o region={p}:{r[0]},{r[1]},{r[2]},{r[3]}' for p, r in PLANS[sys.argv[2]] if p not in ('b.', 'fe.')))
+        sys.exit(0)
+    if sys.argv[1] == '--args-all':  # every -o region option, the capture's first
+        print(' '.join(f'-o region={p}:{r[0]},{r[1]},{r[2]},{r[3]}' for p, r in with_cap(PLANS[sys.argv[2]]))); sys.exit(0)
     cells, bn, fan, nb = load(sys.argv[1])
     names = list(PLANS) if sys.argv[2] == 'all' else sys.argv[2].split(',')
     for n in names: evaluate(n, PLANS[n], cells, bn, fan, nb, sys.argv[3] if len(sys.argv) > 3 else None)
