@@ -1078,3 +1078,14 @@ JTAG (USER3 only). Use `--diag`: the plain reading needs USER1.
 - **Repeater-bench start-phase note (§8.3):** not investigated.
 - **Mode A:** synthesis only; not placed on the VM. The orchestrator
   packages it.
+
+### 8.x Fork vs original nextpnr on the 0314962 passthrough (orchestrator, 2026-12-15 ~20:30)
+
+The fork's full flow failed timing on this code (clk_px 144.26, clk_sys 118.47 MHz) where the original passed
+(162.23 / 132.75). Cross-check in `build/hdmi/tcx/` (`run.sh`, `run2.sh`): the original's seed-1 route reproduces
+exactly (identical FASM); reloading a *routed* design aborts in both binaries (std::out_of_range in the JSON
+reader), so the delay models could not be compared on identical routing. Routing the original's *placement*
+(`placed_orig.json`) with the fork gives clk_px **173.97**, clk_sys **140.19**, tclk_g 526.04 MHz, all with the real
+targets, better than the original's own full flow. So the fork's router and timing model are not what fails; the
+difference is the fork's placement of this design (one seed, no regions). The original's own reload is not a
+clean control: its reload times every clock at 100 MHz (151.61 / 141.44).

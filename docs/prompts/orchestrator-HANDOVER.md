@@ -57,7 +57,9 @@ processes (`pgrep -af nextpnr`, check each process's cwd: other projects share t
   passthrough image build/h3/hdmi_passthrough_top_0314962_orig.bit (sha256 369d0320…, all clocks pass, original
   nextpnr; the fork build fails timing), mode A synth build/areafix/cp29_dsp (+383 LUT, +747 FF, mostly diag).
   **cp29 built** (`build/handoff/cp29.tgz`, sha256 e02c2be5…, `make_cp29.sh`): P5 (D93) alone, E5 alone, then PC
-  (plan C) and S1–S4 on it; binary 87b44d4c. cp28 never ran.
+  (plan C) and S1–S4 on it; binary 87b44d4c. cp28 never ran. **Rebuilt 20:03 without the diag counters** (3244b68, mode A DIAG = 0:
+  +44 LUT / +41 FF over cp26), sha256 5633fae6…. The fork's passthrough timing failure was its placement, not
+  its router or delay model (03-dropout-survey §8.x: the fork routes the original's placement at 174/140 MHz).
 
 ### 0.1 On the user's host
 - **cp25** (`build/handoff/cp25.tgz`, sha256 c3571228…, `rtl/h264/eval/handoff/make_cp25.sh`):
