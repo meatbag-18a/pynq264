@@ -2495,6 +2495,37 @@ threads). Group 1, 4 at a time: PH (D93 with HeAP solving from `inputs/P5.seed`)
 lut-density 0.68, `-r`) → E8; P9 (D93, `-r`) → E9; SC (router growth 0.35 + box budget on cp30's PC,
 shipped). The first route to reach 0 gives the colour-fix bitstream (then a `tools/boardtest` package).
 
+### cp31 P7: what holds clk_core, and P7m (VM, 2026-12-16)
+
+cp31's first placement P7 (D93, random seed 12686277591255735576) gave clk_core 79.47 MHz after placement
+(cp29 P5 85.11). Its route E7 tracks cp29 E5 (8,485 overused wires at iteration 5 vs 8,089).
+- **How it was measured** (`build/cp31_core/`): P7's bels dumped with gdb from a reload run (break at
+  `jsonwrite.cc:240`, `build/p5core/dump_place.py` in frame 0) and fed back with `-o place-from`;
+  hdmi_in_clk relaxed to 12 ns and `--freq 40` so `-o place-metrics` reports clk_core's paths (3,000 paths).
+  The re-timed P7 gives the same 79.47.
+- **The limit**: ranks 1–35 are all one path family: `enc.core.r_w` (h264_core.v:576) → u_win's
+  `wpl = div3(2 mb_width + 2)` multiplier (p_refwin.v:131/118, a DSP48E1 with no registers) → the A
+  registers of the five `l1_lq * wpl` DSPs (p_refwin.v:387; yosys moved `wpl`'s register into them) and
+  the write path's (:291). 2 hops of 142–162 tiles: the multiplier sat at X158Y155, the sinks at X68.
+- **Why**: two of u_win's eight `div3` DSPs (`$mul$103436` = wpl, `$mul$103988` = the chroma read's
+  `ctr3`, p_refwin.v:513) get no region label (`build/floorplan/chk_D93_cp30_dsp/labels.tsv`: `-`):
+  their names start `$flatten\enc.\core.\u_win.`, their inputs are `enc.core` registers and their outputs
+  go to other DSPs / anonymous LUTs. Unconstrained, they land in the far corner (X147/158, Y109/155) in
+  cp29 P5, cp30 P6 and cp31 P7 alike.
+- **Behind it** (P7, clk_core after placement): `enc.nalwr.sent_w` → nalwr's AW registers 88.1 MHz
+  (unconstrained `enc.nalwr`: hops of 116 and 105 tiles, one through x 128 in the capture rectangle);
+  `u_p.c4` (p_s1.v:186) → `p_pdec` 90.4; `u_wr.b_n` (p_recwr.v:95) → `u_ip` 92.2; `u_x.co_issued` →
+  `u_q.qd_p` 97.3.
+- **P7m**: P7 with the two DSPs on free sites of u_win's column (X68Y88, X68Y98), refined only
+  (`-o place-from`, 148 s): clk_core **88.14** after placement, clk_px 172.50, clk_sys 173.07, aclk 110.24,
+  tclk_g 502.77; wirelength 1.475 M (P7 1.489 M); the refinement moved 15,710 cells by 2.9 tiles on average
+  (174 by more than 10). Package **cp31m** (`make_cp31m.sh`, sha256 71953685…): EM (E5's router, 4 threads)
+  on it, EN (growth 0.35) as backup. Routing cost 9–16 % so far: expect 74–80 MHz routed.
+- **Not done (needs a new synthesis and placement)**: constrain the two DSPs (fork: match
+  `$flatten\a.\b.\` names to the prefix `a.b.`; or RTL: compute `wpl` / `ctr3` from local registers or
+  without a DSP), and regions for `enc.nalwr` / `enc.feeder` / `enc.recwr` (cp29's routed limit was
+  `enc.feeder.st`).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

@@ -51,6 +51,9 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   random seed) alone, then PH/EH (HeAP from cp29 P5's positions, `inputs/P5.seed`), P8/E8, P9/E9, SC (router
   0.35 on cp30 PC). Waiting for `results-cp31.tgz`; then `rtl/top/bitstream.sh build/results-cp31 <job>`
   and the board package (§0.2 item 2; tags bt35a/b are used, take the next free one).
+- **~11:00: cp31m built** (07-results "cp31 P7: clk_core"): cp31 P7 placed at clk_core 79.47 because two
+  unregioned u_win div3 DSPs sat in the far corner; P7m moves them (88.14 after placement). `cp31m.tgz`
+  (sha256 71953685…) routes P7m (EM, then EN). Either cp31's E7 or cp31m's EM can give the bitstream.
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist

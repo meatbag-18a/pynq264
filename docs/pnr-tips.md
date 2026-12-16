@@ -174,6 +174,13 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
   `--placer-heap-seed` file (old tile per surviving name, neighbours' median for the rest). Legalising it
   as it is (`--placer-heap-legalise-only`) gave a poor placement (wirelength 2.71 M vs 1.57 M fresh,
   clk_core 45.66 after placement); a full HeAP solve from the seed is cp31 PH (untested).
+- **Cells the region matcher misses**: names like `$flatten\enc.\core.\u_win.$…$mul$N` (DSPs yosys made
+  from a multiply) are matched only through their nets; two of u_win's `div3` DSPs never are (labels `-`)
+  and land in the far corner, setting clk_core (cp31 P7: 79.47 → 88.14 with them moved). Check
+  `labels.tsv` for unlabelled DSP/BRAM cells of a regioned block.
+- **Editing a placement by hand**: dump the bels of any placed JSON with gdb on a reload run (`break
+  jsonwrite.cc:240`, then `build/p5core/dump_place.py` in frame 0; tile = y·187 + x, DSP site 0/1 = bel
+  index 6/25), edit lines, and refine with `-o place-from` (VM, ~2.5 min). `build/cp31_core/` has the commands.
 
 ## 5. Routing
 
