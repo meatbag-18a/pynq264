@@ -3,7 +3,7 @@
 #   tools/boardtest/make_bt.sh [tag] [bitstream] [pump.bin]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-TAG=${1:-bt30}; BIT=${2:-build/bit/results-cp29-E5/mode_a_top.bit}; PUMP=${3:-build/pump/pump.bin}
+TAG=${1:-bt31}; BIT=${2:-build/bit/results-cp29-E5/mode_a_top.bit}; PUMP=${3:-build/pump/pump.bin}
 P=build/handoff/$TAG
 [[ -f build/jtag/ps7_init.tcl ]] || python3 tools/ps7_init_tcl.py >/dev/null
 rm -rf "${P:?}"; mkdir -p "$P"/{bit,pump,jtag,bin,lib,tools}
@@ -15,7 +15,8 @@ for f in jtag/regs.tcl jtag/spl.tcl build/jtag/ps7_init.tcl; do   # quiet: OpenO
 cp "$(command -v openFPGALoader)" "$P/bin/"
 for l in libftdi1.so.2 libgpiod.so.3 libhidapi-libusb.so.0 libusb-1.0.so.0; do cp -L "/usr/lib/x86_64-linux-gnu/$l" "$P/lib/"; done
 cp mirrorctl/target/release/mirrorctl "$P/bin/"
-cp sw/pump/test/check_ts.py "$P/tools/"
+cp sw/pump/test/check_ts.py tools/boardtest/pattern.py "$P/tools/"
+python3 tools/boardtest/pattern.py gen "$P/tools/pattern.png"
 cp tools/boardtest/run.sh tools/boardtest/collect.sh tools/boardtest/README.md "$P/"
 echo "$TAG" > "$P/TAG"
 { echo "bitstream $(sha256sum "$BIT" | cut -c1-64) $BIT"; echo "pump $(sha256sum "$PUMP" | cut -c1-64) $PUMP";

@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Mode A board test on the PYNQ-Z1 from this host (JTAG over the board's micro-USB, Ethernet
 # straight to the board). See README.md. Usage:
-#   ./run.sh [--seconds S] [--bitrate R] [--frames all|half]     (defaults: 60 s, 100M, all = 1080p60)
+#   ./run.sh [--seconds S] [--bitrate R] [--frames all|half] [--qp-min N] [--pattern]
+#            (defaults: 60 s, 100M, all = 1080p60, qp_min 10 = the board's default)
+#   --pattern: show tools/pattern.png full screen on this host (the HDMI source) during the
+#   recording (mpv, feh or ffplay; this host's desktop session) and check the recorded colours
 # Steps: checks -> load (ps7_init, bitstream, pump) -> wait for the board on the network ->
 # status -> record mode A (H.264 + audio) -> check -> ./collect.sh
 set -uo pipefail
 cd "$(dirname "$0")"
-SECS=60; RATE=100M; FRAMES=all
+SECS=60; RATE=100M; FRAMES=all; QPMIN=""; PATTERN=0
 while [[ $# -gt 0 ]]; do case $1 in
 	--seconds) SECS=$2; shift 2 ;;
 	--bitrate) RATE=$2; shift 2 ;;
 	--frames) FRAMES=$2; shift 2 ;;
+	--qp-min) QPMIN=$2; shift 2 ;;
+	--pattern) PATTERN=1; shift ;;
 	*) echo "unknown option $1" >&2; exit 2 ;;
 esac; done
 mkdir -p out; exec > >(tee -a out/run.log) 2>&1
@@ -47,7 +52,7 @@ if [[ -e /dev/ttyUSB1 ]]; then
 	$SUDO stty -F /dev/ttyUSB1 115200 raw -echo 2>/dev/null && { $SUDO cat /dev/ttyUSB1 > out/uart.log 2>/dev/null & UPID=$!; }
 	log "UART0 -> out/uart.log"
 fi
-cleanup() { [[ -n $UPID ]] && $SUDO kill $UPID 2>/dev/null; }
+cleanup() { [[ -n $UPID ]] && $SUDO kill $UPID 2>/dev/null; [[ -n ${VPID:-} ]] && kill $VPID 2>/dev/null; }
 trap cleanup EXIT
 
 # --- load: ps7_init with DDR (PL fenced), the bitstream, then post_config + pump
@@ -68,12 +73,23 @@ sleep 3
 log "HDMI status words (before)"; ocd "init; hdmi_st 0; shutdown" | tee out/hdmist_before.txt
 "${MC[@]}" status > out/status_before.txt 2>&1; cat out/status_before.txt
 
+# --- optional colour pattern on this host's screen (the HDMI source)
+VPID=""
+if [[ $PATTERN == 1 ]]; then
+	if command -v mpv >/dev/null; then mpv --fs --no-osc --no-input-default-bindings --image-display-duration=inf tools/pattern.png >/dev/null 2>&1 & VPID=$!
+	elif command -v feh >/dev/null; then feh -F tools/pattern.png >/dev/null 2>&1 & VPID=$!
+	elif command -v ffplay >/dev/null; then ffplay -hide_banner -loglevel error -fs -loop 0 tools/pattern.png >/dev/null 2>&1 & VPID=$!
+	else log "--pattern: no mpv, feh or ffplay on this host"; fi
+	[[ -n $VPID ]] && { log "pattern shown full screen (pid $VPID)"; sleep 3; }
+fi
+
 # --- record mode A: H.264 + audio from the PL, ${SECS} s
-log "recording ${SECS} s: mode=a source=pl bitrate=${RATE} frames=${FRAMES}"
+log "recording ${SECS} s: mode=a source=pl bitrate=${RATE} frames=${FRAMES}${QPMIN:+ qp_min=$QPMIN}"
 "${MC[@]}" record out/rec.mkv --seconds "$SECS" --ts out/rec.ts \
-	--set mode=a --set source=pl --set bitrate="$RATE" --set frames="$FRAMES" 2>&1 | tee out/record.log
+	--set mode=a --set source=pl --set bitrate="$RATE" --set frames="$FRAMES" ${QPMIN:+--set qp_min=$QPMIN} 2>&1 | tee out/record.log
 rc=${PIPESTATUS[0]}
 log "mirrorctl record exit $rc"
+[[ -n $VPID ]] && kill $VPID 2>/dev/null
 "${MC[@]}" status > out/status_after.txt 2>&1; cat out/status_after.txt
 log "HDMI status words (after)"; ocd "init; hdmi_st 0; shutdown" | tee out/hdmist_after.txt
 
@@ -88,6 +104,11 @@ if [[ -s out/rec.ts ]]; then
 		ffmpeg -hide_banner -loglevel error -y -ss $t -i out/rec.mkv -frames:v 1 out/frame_${t}s.png
 	done
 	ffmpeg -hide_banner -loglevel error -y -i out/rec.ts -t 10 -c copy out/clip10s.ts
+	if [[ $PATTERN == 1 ]]; then
+		python3 tools/pattern.py check out/rec.mkv --at $((SECS / 2)) > out/pattern_check.txt 2>&1
+		log "colour check: $(tail -1 out/pattern_check.txt)"
+	fi
+	grep -oE "fe_in=[a-z]+ fe_in_range=[a-z]+" out/status_after.txt | head -1 | sed 's/^/front end input: /' 
 	log "frames: out/frame_*.png; 10 s clip: out/clip10s.ts"
 else
 	log "no stream recorded (see out/record.log, out/status_after.txt, out/uart.log)"
