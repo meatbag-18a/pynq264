@@ -58,7 +58,8 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   9940cc4a…; 07-results "cp31 E7"). Routed limit: `enc.nalwr` issue chain (unregioned). cp31m won't help it.
   A sub-agent (Opus 5.5 medium) works on `docs/prompts/agent-cp32-core-timing.md` → `build/areafix/cp32_dsp`;
   its report goes to `docs/phases/data/cp32-core-timing.md`. Then package cp32 (plan from the agent).
-  Board package for the colour check: `tools/boardtest/make_bt.sh <tag> build/bit/results-cp31-E7/mode_a_top.bit`.
+  **bt36 built** (11:30): cp31 E7 bitstream 9940cc4a… + pump edb4684 (bt35b's, clean); `bt36.tgz` sha256
+  fef1120d…. Waiting for `results-bt36.tgz` (colour check `--only 1` of exit.sh, or the full exit runs).
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist

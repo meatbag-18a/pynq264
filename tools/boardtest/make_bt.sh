@@ -19,7 +19,8 @@ cp sw/pump/test/check_ts.py tools/boardtest/pattern.py tools/boardtest/avsync.py
 python3 tools/boardtest/pattern.py gen "$P/tools/pattern.png"
 [[ -f build/avsync/sync60.mkv ]] || { mkdir -p build/avsync; nice python3 tools/boardtest/avsync.py gen build/avsync/sync60.mkv --seconds 60; }
 cp build/avsync/sync60.mkv "$P/tools/sync.mkv"
-cp tools/boardtest/run.sh tools/boardtest/exit.sh tools/boardtest/collect.sh tools/boardtest/README.md "$P/"
+cp tools/boardtest/run.sh tools/boardtest/exit.sh tools/boardtest/collect.sh "$P/"
+sed "s/bt35/$TAG/g" tools/boardtest/README.md > "$P/README.md"   # the README's examples name the package
 echo "$TAG" > "$P/TAG"
 { echo "bitstream $(sha256sum "$BIT" | cut -c1-64) $BIT"; echo "pump $(sha256sum "$PUMP" | cut -c1-64) $PUMP";
   echo "repo $(git rev-parse --short HEAD)"; } > "$P/MANIFEST"
