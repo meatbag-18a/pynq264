@@ -59,7 +59,8 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   A sub-agent (Opus 5.5 medium) works on `docs/prompts/agent-cp32-core-timing.md` → `build/areafix/cp32_dsp`;
   its report goes to `docs/phases/data/cp32-core-timing.md`. Then package cp32 (plan from the agent).
   **bt36 built** (11:30): cp31 E7 bitstream 9940cc4a… + pump edb4684 (bt35b's, clean); `bt36.tgz` sha256
-  fef1120d…. Waiting for `results-bt36.tgz` (colour check `--only 1` of exit.sh, or the full exit runs).
+  fef1120d…. **Colour check PASS** (07-results "Colour check on the board (bt36)"): all Phase 7 exit steps done
+  except the game step (skipped by the user). cp31 P8/PH/P9 still routing (07-results "cp31: the other jobs").
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist

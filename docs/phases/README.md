@@ -20,7 +20,7 @@ The design itself (and the decisions log) is in [PLAN.md](../../PLAN.md).
 | 6b | [hardh264 extensions](06b-hardh264-extensions.md) | Upstream bugs fixed (no deadlock), Intra 16×16, P frames (P_16x16/P_Skip, integer ME), one core for 1080p30 | 6 | **done** (P&R in Phase 7: routed at 74.88 MHz, ~65 % of the LUT positions; stress/formal/`repro.sh` remain as later TODOs) |
 | 7 | [H.264 1080p30 on hardware](07-h264-1080p30.md) | Mode A: H.264 + lossless audio, CBR ≤ 240 Mb/s, `mirrorctl` copy/x265 | 3, 5, 6, 6b | **complete** (2026-12-16, tag `v0.1`; exit runs on the board pass, game step skipped by the user) |
 | 8 | [JPEG-LS mode](08-jpegls-mode.md) | Mode B: lossless / NEAR ≤ 2, FFV1/x265 recording | 3, 5, (7) | not started |
-| 9 | [H.264 quality improvements](09-h264-quality.md) | Phase 6's improvement list, re-measured | 6, 7 | started (rate-control pumping fix confirmed on the board; colour range override on the cp30 bitstream; `qp_min`) |
+| 9 | [H.264 quality improvements](09-h264-quality.md) | Phase 6's improvement list, re-measured | 6, 7 | started (rate-control pumping fix confirmed on the board; colour range override passed on the board (cp31 E7, bt36); `qp_min`) |
 | 10 | [Polish](10-polish.md) | Robustness, full CLI, latency, docs | 7, 8 | not started (board-test package and audio silence done; silence confirmed on the board) |
 | 11 | [H.264 1080p60](11-h264-1080p60.md) | Mode A at 1080p60 (one core, `frames=all`) | 7, 9 | **largely working on the board** (2026-12-15: 60 fps, no dropped frames at 100/240 Mb/s; hard content and the exit runs at 60 fps open) |
 

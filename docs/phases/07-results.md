@@ -2451,7 +2451,7 @@ all tests passed, skipped the game step, and closed Phase 7.
 | 5 x265 CRF 18, 30 s | PASS: HEVC 1920×1080 decodes cleanly; stream 24.36–24.44 Mb/s |
 | 6 x265 20 Mb/s, 30 s | PASS: HEVC decodes cleanly; 24.23–24.57 Mb/s (1.4 %) |
 | 7 A/V sync, 60 min | user reports PASS (run from bt35a; its results not brought back; bt35b's attempt stopped at once: no desktop session) |
-| 1 colour | needs the cp30 bitstream (`in_range=full`); v0.1 still reports `fe_in_range=limited` |
+| 1 colour | PASS on the cp31 E7 bitstream (bt36, `in_range=full`): "correct (full RGB, BT.709)"; see "Colour check on the board (bt36)" |
 
 Confirmed on the board along the way:
 - **The IDR pumping fix** (2d15f87): QP 23–30 at 20 Mb/s in every step, no IDR at 51.
@@ -2542,6 +2542,27 @@ Bitstream `build/bit/results-cp31-E7/mode_a_top.bit` (`rtl/top/bitstream.sh buil
 - The rest of cp31 (PH, P8, P9, SC) was still running at collection; SC at 17,747 after 5 iterations.
 - Next: the agent brief `docs/prompts/agent-cp32-core-timing.md` (nalwr chain, unregioned u_win DSPs,
   regions for the encoder blocks, the 90–92 MHz core paths) → netlist cp32_dsp.
+
+### Colour check on the board (bt36, 2026-12-16): PASS
+
+`tools/boardtest` package bt36: cp31 E7 bitstream (9940cc4a…, v0.1 + the input range override) and the pump
+at edb4684 (bt35b's); `exit.sh --only 1`; results `build/results-bt36/`. 1080p30, 20 Mb/s CBR, `in_range=full`.
+- **colour check: best match "correct" (full RGB, BT.709)**: all 8 colour bars, the 16-step grey ramp and
+  the dark steps within 1 code of the expected Y/Cb/Cr (rounding); `fe_in=rgb fe_in_range=full`.
+- check_ts PASS, 598 frames (30.05 fps), 24.40 Mb/s with 0.0 % spread, QP 23–27, 45,797 datagrams with 0
+  lost, CC errors 0; `fe_err` 0, `enc_axi_err` 0, `cap_axi_err` 0; HDMI 1080p60 locked, no errors; the PC sent
+  no audio and the pump sent silence (`aud_silence_blocks` 4,975, jumps 0, `cap_clock=1`).
+
+### cp31: the other jobs (host, collected 11:41)
+
+| Job | After placement (clk_core / clk_px / clk_sys / aclk) | Router, overused wires | State |
+|---|---|---|---|
+| P8 → E8 | 83.75 / 161.37 / 171.26 / 113.07 (lut-density 0.68) | 82,266 → 15,525 at it. 4 (E7: 14,862) | routing |
+| PH → EH | 81.01 / 160.77 / 156.69 / 92.89 (seeded from cp29 P5) | 82,795 at it. 1 | routing |
+| P9 → E9 | 77.65 / 192.64 / 172.80 / 103.24 | – | started 11:39 |
+| SC (0.35 on cp30 PC) | – | 3,461 at it. 10 (cp30 EC with 0.5: 2,241) | slower than 0.5 |
+
+None of these has a region for `enc.nalwr`, so a route is likely to stop at the same nalwr path as E7.
 
 ### Area pass (agent C), 2026-12-13
 
