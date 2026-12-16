@@ -753,6 +753,12 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 - Board IP 192.168.2.254/24 (2026-12-15, user): 192.168.1.0/24 is another
   network at the user's; the recording host is 192.168.2.100/24 on the
   board's port. Compiled into pump (`sw/pump/app.h`); mirrorctl's default.
+- Phase 7 exit runs (2026-12-15, user): run from one board-test package
+  (`tools/boardtest/exit.sh`): colour acceptance (`--pattern`), CBR on
+  desktop/film/game, x265 at a CRF and at a bitrate, and a 1-hour A/V-sync
+  recording. **No overnight passthrough soak** (with the TV on) as a Phase 7
+  gate; the drop-out fixes' soak in docs/phases/03-dropout-survey.md §7.8 is
+  dropped too.
 - Passthrough TV drop-outs (2026-12-15, user): fix on master, in one
   bitstream with runtime switches (docs/phases/03-dropout-survey.md §7):
   sink HPD qualified for 99 ms before it starts the 200 ms source drop,
