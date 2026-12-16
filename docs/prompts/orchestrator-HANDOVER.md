@@ -42,7 +42,9 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   submodule; the main repo pins 4ed0f189. Push as meatbag-18a only with the user's OK.
 
 ### 0.2 What to do next, in order
-1. **The range-override agent's report** (cp30_dsp depth/area check). Verify, then a host package
+1. **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
+   cp30_dsp (range override; −33 LUT, +4 FF vs cp29; changed endpoints not deeper; `fe_frame.m_ok`
+   +588 ps in unchanged RTL judged abc9 noise), P6 (plan D93) → E6, then PC/EC backup. Was: a host package
    for cp30: the netlist changed, so P5's placement can't be reused as is (`-o place-from` needs
    every cell). Plan D93 placement first and alone, then E5's router (`--router2-cong-mult 0.5
    --router2-bb-budget`, the router2 defaults, 4 threads); new host binary not needed (4ed0f189).
