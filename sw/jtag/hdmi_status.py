@@ -73,6 +73,8 @@ FIELDS = {
     "h_total": (384, 13), "h_active": (400, 13), "v_total": (416, 12), "v_active": (432, 12),
     "frames": (448, 16), "islands_per_frame": (464, 16), "frame_crc": (480, 32),
     "mmcm_reprograms": (512, 8), "mmcm_relocks": (520, 8),
+    # TX clean-up PLL (hdmi_rx_board TX_CLEAN = 1; 0 in builds without it)
+    "tx_pll_relocks": (528, 8), "tx_cdc_slips": (536, 6), "tx_ok": (542, 1), "tx_pll_locked": (543, 1),
     "edid_proxy": (544, 32),     # edid_proxy status (0 in bitstreams without the proxy)
 }
 # USER3 drop-out diagnostics: must match rtl/hdmi/hdmi_diag.v (field map in its header)
@@ -379,6 +381,10 @@ def show(f):
           f"   {'locked' if f['rx_mmcm_locked'] else 'UNLOCKED'}")
     print(f"             reprograms {f['mmcm_reprograms']}   lock-loss resets {f['mmcm_relocks']}"
           f"   DRP {'ERROR' if f['drp_error'] else 'ok'}   IDELAYCTRL {'ready' if f['idelayctrl_rdy'] else 'NOT READY'}")
+    if f['tx_ok'] or f['tx_pll_locked'] or f['tx_pll_relocks'] or f['tx_cdc_slips']:
+        print(f"tx clock:    clean-up PLL {'locked' if f['tx_pll_locked'] else 'UNLOCKED'}"
+              f"   TX {'running' if f['tx_ok'] else 'OFF'}   PLL restarts {f['tx_pll_relocks']}"
+              f"   elastic-buffer re-centres {f['tx_cdc_slips']}{'+' if f['tx_cdc_slips'] == 63 else ''}")
     print(f"lanes:       locked {f['lane_locked']:03b} (lane 2..0)   deskew {'locked' if f['deskew_locked'] else 'no'}"
           f"   delays {f['deskew_d0']},{f['deskew_d1']},{f['deskew_d2']}   relocks {f['deskew_relocks']}")
     for i in range(3):
