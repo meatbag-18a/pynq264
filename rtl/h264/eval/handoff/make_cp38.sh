@@ -18,7 +18,7 @@
 # cp38: the same netlist, binary and chipdb; clock.xdc gains `create_clock -period 13.000` on the msys PLL's core
 # output b.mcore.ccore_u: clk_core is TIMED at 76.92 MHz (VCO 1000 / 13), the netlist PLL stays / 14 (71.43 MHz).
 # Only clk_core moves (tested on the VM: clk_sys 125, clk_px 148.5, c200 200 unchanged). bitstream.sh judges Fmax
-# against 71.43 as before.
+# against 71.43 as before. Second build: sysclk also timed at 7.500 ns (clk_sys 133.33 MHz; the board runs 125).
 #   C25:  R25 again (0.25 + box budget on cp36 Pof, rule slow) at the 76.92 target
 #   C25t: as C25 + --tmg-ripup (timing-driven rip-up)
 #   P77 -> E77: Pof's placement settings (D93j, lut-density 0.72, models off, seed 1) placed at the 76.92 target,
@@ -49,7 +49,10 @@ printf '%s\n' "$H0" \
 	"P77"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72 -o clock-tree=off -o bram-place=off"$'\t-\tcp36\t1' \
 	"E77"$'\t-\tslow\t'"--router2-cong-mult 0.25 --router2-bb-budget $SP -o clock-tree=off"$'\t-\t-\tP77\t1' > "$T/variants"
 # clk_core timed one PLL divider faster than it runs (1000 / 13 instead of / 14)
-{ cat "$N/top.xdc"; printf '\n# cp38: clk_core over-constrained to the next PLL divider (VCO 1000 / 13 = 76.92 MHz; the netlist PLL stays / 14 = 71.43)\ncreate_clock -period 13.000 [get_nets { b.mcore.ccore_u }]\n'; } > "$T/clock.xdc"
+# clk_sys (the board's 125 MHz sysclk) timed at 133.33 MHz (user, 01:30: "aim clk_sys 133"); the msys PLL's derived
+# c200 follows (213 MHz, IDELAYCTRL reference: no logic); clk_core keeps its own 13.000 ns below
+{ sed -E 's/-period 8\.00 (\[get_ports \{ sysclk \}\])/-period 7.500 \1/' "$N/top.xdc"; printf '\n# cp38: clk_core over-constrained to the next PLL divider (VCO 1000 / 13 = 76.92 MHz; the netlist PLL stays / 14 = 71.43)\ncreate_clock -period 13.000 [get_nets { b.mcore.ccore_u }]\n'; } > "$T/clock.xdc"
+grep -q -- '-period 7.500 \[get_ports { sysclk }\]' "$T/clock.xdc" || { echo "make_cp38: sysclk period not rewritten" >&2; exit 1; }
 GP=""; PAR=3
 printf '%s\n' 'clk_px 155' 'clk_sys 130' 'clk_core 86' 'clk_rd 95' > "$T/gates"
 cat > "$T/readme.md" <<EOT
@@ -59,7 +62,8 @@ cat > "$T/readme.md" <<EOT
 cp36's (inputs/cp36.json). cp37's R25 routed
 (clk_core 73.17 MHz against 71.43). cp38 tells the tools to aim clk_core at **76.92 MHz** (the next PLL divider,
 1000 / 13): \`inputs/clock.xdc\` has a \`create_clock -period 13.000\` on the core clock. The chip still runs it at
-71.43; the reports show how far above that the route gets (\`FAIL at 76.92\` with an Fmax above 71.43 is fine).
+71.43; likewise clk_sys is timed at **133.33 MHz** (sysclk at 7.5 ns) and runs at 125. The reports show how far
+above the real clocks the route gets (\`FAIL at 76.92\` with an Fmax above 71.43 is fine).
 
 | job | what |
 |---|---|
@@ -83,7 +87,7 @@ tail -f run.log
 \`\`\`
 
 Peak RSS: placement ~1.6 GB, router ~2.2 GB each (three jobs: ~6.5 GB). Keep \`bin/\` unchanged during the run.
-Clock targets: clk_core 71.43 (timed at 76.92), clk_px 148.5, b.tx1 148.5, clk_sys 125, FCLK0 90.91 MHz.
+Clock targets: clk_core 71.43 (timed at 76.92), clk_px 148.5, b.tx1 148.5, clk_sys 125 (timed at 133.33), FCLK0 90.91 MHz.
 Bring back \`results-$TAG.tgz\` into \`build/handoff/\` on the VM.
 EOT
 CHIPDB=${CHIPDB:-build/chipdb/chipdb-xc7z020clg400-1-dspsdf-bufr.bin} \
