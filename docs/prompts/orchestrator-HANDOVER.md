@@ -43,7 +43,13 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
    `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,
    clk_core target 71.43 (tx-D changed that). Then a board package (make_bt.sh) and the **TV soak with the lite
    counters**: `jtag_sw/hdmi_status.py --diag --watch 2 --json` while mode A runs.
-2. **CAVLC:** the lead's remaining gates; review; merge `cavlc-k4-trim` to master; a package with it on D93j.
+2. **CAVLC:** branch `cavlc-k4-trim` tip a7e7767, final RTL b01fdb5 (S3 +1,189 LUT block alone: cavlc 3,635,
+   mbwriter 1,428; u_cavlc group ~3,540 LUT positions = ~68 % of D93i's 5,184). Passed: cavlc 100k (5/5), 54-case
+   A/B regression (NAL bytes + recon identical 54/54, cycles −3.3 %, 21 low-rate frames up by ≤ 0.43 cycles/MB).
+   Still to run: `build/wt_k4trim/build/chain2.sh` (core, s3 on b01fdb5, all BUG variants; via heavy.sh), then once
+   the 48 I-frame runs (`iframes.py` command in `docs/phases/data/cavlc-k4-trim.md`, model
+   `build/wt_k4trim/build/vl_core_trim/tb_core`, baseline `build/cavlc_k4/ref_iframes.jsonl`). Then review, merge to
+   master, package on D93j. Header merge removable (doc: 3 steps, −213 LUT).
 3. Pin the fork (`cp35-nextpnr`) and push it (user's OK); host binary from the pin.
 4. TODOs: post-placement register duplication (PLAN, "Broseph optimization"); regions/RTL for `u_cb`, `u_wr`
    (running row-start address instead of `a_y * fw`), `enc.regs`, `enc.core` top level (audit B); the 90-92 MHz
