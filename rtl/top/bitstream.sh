@@ -23,8 +23,9 @@ echo "router: ${last:-no iterations}"
 if ! grep -q 'overused=0 ' <<<"$last"; then echo "FAIL: routing did not finish with 0 overused wires"; fail=1; fi
 [[ -f $F ]] || { echo "FAIL: no $F"; fail=1; }
 # clock targets (MHz); aclk has a fallback
-declare -A T=([b.clk_core]=71.43 [b.aud.a.clk_px]=148.5 [b.rxp.tclk_g]=148.5 [b.aud.a.clk_sys]=125 [aclk]=90.91)
-fmax=$(grep -E "Max frequency for clock" "$L" | tail -8)
+# tx-B renamed the RX clock buffer tclk_g -> tclk_buf; tx-D (BUFIO/BUFR) adds b.tx1, the HDMI OUT parallel clock
+declare -A T=([b.clk_core]=71.43 [b.aud.a.clk_px]=148.5 [b.rxp.tclk_buf]=148.5 [b.tx1]=148.5 [b.aud.a.clk_sys]=125 [aclk]=90.91)
+fmax=$(grep -E "Max frequency for clock" "$L" | tail -10)
 echo "$fmax"
 for c in "${!T[@]}"; do
 	f=$(grep -F "'$c'" <<<"$fmax" | tail -1 | sed -E 's/.*: ([0-9.]+) MHz.*/\1/' || true)
