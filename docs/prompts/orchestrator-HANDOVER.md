@@ -79,6 +79,12 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   now adding OSERDES timing in a fork branch (user). CAVLC lead agent (`docs/prompts/agent-cavlc-k4-trim.md`):
   K = 4 + 4-code walker + header merge, trimming to ~+500 LUT with three sub-agents; first agent's numbers in
   `docs/phases/data/cavlc-k4.md` (worst I frame 223.7 cycles/MB = 109.5 MHz for 1080p60 per frame).
+- **~19:10: cp33 did not route** (P1/P2: carry chains of unregioned enc.regs / enc.core.st_bits found no legal site;
+  P3 placed with 233 capture cells outside, E3 6,170 overused at it. 11). **cp34** (`make_cp34.sh`, sha256 ba613a35…):
+  cp33 with hdmi_diag LITE (DIAG = 2, 963d8f6: 265 FF vs 701; TX clock status included) and plan D93h (capture y 0-99,
+  u_cavlc y 100-156). Agent C: SERDES timing done (fork branch `oserdes-timing` d08caa7e in a clone in its worktree);
+  DS187: -1 BUFG max 464 MHz vs our 742.5 MHz x5 clocks (strongest drop-out lead; BUFIO/BUFR TX clocking not
+  started); now the clock-skew measurement image, then PS7 timing.
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
