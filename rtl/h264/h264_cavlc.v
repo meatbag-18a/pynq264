@@ -468,7 +468,9 @@ module h264_cavlc #(
     // constant above bit 1, no LUT per bit) and its carry out (x[10:0] >= n)
     // gives "levelCode bits 16:12 not all zero" = x[15:12] != 0 or (x[11]
     // and no borrow), all the class below needs of them.
-    // gt (|level| > 3 << (k-1), for Q's maps) comes from x directly:
+    // gt (|level| > 3 << (k-1), for Q's maps): on lanes 1..3 (n = !sign)
+    // the chain gives |v| - 1, and |v| > t <=> |v| - 1 >= t, a reduction
+    // that shares the class's; on lane 0 (adj) it comes from x directly:
     // |v| > t <=> sign ? x >= t : x > t. The levelCode's 8 limit flags
     // (< 14, < 30, < 15 << s for s = 1..6) form a thermometer (15 << 1 is
     // 30): w_m counts the thresholds 14, 30, 60, .. 960 that lc reaches,
@@ -503,6 +505,14 @@ module h264_cavlc #(
             lc_cls[2] = th[3];
             lc_cls[1] = (th[1] & ~th[3]) | th[5];
             lc_cls[0] = (th[0] & ~th[1]) | (th[2] & ~th[3]) | (th[4] & ~th[5]) | th[6];
+        end
+    endfunction
+    function [5:1] gt_am1;          // |v| > 3 << (k-1) from a = |v| - 1
+        input [15:0] a;
+        integer k;
+        begin
+            for (k = 1; k <= 5; k = k + 1)
+                gt_am1[k] = (|(a >> (k + 1))) || (((a >> (k - 1)) & 16'd3) == 16'd3);
         end
     endfunction
     function [5:1] gt_flags;
@@ -541,7 +551,7 @@ module h264_cavlc #(
             w_len    <= t_len;
             for (wk = 0; wk < 4; wk = wk + 1) begin
                 w_lc[wk] <= wlc[wk][11:0];
-                w_gt[wk] <= gt_flags(wx[wk], t_v[wk][15]);
+                w_gt[wk] <= (wk == 0) ? gt_flags(wx[wk], t_v[wk][15]) : gt_am1(wlc[wk][16:1]);
                 w_m[wk]  <= lc_cls(wlc[wk]);
             end
             w_h      <= t_h;
