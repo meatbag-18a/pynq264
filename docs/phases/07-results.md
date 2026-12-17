@@ -2732,6 +2732,10 @@ clocks timed at 76.92 / 133.33):
   root queued again), and a region's chain with no free fit gets it too. Host binary 1c7d672c… (82ff38f7's kept as
   `build/nextpnr-cp40/nextpnr-himbaechel.82ff38f7`). Not yet run on the host.
 
+**cp42** (`make_cp42.sh`, `cp42.tgz` sha256 97ab16d1…; binary dd7d75f0 1c7d672c…): every route 0.25 + box budget +
+`--tmg-ripup` + `--router2-slack-order` + `--router2-tmg-ripup-patience 20`; PA (seed 1 again) → EA; S3 on cp41 PE's
+placement; S4 on cp40 PB's (v0.21's) with growth 0.35; PF → EF and PG → EG (`-r`). Clocks timed as cp38-cp41.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

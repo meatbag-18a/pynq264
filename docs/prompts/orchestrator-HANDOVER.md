@@ -91,7 +91,8 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   unregioned `u_wr` (`b_n = a_y * fw + a_x` → compare) — region + running row-start address are the next step.
 
 ### 0.2 Next, in order
-1. **A cp42 with dd7d75f0 (`--router2-tmg-ripup-patience`, slack order on every route), bt42 soak (was: cp41 results):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
+1. **cp42 results (`cp42.tgz` 97ab16d1…, built 15:30: dd7d75f0, slack order + patience 20 on every route, PA again,
+   S3/S4, PF/PG), bt42 soak (was: cp41 results):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
    `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,
    clk_core target 71.43 (tx-D changed that). Then a board package (make_bt.sh) and the **TV soak with the lite
    counters**: `jtag_sw/hdmi_status.py --diag --watch 2 --json` while mode A runs.
