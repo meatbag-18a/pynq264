@@ -168,7 +168,9 @@ module h264_cavlc #(
     // =====================================================================
     // L: load registers
     // =====================================================================
-    reg  [15:0] lcoef [0:15];       // scan order
+    // levels are kept as 13-bit two's complement from L on (S2 clamps them
+    // to +-2063; SIM checks the input range); flags use all 16 input bits
+    reg  [12:0] lcoef [0:15];       // scan order
     reg  [15:0] lsig, lone, lneg;   // lsig: nonzero and part of the block (kind applied)
     reg  [15:0] lzero;              // zero and part of the block
     reg  [1:0]  lkind;
@@ -199,7 +201,7 @@ module h264_cavlc #(
             wire        cdcclr = (bkind == KCDC) && (gs >= 4);
             always @(posedge clk)
                 if (in_fire && (wr4 || wrc)) begin
-                    lcoef[gs] <= v;
+                    lcoef[gs] <= v[12:0];
                     lsig[gs]  <= (|v) && inblk;
                     lzero[gs] <= !(|v) && inblk;
                     lone[gs]  <= (v == 16'h0001) || (v == 16'hFFFF);
@@ -292,7 +294,7 @@ module h264_cavlc #(
     wire        b_s1 = |(b_top1 & lneg), b_s2 = |(b_top2 & lneg), b_s3 = |(b_top3 & lneg);
 
     // ---- A: analysis registers
-    reg  [15:0] acoef [0:15];
+    reg  [12:0] acoef [0:15];
     reg  [15:0] a_lmask, a_emask;
     reg  [2:0]  a_zl [0:15];
     reg  [3:0]  a_run [0:15];
@@ -365,7 +367,7 @@ module h264_cavlc #(
     // =====================================================================
     // C: coding registers and issue stage P
     // =====================================================================
-    reg  [15:0] ccoef [0:15];
+    reg  [12:0] ccoef [0:15];
     reg  [15:0] c_lane [0:3];       // lane one-hots of all the block's levels
     reg  [1:0]  c_tok [0:15];       // token number of the level at each position
     reg  [15:0] c_cl [0:3];         // lane one-hots of the token P issues next
@@ -387,14 +389,17 @@ module h264_cavlc #(
     wire        w_rdy;
     wire        t_rdy = !t_valid || w_rdy;
 
-    reg  [15:0] pv [0:3];
+    reg  [12:0] pv [0:3];
     reg  [15:0] p_nxt [0:3];        // the following token's lane one-hots
     integer     sj, sk;
     always @* begin
         for (sk = 0; sk < 4; sk = sk + 1) begin
-            pv[sk] = 16'd0;
+            pv[sk] = 13'd0;
             for (sj = 0; sj < 16; sj = sj + 1) begin
-                pv[sk] = pv[sk] | (ccoef[sj] & {16{c_cl[sk][sj]}});
+                // the level at scan position j has index <= 15 - j (rank
+                // <= 16 - j): lane k never takes positions j > 15 - k
+                if (sj + sk <= 15)
+                    pv[sk] = pv[sk] | (ccoef[sj] & {13{c_cl[sk][sj]}});
                 p_nxt[sk][sj] = c_lane[sk][sj] && (c_tok[sj] == c_k);
             end
         end
@@ -420,7 +425,7 @@ module h264_cavlc #(
                 t_code   <= c_ctw;
                 t_len    <= c_ctl;
                 for (cs = 0; cs < 4; cs = cs + 1)
-                    t_v[cs] <= pv[cs];
+                    t_v[cs] <= {{3{pv[cs][12]}}, pv[cs]};
                 t_h      <= {|c_cl[3], |c_cl[2], |c_cl[1]};
                 t_first  <= c_first;
                 t_slinit <= c_slinit;
@@ -808,13 +813,18 @@ module h264_cavlc #(
     // n_lvl_err counts violations (the bench requires 0)
     reg [31:0] n_lvl_err = 0;
     integer    sk_;
+    // checked at the input: from L on the levels are 13 bits wide
+    reg [15:0] lv_;
     always @(posedge clk)
-        if (!rst && t_valid && w_rdy && t_typ == TK_LV)
-            for (sk_ = 0; sk_ < 4; sk_ = sk_ + 1)
-                if ((sk_ == 0 || t_h[sk_]) && (t_v[sk_][15] ? -t_v[sk_] : t_v[sk_]) > 16'd2063) begin
+        if (!rst && in_fire)
+            for (sk_ = 0; sk_ < 4; sk_ = sk_ + 1) begin
+                lv_ = in_data[16 * sk_ +: 16];
+                if (!(bkind == KAC && lcnt == 2'd0 && sk_ == 0)          // AC: the DC is ignored
+                    && (lv_[15] ? -lv_ : lv_) > 16'd2063) begin
                     $display("%0t: h264_cavlc: ERROR: |level| > 2063", $time);
                     n_lvl_err = n_lvl_err + 1;
                 end
+            end
     // the full 17-bit levelCode (W keeps bits 11:0), through W, Q, U
     reg [16:0] w_lcs [0:3], q_lcs [0:3], u_lcs [0:3];
     always @(posedge clk)
