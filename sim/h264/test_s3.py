@@ -22,7 +22,8 @@ under back-pressure.
 Broken variants (must FAIL, sim/h264/run_variant.py s3 PARAM=N, e.g. with
 COCOTB_TEST_FILTER=streams): CAVLC_BUG=3 (a multi-word CAVLC token loses
 a word under back-pressure), CAVLC_BUG=4 (run piece merged past 32 bits),
-FEED_BUG=1 (feeder FIFO overrun when the CAVLC stalls).
+FEED_BUG=1 (feeder FIFO overrun when the CAVLC stalls), MBW_BUG=1
+(the header merger joins words up to 34 bits).
 """
 import random
 import sys

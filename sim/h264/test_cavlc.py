@@ -1,4 +1,4 @@
-"""cocotb bench of rtl/h264/h264_cavlc.v (Phase 6b R1, S3 CAVLC engine, K = 2).
+"""cocotb bench of rtl/h264/h264_cavlc.v (Phase 6b R1, S3 CAVLC engine, K = 4).
 
 Reference: the independent CAVLC model sim/hardh264/cocotb/cavlc_model.py
 (through sim/h264/models/bitstream.py). Every block's output words are
@@ -15,11 +15,21 @@ drives on the falling edge and checks, after the signals settle, what
 transfers the next rising edge will make. The in-RTL checkers
 (vr_check on both ports, liveness) must report 0 errors.
 
+Test slmap: the composed suffixLength maps (stage Q) end to end: every
+start suffixLength 0..6 of a token times every magnitude class of its 1..4
+levels (classes split at the thresholds 3 << (s - 1)), ~11k blocks.
+Test ltedge: levelCodes at limit(sl) - 1 and limit(sl) on every lane and
+suffixLength (W's levelCode class, U's compare), ~3k blocks.
+
 Broken-variant self-test (must FAIL): build with the DUT parameter BUG=1
-(suffixLength escalation capped at 3) or BUG=2 (a stalled coeff_token
-word is overwritten by the next token), e.g. with
+(suffixLength escalation capped at 3), BUG=2 (a stalled coeff_token
+word is overwritten by the next token), ... BUG=6 (lane 3 gets lane 2's
+suffixLength), BUG=7 (the second pass of a big token, a level
+pair over 32 bits, loses lane 3), BUG=8 (levelCode limit 30 taken
+as 32), e.g. with
 sim/h264/run_variant.py cavlc BUG=1. CAVLC_BLOCKS sets the block count.
 """
+import itertools
 import os
 import random
 import sys
@@ -328,4 +338,106 @@ async def throughput(dut):
                 continue
             print(f"  {tc:2d} {'big' if big else 'small':5s} {words:6.2f}       {cpb:6.2f}"
                   f"                         {tout1[0] - tin1[0] - (len(got1[0]) - 1)}")
+    check_errors(dut)
+
+
+def sl_after(mags, init):
+    """suffixLength after coding levels of these magnitudes (9.2.2.1)."""
+    sl = init
+    for a in mags:
+        if sl == 0:
+            sl = 1
+        if a > (3 << (sl - 1)) and sl < 6:
+            sl += 1
+    return sl
+
+
+MAG_CLASSES = [(2, 3), (4, 6), (7, 12), (13, 24), (25, 48), (49, 200)]
+
+
+@cocotb.test()
+async def slmap(dut):
+    """Every token start suffixLength 0..6 x every magnitude class of the
+    token's 1..4 levels (the composed maps of stage Q, end to end)."""
+    await setup(dut)
+    rng = random.Random(11)
+    reps = [lo for lo, _ in MAG_CLASSES] + [hi for _, hi in MAG_CLASSES]
+    prefixes = {}           # (start, init, length) -> prefix magnitudes
+    for _ in range(20000):
+        n = rng.choice((0, 4, 8))
+        mags = [rng.choice(reps) for _ in range(n)]
+        for init in (0, 1):
+            prefixes.setdefault((sl_after(mags, init), init, n), mags)
+    blocks, seen = [], set()
+    for start in range(7):
+        for nt in range(1, 5):
+            for cls in itertools.product(range(len(MAG_CLASSES)), repeat=nt):
+                pre = None
+                for n in (0, 4, 8):
+                    init = 1 if n + nt > 10 else 0
+                    if (start, init, n) in prefixes:
+                        pre = prefixes[(start, init, n)]
+                        break
+                if pre is None:
+                    continue
+                mags = pre + [rng.randint(*MAG_CLASSES[c]) for c in cls]
+                lv = [0] * 16
+                for i, a in enumerate(mags):        # highest frequency first, no trailing ones
+                    lv[15 - i] = rng.choice((1, -1)) * a
+                nc = rng.choice(NC_CHOICES)
+                if codable(lv, nc):
+                    blocks.append((0, nc, lv, beats(0, lv, rng)))
+                    seen.add((start, nt))
+    assert len(seen) == 28, f"starts x lane counts covered: {sorted(seen)}"
+    got, _, _ = await run(dut, blocks, 0.9, 0.7, rng)
+    bad = compare(blocks, got)
+    print(f"cavlc slmap: {len(blocks)} blocks, {bad} mismatches")
+    assert bad == 0
+    check_errors(dut)
+
+
+@cocotb.test()
+async def ltedge(dut):
+    """levelCode on both sides of every limit (stage W's class, U's compare):
+    limit(sl) - 1 and limit(sl) for sl 1..6 on every lane, 13/14 and 29/30
+    at sl 0, with and without the first level's -2 (T1 < 3)."""
+    await setup(dut)
+    rng = random.Random(13)
+    blocks, seen = [], set()
+    for _ in range(3000):
+        t1 = rng.choice((0, 1, 2, 3))
+        nl = rng.randint(1, 16 - t1)
+        sl = 1 if t1 + nl > 10 and t1 < 3 else 0
+        mags = []
+        for i in range(nl):
+            adj = 2 if i == 0 and t1 < 3 else 0
+            if rng.random() < 0.6:                  # a levelCode at a limit's edge
+                lim = rng.choice((14, 30)) if sl == 0 else 15 << sl
+                lc = lim - rng.randint(0, 1)
+                neg = lc & 1                        # lc = 2|level| - 2 + neg - adj
+                a = (lc + 2 + adj - neg) // 2
+                seen.add((sl, i % 4, lc, adj))
+                mags.append(-a if neg else a)
+            else:                                   # a level that keeps sl
+                a = rng.randint(2, max(2, 3 << (sl - 1)) if sl else 2)
+                mags.append(rng.choice((1, -1)) * a)
+            if sl == 0:
+                sl = 1
+            if abs(mags[-1]) > (3 << (sl - 1)) and sl < 6:
+                sl += 1
+        seq = [rng.choice((1, -1)) for _ in range(t1)] + mags     # highest frequency first
+        lv = [0] * 16
+        for p, c in zip(sorted(rng.sample(range(16), len(seq)), reverse=True), seq):
+            lv[p] = c
+        nc = rng.choice(NC_CHOICES)
+        if codable(lv, nc):
+            blocks.append((0, nc, lv, beats(0, lv, rng)))
+    want = {(0, 0, lc, adj) for lc in (13, 14, 29, 30) for adj in (0, 2)}
+    want |= {(s, ln, (15 << s) - d, 0) for s in range(1, 7) for ln in range(4) for d in (0, 1)}
+    want |= {(1, 0, 29 + d, 2) for d in (0, 1)}
+    assert want <= seen, f"limit edges not covered: {sorted(want - seen)}"
+    got, _, _ = await run(dut, blocks, 0.9, 0.7, rng)
+    bad = compare(blocks, got)
+    print(f"cavlc ltedge: {len(blocks)} blocks, {bad} mismatches")
+    assert bad == 0
     check_errors(dut)

@@ -6,7 +6,8 @@
 module s3_tb #(
     // bench self-test only (broken variants, sim/h264/run_variant.py)
     parameter CAVLC_BUG = 0,
-    parameter FEED_BUG = 0
+    parameter FEED_BUG = 0,
+    parameter MBW_BUG = 0
 ) (
     input          clk,
     input          rst,
@@ -71,7 +72,7 @@ module s3_tb #(
         .clk(clk), .rst(rst), .start(start), .busy(sh_busy), .idr(idr), .slice_p(slice_p),
         .frame_num(frame_num), .idr_pic_id(idr_pic_id), .qp(qp), .deblock_off(1'b1),
         .s_valid(sh_v), .s_ready(sh_r), .s_cmd(sh_c), .s_bits(sh_b), .s_len(sh_n), .s_last(sh_l));
-    h264_mbwriter u_mbw (
+    h264_mbwriter #(.BUG(MBW_BUG)) u_mbw (
         .clk(clk), .rst(rst), .start(start), .busy(mbw_busy), .mb_width(mb_width),
         .mb_height(mb_height), .slice_p(slice_p),
         .rec_valid(rec_valid), .rec_ready(rec_ready), .rec_kind(rec_kind), .rec_skip(rec_skip),

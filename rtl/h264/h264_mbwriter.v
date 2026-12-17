@@ -15,9 +15,13 @@
 //               blocks), then Cb 0..3, Cr 0..3
 //   rec_slot    coefficient-buffer slot of the MB
 // Outputs:
-//   * the MB header transactions for the packer (mb_skip_run .. mb_qp_delta),
-//     one syntax element per word (Intra4x4 modes: 4 blocks per word); after
-//     the last MB a final transaction (trailing mb_skip_run, END);
+//   * the MB header transactions for the packer (mb_skip_run .. mb_qp_delta):
+//     the syntax elements (Intra4x4 modes: 4 blocks per element) are joined
+//     into words of <= 32 bits, greedily in syntax order, by a merger behind
+//     the element registers (one element per clock, ahead of the packer's
+//     grant: an I4x4 MB is ~3-4 words instead of 8), and queued in an
+//     8-word FIFO; after the last MB a final transaction (trailing
+//     mb_skip_run, END);
 //   * block descriptors in bitstream order (coded blocks only) for the
 //     coefficient feeder: {slot, id, kind, nC, last of MB}; id 0..15 luma,
 //     16 I16 DC, 17/18 chroma DC Cb/Cr, 19..26 chroma AC Cb 0..3, Cr 0..3;
@@ -30,7 +34,11 @@
 // memory (bottom-row TotalCoeff and Intra4x4 modes), read at MB start.
 // nC (9.2.1) and predIntra4x4PredMode (8.3.1.1) are derived here.
 `timescale 1ns / 1ps
-module h264_mbwriter (
+module h264_mbwriter #(
+    // bench self-test only: 1 = the header merger's fit limit is 34 bits
+    //     (a joined word of 33/34 bits loses its first bits)
+    parameter BUG = 0
+) (
     input              clk,
     input              rst,
     // frame
@@ -309,17 +317,87 @@ module h264_mbwriter (
         else if (txn_done)
             pf_rp <= pf_rp + 7'd1;
 
-    // header word output
+    // header elements: h_rem -> E (the next element, registered) -> merger
+    // (joins elements into words of <= 32 bits) -> header word FIFO -> port
     wire [3:0]  h_sel = (h_rem[0]) ? 4'd0 : h_rem[1] ? 4'd1 : h_rem[2] ? 4'd2 : h_rem[3] ? 4'd3 :
                         h_rem[4] ? 4'd4 : h_rem[5] ? 4'd5 : h_rem[6] ? 4'd6 : h_rem[7] ? 4'd7 :
                         h_rem[8] ? 4'd8 : h_rem[9] ? 4'd9 : h_rem[10] ? 4'd10 : 4'd11;
     wire [11:0] h_rest = h_rem & ~(12'd1 << h_sel);
-    assign h_valid = (h_rem != 12'd0);
-    assign h_cmd = (h_sel == 4'd11) ? 2'd2 : 2'd0;
-    assign h_bits = h_w[h_sel][31:0];
-    assign h_len = h_w[h_sel][37:32];
-    assign h_last = (h_rest == 12'd0);
-    wire   h_fire = h_valid && h_ready;
+    wire        e_take;             // E loads the next element (E empty or the merger takes E)
+    wire   h_fire = (h_rem != 12'd0) && e_take;     // an element leaves h_rem
+
+    reg         e_v, e_last, e_end;
+    reg  [31:0] e_bits;
+    reg  [5:0]  e_len;
+    // merger: the word being joined (m), one FIFO push per clock at most
+    reg         m_v, m_last;
+    reg  [31:0] m_bits;
+    reg  [5:0]  m_len;
+    wire        hf_full;
+    wire [6:0]  m_sum = {1'b0, m_len} + {1'b0, e_len};
+    wire        m_fits = (m_sum <= ((BUG == 1) ? 7'd34 : 7'd32));
+    wire        m_flush = m_v && m_last;                            // the transaction's last word
+    wire        m_endc = !m_flush && e_v && e_end && m_v;           // the word before END
+    wire        m_endw = !m_flush && e_v && e_end && !m_v;          // END itself
+    wire        m_spill = !m_flush && e_v && !e_end && m_v && !m_fits;
+    wire        hf_need = m_flush || m_endc || m_endw || m_spill;
+    wire        m_stall = hf_need && hf_full;
+    wire        m_take = e_v && !m_stall && !m_flush && !m_endc;
+    assign      e_take = !e_v || m_take;
+    wire        hf_push = hf_need && !hf_full;
+    wire [40:0] hf_din = m_endw ? {2'd2, 1'b1, e_len, e_bits} : {2'd0, m_flush, m_len, m_bits};
+    always @(posedge clk) begin
+        if (rst) begin
+            e_v <= 1'b0;
+            m_v <= 1'b0;
+        end else begin
+            if (e_take) begin
+                e_v    <= (h_rem != 12'd0);
+                e_bits <= h_w[h_sel][31:0];
+                e_len  <= h_w[h_sel][37:32];
+                e_last <= (h_rest == 12'd0);
+                e_end  <= (h_sel == 4'd11);
+            end
+            if (!m_stall) begin
+                if (m_flush || m_endc)
+                    m_v <= 1'b0;
+                else if (e_v && !e_end) begin
+                    m_v    <= 1'b1;
+                    m_last <= e_last;
+                    if (m_v && m_fits) begin
+                        m_bits <= (m_bits << e_len) | e_bits;
+                        m_len  <= m_sum[5:0];
+                    end else begin
+                        m_bits <= e_bits;
+                        m_len  <= e_len;
+                    end
+                end
+            end
+        end
+    end
+    // header word FIFO {cmd, last, len, bits}, 8 words; write pointer owned
+    // by the merger, read pointer by the port
+    reg  [40:0] hf_m [0:7];
+    reg  [3:0]  hf_wp, hf_rp;
+    assign hf_full = (hf_wp[2:0] == hf_rp[2:0]) && (hf_wp[3] != hf_rp[3]);
+    assign h_valid = (hf_wp != hf_rp);
+    assign {h_cmd, h_last, h_len, h_bits} = hf_m[hf_rp[2:0]];
+    wire   h_out = h_valid && h_ready;
+    wire   hdr_idle = (h_rem == 12'd0) && !e_v && !m_v && !h_valid;
+    always @(posedge clk) begin
+        if (rst)
+            hf_wp <= 4'd0;
+        else if (hf_push) begin
+            hf_m[hf_wp[2:0]] <= hf_din;
+            hf_wp <= hf_wp + 4'd1;
+        end
+    end
+    always @(posedge clk) begin
+        if (rst)
+            hf_rp <= 4'd0;
+        else if (h_out)
+            hf_rp <= hf_rp + 4'd1;
+    end
 
     // descriptor output
     reg  [4:0]  d_sel;
@@ -471,7 +549,7 @@ module h264_mbwriter (
                         st <= S_ENDW;
                     end
                 S_ENDW:
-                    if (h_rem == 12'd0) begin
+                    if (hdr_idle) begin
                         busy <= 1'b0;
                         st <= S_IDLE;
                     end
