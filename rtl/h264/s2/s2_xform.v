@@ -31,8 +31,13 @@
 // the quantiser and inverse pipelines never stall. A block slot (0..23) is
 // owned from its row-0 input until its reconstruction enters the recon
 // FIFO (toggle pair: in_tog input side, out_tog output side).
+//
+// SLOT_CHECK = 0: in_ready ignores slot ownership and is a register (see
+// s2_fwd); for a caller that never sends a block into an owned slot.
 `timescale 1ps / 1ps
-module s2_xform (
+module s2_xform #(
+    parameter SLOT_CHECK = 1
+) (
     input             clk,
     input             rst,
     input             in_valid,
@@ -78,7 +83,7 @@ module s2_xform (
     wire        cf_valid, cf_rd;
     wire [63:0] cf_x;
     wire [19:0] cf_tag;
-    s2_fwd u_fwd (
+    s2_fwd #(.SLOT_CHECK(SLOT_CHECK)) u_fwd (
         .clk(clk), .rst(rst), .in_valid(in_valid), .in_ready(in_ready), .in_src(in_src),
         .in_pred(in_pred), .in_blk(in_blk), .in_qp(in_qp), .in_i16(in_i16), .in_inter(in_inter),
         .slot_busy(slot_busy), .claim(claim), .claim_blk(claim_blk),
@@ -272,7 +277,7 @@ module s2_xform (
     reg [31:0] sim_n_err, sim_max_lat;
     integer k;
     always @* begin
-        sim_n_err = e_in + e_co + e_ro + e_port + e_live + u_fwd.u_cf.n_err + u_co.n_err + u_ro.n_err
+        sim_n_err = e_in + e_co + e_ro + e_port + e_live + u_fwd.u_cf.n_err + u_fwd.n_err + u_co.n_err + u_ro.n_err
                     + u_q.n_err + u_inv.n_err;
         sim_max_lat = 0;
         for (k = 0; k < 24; k = k + 1) begin

@@ -14,6 +14,8 @@ Variants (defines in the RTL, simulation self-test only):
           accounting for in-flight data)
   SLOT    input ignores block-slot ownership (a block overwrites a slot
           still in use)
+  RDY     s2_fwd's registered room test (rdy_r) does not count the row
+          accepted in the same cycle (ready one clock late; cp38)
   GEN     deferred blocks take a DC of any generation (no MB pairing)
   LDCREP=k  s2_ldc: fanout copy k of hcol / hrow / rnd held at 0 (k = 0-14,
           see s2_ldc_rep; closure plan A4). The default set runs one copy
@@ -36,7 +38,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from run import BENCHES, BUILD_ROOT, ROOT, RTL  # noqa: E402
 
-VARIANTS = ["QP48", "ARB", "CREDIT", "SLOT", "GEN", "LDCREP=0", "LDCREP=7", "LDCREP=8", "LDCREP=11", "QSNEG", "DBTAG"]
+VARIANTS = ["QP48", "ARB", "CREDIT", "SLOT", "RDY", "GEN", "LDCREP=0", "LDCREP=7", "LDCREP=8", "LDCREP=11", "QSNEG", "DBTAG"]
 TESTS = "t2_ac_all_qp|t3_i16_all_qp|t5_mixed_overlap"
 
 

@@ -472,7 +472,7 @@ module h264_core #(
     wire [63:0] co_data;
     wire [4:0]  co_blk, co_tc;
     wire [1:0]  co_row;
-    s2_xform u_x (
+    s2_xform #(.SLOT_CHECK(0)) u_x (       // s2_ipred never issues into an owned slot (outs)
         .clk(clk), .rst(prst),
         .in_valid(x_valid), .in_ready(x_ready), .in_src(x_src), .in_pred(x_pred), .in_blk(x_blk),
         .in_qp(x_qp), .in_i16(x_i16), .in_inter(x_inter),

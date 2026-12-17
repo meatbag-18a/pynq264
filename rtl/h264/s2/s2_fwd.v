@@ -12,9 +12,17 @@
 // in_ready: a row is accepted only if the FIFO has room for it counting
 // every row already accepted and not yet read (input side owns in_rows,
 // the reader owns cf_rd_cnt), and, on row 0, if the block's slot is free.
+// The room test is a register (rdy_r, computed one clock ahead, exact: it
+// equals occ != 16 in every cycle; cp38): the ready path s2_ipred out_blk ->
+// in_ready -> s2_ipred adv -> p_mc prediction-buffer address was cp37 R25's
+// routed clk_core limit. With SLOT_CHECK = 0 (the core: s2_ipred never issues
+// a block whose slot is still owned, it waits for the block's recon on ro_*)
+// in_ready is that register alone; the slot test is then only a SIM check.
 // The prediction rows go to the prediction store (s2_inv) by slot.
 `timescale 1ps / 1ps
-module s2_fwd (
+module s2_fwd #(
+    parameter SLOT_CHECK = 1        // 0: in_ready ignores slot_busy (caller guarantees it)
+) (
     input             clk,
     input             rst,
     input             in_valid,
@@ -54,8 +62,20 @@ module s2_fwd (
 `else
     wire slot_ok = in_row != 2'd0 || !slot_busy[in_blk];
 `endif
-    assign in_ready = occ != 5'd16 && slot_ok;
+    // rdy_r = (occ != 16) of the coming cycle: occ' = occ + acc - cf_rd is 16
+    // iff (occ == 16, or occ == 15 and a row is accepted) and no row is read
+    reg  rdy_r;
+    wire cf_rd_w;
+    assign in_ready = rdy_r && (SLOT_CHECK == 0 || slot_ok);
     wire acc = in_valid && in_ready;
+    always @(posedge clk)
+        if (rst) rdy_r <= 1'b1;
+`ifdef S2_BROKEN_RDY
+        // deliberately broken: the row accepted this cycle is not counted (ready one clock late)
+        else rdy_r <= !(occ == 5'd16 && !cf_rd_w);
+`else
+        else rdy_r <= !((occ == 5'd16 || (occ == 5'd15 && acc)) && !cf_rd_w);
+`endif
 
     wire       blk_ch = in_blk >= 5'd16;
     wire [4:0] t_blk   = in_row == 2'd0 ? in_blk : h_blk;
@@ -174,9 +194,29 @@ module s2_fwd (
     // cf_tag in the port layout {mode, blk, row, m6, q6, inter, dcsep, gen}
     assign cf_tag = {M_AC, cf_q[15:11], cf_q[1:0], cf_q[10:8], cf_q[7:4], cf_q[3], cf_q[2], 1'b0};
 
+    assign cf_rd_w = cf_rd;
     always @(posedge clk)
         if (rst)
             cf_rd_cnt <= 5'd0;
         else if (cf_rd)
             cf_rd_cnt <= cf_rd_cnt + 1'b1;
+
+`ifdef SIM
+    // rdy_r is exact; without SLOT_CHECK the caller must never send row 0 into an owned slot
+    reg [31:0] n_err;
+    initial n_err = 0;
+    always @(posedge clk)
+        if (rst)
+            n_err <= 0;
+        else begin
+            if (rdy_r != (occ != 5'd16)) begin
+                if (n_err < 10) $display("%0t ps: s2.fwd: ERROR: rdy_r %0d with occ %0d", $time, rdy_r, occ);
+                n_err <= n_err + 1;
+            end
+            if (SLOT_CHECK == 0 && acc && in_row == 2'd0 && slot_busy[in_blk]) begin
+                if (n_err < 10) $display("%0t ps: s2.fwd: ERROR: row 0 of block %0d into an owned slot", $time, in_blk);
+                n_err <= n_err + 1;
+            end
+        end
+`endif
 endmodule
