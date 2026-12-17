@@ -2,8 +2,11 @@
 // reset, read-modify-write the MMCM_DRP_STEPS registers of class `cls` from mmcm_drp.vh
 // (gen_tables.py; cross-checked against nextpnr's bitstream values by
 // sim/hdmi/check_mmcm_drp.py), then release the reset. The caller waits for LOCKED.
-// `error` latches if the MMCM never answers (DRDY timeout).
-module mmcm_drp (
+// `error` latches if the MMCM never answers (DRDY timeout). MMCM_BW (OPTIMIZED, HIGH, LOW) picks
+// the table with that BANDWIDTH's loop filter: it must equal the MMCM's BANDWIDTH attribute.
+module mmcm_drp #(
+	parameter MMCM_BW = "OPTIMIZED"
+) (
 	input  wire        clk,         // DCLK
 	input  wire        rst,
 	input  wire        start,
@@ -26,7 +29,9 @@ module mmcm_drp (
 	reg [1:0]  c;
 	reg [3:0]  step;
 	reg [7:0]  t;
-	wire [38:0] e = mmcm_drp_rom({c, step});
+	wire [5:0]  ri = {c, step};
+	wire [38:0] e = MMCM_BW == "LOW"  ? mmcm_drp_rom_low(ri) :
+	               MMCM_BW == "HIGH" ? mmcm_drp_rom_high(ri) : mmcm_drp_rom_optimized(ri);
 	wire [6:0]  e_addr = e[38:32];
 	wire [15:0] e_keep = e[31:16];
 	wire [15:0] e_data = e[15:0];

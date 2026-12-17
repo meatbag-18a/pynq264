@@ -47,6 +47,9 @@
 //   for the IDELAYCTRL (its only load; 200 +- 10 MHz), CLKOUT1 / 15 = 71.67 MHz on clk_core
 //   (BUFG) for mode A's encoder core, so the core needs no MMCM of its own. MSYS_CORE = 0:
 //   VCO 1000 MHz, / 5 = 200 MHz, clk_core = 0.
+//   With TX_BUFIO = 1 msys is bank 35's PLLE2_ADV (PLLE2_ADV_X1Y2, LOC-pinned; the bank's MMCM is the
+//   TX clean-up stage): VCO 1000 MHz (125 MHz x 8), CLKOUT0 / 5 = 200.0 MHz, CLKOUT1 / 14 =
+//   71.43 MHz on clk_core (MSYS_CORE = 1; a PLL has no fractional divider for 71.67).
 // Drop-out fixes and diagnostics (docs/phases/03-dropout-survey.md §7), in every top:
 //   hpdq     a sink HPD change starts the 200 ms source drop (and an edid_proxy re-read) only
 //            after HPD_QUAL (99 ms) stable (hpd_seq.vh)
@@ -62,6 +65,11 @@
 //   PLL (tx_clock_ctrl), not rx_rst_ctrl's tx_rst (txsplit / txresync have no effect on the TX).
 //   DEBUG status bits 528-543: {tx_locked, tx_ok, tx_slips[5:0], tx_relocks[7:0]}.
 //   TX_CLEAN = 0: the TX runs on the RX MMCM's clocks as before.
+// TX_BUFIO = 1 (with TX_CLEAN = 1; docs/phases/data/tx-D.md): the clean-up stage is bank 35's MMCM
+//   (MMCME2_ADV_X1Y2, BANDWIDTH TX_MMCM_BW, default LOW) and the serialisers are clocked the 7-series
+//   way: x5 on a BUFIO (OSERDES CLK), x1 on a BUFR / 5 from the same MMCM output (OSERDES CLKDIV,
+//   tx_cdc's read side, the OREG stage, the TX reset synchroniser). A BUFR clocks only its clock
+//   region (X1Y2): all tx1 cells must be placed there. msys moves to bank 35's PLL (see MSYS_CORE).
 // ps_clk: the PS's FCLK0 (CAPTURE, else 0), the capture engine's clock, for mode A's
 //   register block and input-frame writer.
 // vid_*: the capture tap's decoded video and the mode detector, in the recovered clock
@@ -72,6 +80,10 @@ module hdmi_rx_board #(
 	parameter integer EDID_PROXY  = 0,
 	parameter integer CAPTURE     = 0,      // needs AUDIO
 	parameter integer INIT_CLASS  = 0,     // RX MMCM class in the bitstream (rx_clock_ctrl)
+	// RX MMCM BANDWIDTH ("OPTIMIZED", "LOW", "HIGH"), attribute and DRP table alike. Its outputs
+	// also clock HDMI OUT, so it shapes both the RX sampling and the jitter the TV sees
+	// (docs/phases/data/tx-A.md). HIGH programs the same loop filter as OPTIMIZED.
+	parameter         MMCM_BW     = "OPTIMIZED",
 	parameter integer DEBUG       = 1,     // JTAG status chains and statistics (see above)
 	parameter integer MSYS_CORE   = 0,     // msys also makes clk_core (see above)
 	parameter integer STATUS_GP0  = 0,     // bring-up status words on GP0 (see above)
@@ -86,7 +98,9 @@ module hdmi_rx_board #(
 	parameter integer HPD_QUAL    = 12375000,
 	parameter [3:0]   FIX_MODES   = 4'b0111,
 	parameter integer DIAG        = 1,      // hdmi_diag on USER3: 0 none, 1 full (320 bits), 2 lite (128 bits, TX clock status)
-	parameter integer TX_CLEAN    = 0      // TX clocks from the clean-up PLL (see above)
+	parameter integer TX_CLEAN    = 0,     // TX clocks from the clean-up PLL (see above)
+	parameter integer TX_BUFIO    = 0,     // with TX_CLEAN: TX clean-up MMCM + BUFIO / BUFR (see above)
+	parameter         TX_MMCM_BW  = "LOW"  // TX_BUFIO: the TX MMCM's BANDWIDTH ("LOW" or "OPTIMIZED")
 ) (
 	input  wire       sysclk,
 	input  wire       hdmi_in_clk_p, hdmi_in_clk_n,
@@ -103,7 +117,7 @@ module hdmi_rx_board #(
 	output wire [3:0] led,
 	output wire [5:0] rgb,
 	// mode A
-	output wire        clk_core,         // MSYS_CORE: 71.67 MHz (BUFG), else 0
+	output wire        clk_core,         // MSYS_CORE: 71.67 MHz (71.43 with TX_BUFIO; BUFG), else 0
 	output wire        clk_core_locked,  // msys locked
 	output wire        ps_clk,           // FCLK0 (CAPTURE), else 0
 	output wire        vid_clk,          // recovered pixel clock
@@ -124,17 +138,31 @@ module hdmi_rx_board #(
 );
 	// ---------------- system clock domain (125 MHz)
 	wire c200_u, c200, l200;
+	localparam integer MSYS_PLL = TX_CLEAN && TX_BUFIO;   // bank 35's MMCM is taken by the TX
 	generate if (MSYS_CORE) begin : mcore
-		// VCO 1075 MHz (PFD 25 MHz); CLKOUT0 fractional / 5.375 = 200.0 MHz, CLKOUT1 / 15
 		wire ccore_u;
-		xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(5), .MULT_F(43.0), .DIV0_F(5.375), .DIV1(15), .DIV2(8))
-			msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(ccore_u), .clk2(), .locked(l200),
-				.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+		if (MSYS_PLL) begin : p
+			// PLLE2_ADV_X1Y2: VCO 1000 MHz; CLKOUT0 / 5 = 200.0 MHz, CLKOUT1 / 14 = 71.43 MHz
+			xil_pll #(.CLKIN_PERIOD(8.0), .DIVCLK(1), .MULT(8), .DIV0(5), .DIV1(14), .BANDWIDTH("OPTIMIZED"))
+				msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(ccore_u), .locked(l200),
+					.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+		end else begin : m
+			// VCO 1075 MHz (PFD 25 MHz); CLKOUT0 fractional / 5.375 = 200.0 MHz, CLKOUT1 / 15
+			xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(5), .MULT_F(43.0), .DIV0_F(5.375), .DIV1(15), .DIV2(8))
+				msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(ccore_u), .clk2(), .locked(l200),
+					.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+		end
 		xil_bufg bcore (.i(ccore_u), .o(clk_core));
 	end else begin : nomcore
-		xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(1), .MULT_F(8.0), .DIV0_F(5.0), .DIV1(8), .DIV2(8))
-			msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(), .clk2(), .locked(l200),
-				.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+		if (MSYS_PLL) begin : p
+			xil_pll #(.CLKIN_PERIOD(8.0), .DIVCLK(1), .MULT(8), .DIV0(5), .DIV1(8), .BANDWIDTH("OPTIMIZED"))
+				msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(), .locked(l200),
+					.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+		end else begin : m
+			xil_mmcm #(.CLKIN_PERIOD(8.0), .DIVCLK(1), .MULT_F(8.0), .DIV0_F(5.0), .DIV1(8), .DIV2(8))
+				msys (.clkin(sysclk), .rst(1'b0), .clk0(c200_u), .clk1(), .clk2(), .locked(l200),
+					.dclk(1'b0), .den(1'b0), .dwe(1'b0), .daddr(7'd0), .di(16'd0), .dout(), .drdy());
+		end
 		assign clk_core = 1'b0;
 	end endgenerate
 	xil_bufg b200 (.i(c200_u), .o(c200));
@@ -152,7 +180,7 @@ module hdmi_rx_board #(
 	wire [6:0]  drp_addr;
 	wire [15:0] drp_di, drp_do;
 	wire        drp_en, drp_we, drp_rdy;
-	hdmi_rx_phy #(.INIT_CLASS(INIT_CLASS)) rxp (.clk_p(hdmi_in_clk_p), .clk_n(hdmi_in_clk_n),
+	hdmi_rx_phy #(.INIT_CLASS(INIT_CLASS), .MMCM_BW(MMCM_BW)) rxp (.clk_p(hdmi_in_clk_p), .clk_n(hdmi_in_clk_n),
 		.d_p(hdmi_in_data_p), .d_n(hdmi_in_data_n), .mmcm_rst(mmcm_rst), .clk_x5(rx5), .clk_x1(rx1),
 		.locked(rx_locked), .tclk_tog(tclk_tog), .tclk_buf(tclk_buf), .dclk(sysclk), .den(drp_en), .dwe(drp_we),
 		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .drdy(drp_rdy),
@@ -173,7 +201,7 @@ module hdmi_rx_board #(
 	// counter (closure plan A4: sys_rst_cnt started long reset paths in CP14)
 	reg         sys_rst = 1'b1;
 	always @(posedge sysclk) sys_rst <= sys_rst_cnt < 4'he;
-	rx_clock_ctrl #(.INIT_CLASS(INIT_CLASS)) clkctl (.clk(sysclk), .rst(sys_rst),
+	rx_clock_ctrl #(.INIT_CLASS(INIT_CLASS), .MMCM_BW(MMCM_BW)) clkctl (.clk(sysclk), .rst(sys_rst),
 		.tclk_tog(tclk_tog), .locked_async(rx_locked), .mmcm_rst(mmcm_rst),
 		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .den(drp_en), .dwe(drp_we), .drdy(drp_rdy),
 		.tmds_khz(rx_khz), .cls(rx_cls), .cls_valid(rx_cls_valid), .locked(rx_locked_s),
@@ -341,7 +369,7 @@ module hdmi_rx_board #(
 	generate if (TX_CLEAN) begin : txc
 		wire       tx_ok, tx_lk;
 		wire [7:0] tx_relocks, tx_slips;
-		hdmi_tx_clk tck (.sysclk(sysclk), .sys_rst(sys_rst), .clkin(tclk_buf), .tmds_khz(rx_khz),
+		hdmi_tx_clk #(.BUFIO(TX_BUFIO), .MMCM_BW(TX_MMCM_BW)) tck (.sysclk(sysclk), .sys_rst(sys_rst), .clkin(tclk_buf), .tmds_khz(rx_khz),
 			.rx_valid(rx_cls_valid), .tx5(tx5), .tx1(tx1), .tx_rst(txp_rst), .tx_ok(tx_ok), .locked(tx_lk),
 			.cls(), .relocks(tx_relocks), .reprograms(), .drp_error());
 		tx_cdc cdc (.wclk(rx1), .wrst(rx_rst), .d({t2, t1, t0}), .rclk(tx1), .rrst(txp_rst),
