@@ -72,8 +72,16 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   **all passed on 9b265f7** (54/54 identical incl. cycles; 07-results "cp38r"): cp39 stands. Sibling left: `p_recwr`
   `rec_ready` → s2_ipred → s2_xform (fix only if a route shows it).
 
+- **2026-12-17 ~08:05: cp38 C25t is the production candidate** (07-results "cp38 / cp39 results"): clk_core 77.38,
+  clk_sys 141.20 routed (timed at 76.92 / 133.33; real 71.43 / 125, PLL dividers checked in the FASM); bitstream
+  `build/bit/results-cp38-C25t/mode_a_top.bit` (e361cce4…), board package **bt40** (a93f23c6…) for the TV soak.
+  cp39 died in HeAP on unregioned carry chains (as cp36 Pon, cp33). **cp40** (`make_cp40.sh`, `cp40.tgz` bc88df31…):
+  fork branch `cp40-nextpnr` f631bdb2 (nearest-fit fallback for unregioned clusters; not pushed, not pinned),
+  host binary `build/nextpnr-cp40/obj` (5ad98e5e…), the retimed netlist cp39_dsp, `--tmg-ripup` on every route,
+  PA (seed 1) / PB (`-r`) / PC (`-r`, density 0.70). Waiting for `results-cp40.tgz` and the bt40 soak.
+
 ### 0.2 Next, in order
-1. **cp37 R25 / cp38 results (was: cp35):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
+1. **cp40 results, bt40 soak (was: cp37 R25 / cp38 results):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
    `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,
    clk_core target 71.43 (tx-D changed that). Then a board package (make_bt.sh) and the **TV soak with the lite
    counters**: `jtag_sw/hdmi_status.py --diag --watch 2 --json` while mode A runs.

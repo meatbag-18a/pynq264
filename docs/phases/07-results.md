@@ -2674,7 +2674,8 @@ cells, and the strict legaliser had no fallback for them. Pof (seed 1, cp36's ne
 
 **cp40** (`make_cp40.sh`): fork branch `cp40-nextpnr` f631bdb2 (the fallback; vendor/nextpnr.md), host binary
 `build/nextpnr-cp40/obj`, `--placer-heap-cell-placement-timeout 64`; netlist cp39_dsp; every route growth 0.25 +
-box budget + `--tmg-ripup` (rule slow); PA (seed 1), PB (`-r`), PC (`-r`, lut-density 0.70); clocks timed as cp38.
+box budget + `--tmg-ripup` (rule slow); PA (seed 1), PB (`-r`), PC (`-r`, lut-density 0.70); clocks timed as cp38. Built 08:03: `cp40.tgz` sha256 bc88df31…, host
+binary 5ad98e5e… (region matching on cp39_dsp with it: the same labels and audit as with cp35's binary).
 
 ### Area pass (agent C), 2026-12-13
 
