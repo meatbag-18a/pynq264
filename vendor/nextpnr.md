@@ -736,3 +736,20 @@ fix). Not pushed (needs the user's OK); not pinned yet (the orchestrator moves t
     (the extracted placement before this refinement: 83.92 / 201.37 / 157.55 / 98.75).
 - Host binary `build/nextpnr-cp29/obj/nextpnr-himbaechel` (version 1.0.0-658-g4ed0f189, sha256 e3491413…),
   `build/nextpnr-cp29/build_host.sh` (as cp28's: Skylake, LTO, TCMalloc, debug info).
+
+## Nested submodule: nextpnr-xilinx-meta (2026-12-16)
+
+`himbaechel/uarch/xilinx/meta` is a submodule of the fork (openXC7's `nextpnr-xilinx-meta`, pinned at e87f1b16).
+The xc7z020 lacked `zynq7/site_type_BUFR.json`, so BUFR sites had no placeable bel ("no BELs remaining to implement
+cell type 'BUFR_BUFR'"); artix7/virtex7 have it (byte-identical, sha256 26780572…74a2).
+- **meta fork:** `https://github.com/meatbag-18a/nextpnr-xilinx-meta` (made by the user, 2026-12-16). Branch
+  `zynq7-bufr` = e87f1b16 + da0d3e6 (the file copied from artix7, unchanged). Local remote `meatbag` in the nested
+  checkout; **not pushed yet** (push needs the user's OK).
+- **nextpnr fork:** branch `zynq7-bufr` = 4ed0f189 + 4701144c (meta gitlink → da0d3e6) + 2d54c9b5 (`.gitmodules`
+  url → the meatbag-18a meta fork). Not pushed, not pinned: the main repo still pins 4ed0f189.
+- **chipdb:** `build/chipdb/chipdb-xc7z020clg400-1-dspsdf-bufr.bin` (sha256 437d54ff…): the dspsdf recipe plus
+  the BUFR file; identical timing on existing placements (docs/phases/data/chipdb-bufr.md). Bel indices of
+  IDELAYCTRL move (4 → 8): re-dump `.place` files.
+- Also pending adoption: branch `oserdes-timing` (d08caa7e on 4ed0f189: OSERDESE2/ISERDESE2 timing from DS187,
+  docs/phases/data/tx-C-timing.md), in a clone in agent C's worktree. To pin both: one branch on 4ed0f189 with
+  both, a host binary build, then the main repo's submodule pointer.
