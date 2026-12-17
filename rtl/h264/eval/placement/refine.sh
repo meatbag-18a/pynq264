@@ -17,7 +17,7 @@ if [[ ${FOCUS:-core} == core ]]; then
 fi
 REG=$(python3 -I "$R/rtl/h264/eval/floorplan/plan.py" --args-all "$PLAN")
 cd "$PKG"
-TMPDIR=$O flock "$R/build/todo_heavy.lock" nice -n 19 bin/nextpnr-himbaechel --json inputs/top.json \
+TMPDIR=$O "$R/build/heavy.sh" nice -n 19 bin/nextpnr-himbaechel --json inputs/top.json \
 	--chipdb chipdb/chipdb-xc7z020clg400-1.bin --device xc7z020clg400-1 --seed 1 -o xdc="$XDC" --freq $FREQ \
 	--placer-heap-beta 0.5 -o heap-patience=15 -o lut-density=${DENSITY:-0.72} $REG -o carry-trim=on \
 	--timing-allow-fail -o place-metrics="$O/place_metrics.txt" -o place-metrics-paths=${PATHS:-3000} \
