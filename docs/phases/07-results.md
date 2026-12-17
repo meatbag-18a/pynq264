@@ -2699,6 +2699,10 @@ nearest run where it fits by moving the single, weak cells there (of any region)
 (c85027e4…, pump 5a291411). EB vs cp38 C25t: clk_core 77.18 vs 77.38, clk_sys 139.08 vs 141.20, b.tx1 302 vs 246;
 EB carries the retimed netlist (the old routed limit gone), C25t cp36's.
 
+**cp41** (`make_cp41.sh`, `cp41.tgz` sha256 d4e33585…; binary 82ff38f7): PA (cp40's seed-1 placement that died: the
+test of the fix) → EA; S1 (EB + `--router2-slack-order`) and S2 (growth 0.15) on cp40 PB's shipped placement; PD
+(`-r`, `--placer-heap-timingweight 20`) → ED; PE (`-r`) → EE. Clocks timed as cp38-cp40; every route `--tmg-ripup`.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

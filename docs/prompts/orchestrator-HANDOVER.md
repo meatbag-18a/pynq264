@@ -80,8 +80,13 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   host binary `build/nextpnr-cp40/obj` (5ad98e5e…), the retimed netlist cp39_dsp, `--tmg-ripup` on every route,
   PA (seed 1) / PB (`-r`) / PC (`-r`, density 0.70). Waiting for `results-cp40.tgz` and the bt40 soak.
 
+- **2026-12-17 ~10:45: release v0.2 = cp40 EB** (tag `v0.2`, local; `releases/v0.2/`; bt41 c85027e4…): clk_core 77.18,
+  clk_sys 139.08. cp40 PA/PC died again (the free-fit fallback found no empty run); fork 82ff38f7 evicts single cells
+  for the chain; **cp41** (d4e33585…) runs PA again, S1/S2 router variants on PB, PD (timing weight 20), PE. A cycle
+  measurement v0.1 vs v0.2 (48 I frames + 32 1080p 10-frame groups per model) runs in `build/v02meas/` (heavy slots).
+
 ### 0.2 Next, in order
-1. **cp40 results, bt40 soak (was: cp37 R25 / cp38 results):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
+1. **cp41 results, bt41 soak (was: cp40 results, bt40 soak):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
    `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,
    clk_core target 71.43 (tx-D changed that). Then a board package (make_bt.sh) and the **TV soak with the lite
    counters**: `jtag_sw/hdmi_status.py --diag --watch 2 --json` while mode A runs.
