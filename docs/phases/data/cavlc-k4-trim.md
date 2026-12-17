@@ -270,3 +270,17 @@ main wants option A trimmed further).
 
 Floorplan estimate (cp31's placed/synth ratio 2586/2659): u_cavlc ~3540 LUT positions = **~85 % of today's
 rectangle** (4176); ~5060 positions for 70 % (~+21 %, e.g. ~13 rows more south at the same width).
+
+## Remaining gates on b01fdb5 (main, 2026-12-16 ~21:55, after the merge c3e81c7)
+
+Run from `build/wt_k4trim` (`build/chain3.sh`: s3 and the 16 BUG variants in parallel, user's request; core alone):
+
+| gate | result |
+|---|---|
+| core bench | **pass, 9/9** (`build/g_core.log`; every frame "ffmpeg decode == RTL recon") |
+| s3 bench on b01fdb5 | **pass, 3/3** |
+| cavlc BUG 1..8 (2,000 blocks) | **all 8 caught** (each fails >= 1 test, as it must) |
+| s3 CAVLC_BUG 2..7, FEED_BUG 1, MBW_BUG 1 (streams) | **all 8 caught** |
+
+With the 100k cavlc bench (5/5) and the 54-case A/B regression (54/54 byte-identical) every correctness gate of the
+brief has passed. Still to do (measurement, not a gate): the 48 I-frame runs against `build/cavlc_k4/ref_iframes.jsonl`.

@@ -24,8 +24,8 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   msys on the bank-35 PLL, **clk_core 71.43 MHz**.
 - **cp36 supersedes cp35** (21:30): `build/handoff/cp36.tgz` sha256 5b46e1ca…, `make_cp36.sh` = cp35 + CAVLC option A
   (master c3e81c7 merged `cavlc-k4-trim`; netlist `build/areafix/cp36_dsp`, +1,217 LUT vs cp35), same toolchain, plan
-  D93j and the same two flows. The CAVLC branch's last gates (core, s3 on b01fdb5, BUG variants:
-  `build/wt_k4trim/build/chain2.sh` → `chain2.out`) were still running at merge (user: assume they pass); check them.
+  D93j and the same two flows. The CAVLC gates all passed after the merge (core 9/9, s3 3/3 on b01fdb5, all 16 BUG
+  variants caught; docs/phases/data/cavlc-k4-trim.md). Left: the 48 I-frame runs (measurement).
 - cp35 (superseded by cp36, never run): `build/handoff/cp35.tgz` sha256 54905699…,
   `make_cp35.sh`: netlist `build/areafix/cp35_dsp` (rtl/h264 4ad7a68, DIAG = 2), plan **D93j**, host binary
   `build/nextpnr-cp35/obj` = fork **71f9a5cf** (branch `cp35-nextpnr`/`clock-tree-z020`: BUFR sites, SERDES and
