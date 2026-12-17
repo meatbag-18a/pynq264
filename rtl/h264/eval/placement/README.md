@@ -40,3 +40,7 @@ optimised for the relaxed clocks).
 **Reading the result.** paths.py's Fmax per group is the placement estimate. Routing has added 9–22 % to
 clk_core paths so far, most on long hops between unconstrained or wrongly regioned cells. Before a host
 package, run the pre-flight audit: `rtl/h264/eval/floorplan/audit.py <labels.tsv> <synth top.json>`.
+
+**Chipdb changes move bel indices.** `.place` files hold tile + bel *index*; a chipdb with new sites (e.g.
+`chipdb-…-dspsdf-bufr.bin`, 2026-12-16: four BUFR bels per HCLK_IOI3 tile) shifts some indices (there: IDELAYCTRL
+4 → 8). Re-run `dump.sh` with the package/chipdb you will refine with; placed JSONs (bel names) are unaffected.
