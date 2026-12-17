@@ -34,7 +34,11 @@
 // memory (bottom-row TotalCoeff and Intra4x4 modes), read at MB start.
 // nC (9.2.1) and predIntra4x4PredMode (8.3.1.1) are derived here.
 `timescale 1ns / 1ps
-module h264_mbwriter (
+module h264_mbwriter #(
+    // bench self-test only: 1 = the header merger's fit limit is 34 bits
+    //     (a joined word of 33/34 bits loses its first bits)
+    parameter BUG = 0
+) (
     input              clk,
     input              rst,
     // frame
@@ -331,7 +335,7 @@ module h264_mbwriter (
     reg  [5:0]  m_len;
     wire        hf_full;
     wire [6:0]  m_sum = {1'b0, m_len} + {1'b0, e_len};
-    wire        m_fits = (m_sum <= 7'd32);
+    wire        m_fits = (m_sum <= ((BUG == 1) ? 7'd34 : 7'd32));
     wire        m_flush = m_v && m_last;                            // the transaction's last word
     wire        m_endc = !m_flush && e_v && e_end && m_v;           // the word before END
     wire        m_endw = !m_flush && e_v && e_end && !m_v;          // END itself
