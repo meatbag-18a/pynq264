@@ -1,10 +1,12 @@
 // Mode A top (Phase 7): the functional integration that mode_a_draft_top.v stands in for.
 //   hdmi_rx_board  passthrough repeater, audio, EDID proxy (rtl/hdmi), DEBUG = 0,
-//                  STATUS_GP0 = 1, MSYS_CORE = 1 (clk_core 71.67 MHz from msys), CAPTURE = 2
+//                  STATUS_GP0 = 1, MSYS_CORE = 1 (clk_core from msys: 71.43 MHz with TX_BUFIO), CAPTURE = 2
 //                  (capture engine and PS7 outside); drop-out fixes on (FIX_MODES, fixed at
 //                  build time), DIAG = 0 by default: no hdmi_diag counters (user 2026-12-15: +747 FF too
 //                  many for mode A); DIAG = 1 for diagnostic images only (cp33, user 2026-12-16);
-//                  TX_CLEAN = 1: the TX clocks from the clean-up PLL in bank 35 (docs/phases/data/tx-B.md)
+//                  TX_CLEAN = 1: the TX clocks from a clean-up stage in bank 35 (docs/phases/data/tx-B.md);
+//                  TX_BUFIO = 1: that stage is bank 35's MMCM, the serialisers on BUFIO + BUFR / 5, msys
+//                  on bank 35's PLL (docs/phases/data/tx-D.md)
 //   ps7_mode_a     PS7 (GP0, HP0-3, IRQF2P[1:0]), GP0 split, audio capture engine (rtl/ps7)
 //   fe_video       video half of the front end (rtl/fe): tap -> YCbCr 4:2:0, MB-tiled input
 //                  frames in DDR through S_AXI_HP1
@@ -20,7 +22,11 @@
 `default_nettype none
 module mode_a_top #(
 	parameter integer DIAG = 0,  // hdmi_diag on BSCANE2 USER3: 1 full, 2 lite (diagnostic images only: cp33 full, cp34 lite)
-	parameter MMCM_BW = "OPTIMIZED"   // RX/TX MMCM BANDWIDTH (hdmi_rx_board)
+	parameter MMCM_BW = "OPTIMIZED",  // RX MMCM BANDWIDTH (hdmi_rx_board)
+	// HDMI OUT clocking (docs/phases/data/tx-D.md): 1 = bank 35's MMCM (TX_MMCM_BW) + BUFIO / BUFR, msys on
+	// bank 35's PLL (clk_core 71.43 MHz); 0 = tx-B's clean-up PLL + BUFGs (clk_core 71.67 MHz)
+	parameter integer TX_BUFIO = 1,
+	parameter TX_MMCM_BW = "LOW"
 ) (
 	input wire sysclk, input wire hdmi_in_clk_p, hdmi_in_clk_n, input wire [2:0] hdmi_in_data_p, hdmi_in_data_n,
 	output wire hdmi_in_hpd, inout wire hdmi_in_scl, inout wire hdmi_in_sda, input wire hdmi_out_hpd,
@@ -37,7 +43,8 @@ module mode_a_top #(
 	wire [32:0]  pts_gray, pts_now;
 	wire [127:0] gp0_st;
 	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(2), .DEBUG(0), .MSYS_CORE(1),
-		.STATUS_GP0(1), .DIAG(DIAG), .TX_CLEAN(1), .MMCM_BW(MMCM_BW)) b (
+		.STATUS_GP0(1), .DIAG(DIAG), .TX_CLEAN(1), .MMCM_BW(MMCM_BW),
+		.TX_BUFIO(TX_BUFIO), .TX_MMCM_BW(TX_MMCM_BW)) b (
 		.sysclk(sysclk), .hdmi_in_clk_p(hdmi_in_clk_p), .hdmi_in_clk_n(hdmi_in_clk_n),
 		.hdmi_in_data_p(hdmi_in_data_p), .hdmi_in_data_n(hdmi_in_data_n), .hdmi_in_hpd(hdmi_in_hpd),
 		.hdmi_in_scl(hdmi_in_scl), .hdmi_in_sda(hdmi_in_sda), .hdmi_out_hpd(hdmi_out_hpd),

@@ -10,14 +10,24 @@
 #   NEXTPNR_HIMBAECHEL_BIN=<binary> picks the nextpnr (pynq/opt/bin/nextpnr-xilinx shim; default
 #   the PATH's nextpnr-himbaechel = the fork; the original openXC7 one is nextpnr-himbaechel.orig).
 #   NEXTPNR_ARGS="..." adds nextpnr options (word-split), e.g. "--sdf $B/top.sdf -o region=b.txp.:176,15,183,35".
+#   DB=<chipdb> picks another chipdb (default build/chipdb/chipdb-xc7z020clg400-1.bin). TX_BUFIO = 1
+#   needs the one with BUFR bels, build/chipdb/chipdb-xc7z020clg400-1-dspsdf-bufr.bin
+#   (docs/phases/data/tx-D.md): DB=bufr is short for it. The nextpnr-xilinx shim takes the device
+#   from the file name, so any other name is linked as <tmp dir>/chipdb-xc7z020clg400-1.bin.
 #   PARAMS='NAME=value ...' overrides top-level parameters (yosys chparam; strings quoted,
 #   e.g. PARAMS='MMCM_BW="LOW"').
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 TOP=$1; shift
 B=${OUT:-build/hdmi/$TOP}
-DB=build/chipdb/chipdb-xc7z020clg400-1.bin
 PART=xc7z020clg400-1
+DB=${DB:-build/chipdb/chipdb-$PART.bin}
+[[ $DB == bufr ]] && DB=build/chipdb/chipdb-$PART-dspsdf-bufr.bin
+if [[ $(basename "$DB") != chipdb-$PART.bin ]]; then
+	L=$(mktemp -d "${TMPDIR:-/tmp}/chipdb.XXXXXX")
+	ln -s "$(realpath "$DB")" "$L/chipdb-$PART.bin"
+	DB=$L/chipdb-$PART.bin
+fi
 mkdir -p "$B"
 rm -f "$B/$TOP.bit" "$B/top.frames"	# never leave a stale bitstream behind a failed build
 SRC=$(ls rtl/hdmi/*.v rtl/hdmi/xil/*.v rtl/ps7/*.v 2>/dev/null | tr "\n" " " || true)

@@ -18,7 +18,15 @@
 //   S_PULSE  1 us PLL reset, then S_OFF.
 // A LOCKED glitch shorter than LOSS_US resets nothing (the PLL's dividers keep the x5/x1
 // alignment; the elastic buffer tx_cdc absorbs the phase step or re-centres itself).
+//
+// PRIM = "MMCM" (TX_BUFIO, docs/phases/data/tx-D.md): the clean-up stage is the MMCME2_ADV of bank
+// 35's CMT instead (only an MMCM reaches the bank's BUFIO / BUFR). Its VCO is 600-1200 MHz, so it
+// uses the RX MMCM's classes and DRP table (gen_tables.py -> mmcm_drp.vh, the MMCM_BW table, incl.
+// the power register 0x28): A 120-240 MHz (class 0), B 60-120, C 30-60, D 15-30; CLKOUT0 = 5 x Fin
+// in every class. tx_ok is also the BUFR's enable (hdmi_tx_clk: BUFR CLR = ~tx_ok).
 module tx_clock_ctrl #(
+	parameter         PRIM       = "PLL",  // "PLL" (PLLE2 classes P0-P3) or "MMCM" (MMCM classes A-D)
+	parameter         MMCM_BW    = "LOW",  // PRIM = "MMCM": the DRP table's BANDWIDTH (= the MMCM's)
 	parameter integer CLK_MHZ    = 125,
 	parameter integer LOCK_MS    = 10,
 	parameter integer LOSS_US    = 1000,
@@ -45,6 +53,9 @@ module tx_clock_ctrl #(
 	output reg         drp_error
 );
 	`include "tx_pll_drp.vh"
+	`include "mmcm_drp.vh"
+	localparam IS_MMCM = PRIM == "MMCM";
+	localparam integer STEPS = IS_MMCM ? MMCM_DRP_STEPS : TX_PLL_DRP_STEPS;
 
 	reg [1:0] ls = 2'b00;
 	always @(posedge clk) begin
@@ -55,7 +66,14 @@ module tx_clock_ctrl #(
 	// class of a frequency in kHz: {valid, class}
 	function [2:0] class_of;
 		input [31:0] k;
-		begin
+		if (IS_MMCM) begin
+			if      (k > 240000)                 class_of = 3'b000;
+			else if (k >= 120000)                class_of = 3'b100;
+			else if (k >= 60000)                 class_of = 3'b101;
+			else if (k >= 30000)                 class_of = 3'b110;
+			else if (k >= 15000)                 class_of = 3'b111;
+			else                                 class_of = 3'b000;
+		end else begin
 			if      (k > 250000)                 class_of = 3'b000;
 			else if (k >= 160000)                class_of = 3'b100;
 			else if (k >= 80000)                 class_of = 3'b101;
@@ -76,13 +94,16 @@ module tx_clock_ctrl #(
 		mcnt <= (mcnt == MS - 1) ? 18'd0 : mcnt + 18'd1;
 	end
 
-	// ---- DRP read-modify-write engine (mmcm_drp.v's sequence, PLL table)
+	// ---- DRP read-modify-write engine (mmcm_drp.v's sequence, PLL or MMCM table)
 	reg        drp_start = 1'b0, drp_busy = 1'b0, drp_done = 1'b0, drp_rst = 1'b0;
 	reg [1:0]  drp_cls = INIT_CLASS;
 	reg [2:0]  dst;
 	reg [3:0]  step;
 	reg [7:0]  dt;
-	wire [38:0] e = tx_pll_drp_rom({drp_cls, step});
+	wire [5:0]  ri = {drp_cls, step};
+	wire [38:0] e = !IS_MMCM          ? tx_pll_drp_rom(ri) :
+	                MMCM_BW == "LOW"  ? mmcm_drp_rom_low(ri) :
+	                MMCM_BW == "HIGH" ? mmcm_drp_rom_high(ri) : mmcm_drp_rom_optimized(ri);
 	localparam D_IDLE = 0, D_RST = 1, D_RD = 2, D_RDW = 3, D_WR = 4, D_WRW = 5, D_REL = 6;
 	always @(posedge clk) begin
 		den  <= 1'b0;
@@ -116,7 +137,7 @@ module tx_clock_ctrl #(
 		D_WRW: begin
 			dt <= dt + 8'd1;
 			if (drdy) begin
-				if (step == TX_PLL_DRP_STEPS - 1)
+				if (step == STEPS - 1)
 					dst <= D_REL;
 				else begin
 					step <= step + 4'd1;

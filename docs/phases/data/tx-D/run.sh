@@ -12,7 +12,7 @@ mkdir -p "$O"
 cd "$O"
 yosys -q -l synth.log -p "read_verilog -sv $T/tbio_top.v $W/rtl/hdmi/xil/xil_oserdes10.v; \
 	chparam -set USE_PLL $1 -set X1_BUFG ${X1_BUFG:-0} tbio_top; synth_xilinx -flatten -abc9 -arch xc7 -top tbio_top; stat; write_json top.json" || exit 1
-nextpnr-xilinx --chipdb $W/build/chipdb/chipdb-xc7z020clg400-1.bin --xdc $T/tbio.xdc --json top.json \
+nextpnr-xilinx --chipdb ${DB:-$W/build/chipdb/chipdb-xc7z020clg400-1.bin} --xdc $T/tbio.xdc --json top.json \
 	--fasm top.fasm --freq 100 --seed 1 > pnr.log 2>&1
 echo "nextpnr exit $?"
 tail -5 pnr.log

@@ -22,6 +22,7 @@ module OSERDESE2 #(
 	always @(CLK) begin
 		if (RST) begin
 			OQ <= 1'b0;
+			sr <= 10'd0;     // the reset clears the shifter too (no stale bits after release)
 		end else begin
 			#1;
 			if (edge_n == 2) begin

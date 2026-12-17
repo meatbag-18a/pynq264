@@ -81,6 +81,12 @@ BENCHES = {
     "tx_clock_ctrl": ("tx_clock_ctrl_tb", rtl("tx_clock_ctrl.v") + [HERE / "tb/tx_clock_ctrl_tb.v"],
                       "test_tx_clock_ctrl", {}),
     "tx_cdc": ("tx_cdc", rtl("tx_cdc.v"), "test_tx_cdc", {}),
+    "tx_clock_ctrl_mmcm": ("tx_clock_ctrl_tb", rtl("tx_clock_ctrl.v") + [HERE / "tb/tx_clock_ctrl_tb.v"],
+                           "test_tx_clock_ctrl_mmcm", {"PRIM": '"MMCM"', "INIT_CLASS": 0, "MMCM_BW": '"LOW"'}),
+    "tx_bufio": ("tx_bufio_tb", rtl("tx_bufio_clk.v", "reset_sync.v", "tx_cdc.v", "hdmi_tx_phy.v",
+                                    "xil/xil_bufio.v", "xil/xil_bufr.v", "xil/xil_oserdes10.v",
+                                    "xil/xil_tmds_obuf.v") + [HERE / "tb/tx_bufio_tb.v"] + MODELS,
+                 "test_tx_bufio", {}),
 }
 
 

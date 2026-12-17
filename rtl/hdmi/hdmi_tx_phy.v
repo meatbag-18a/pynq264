@@ -3,7 +3,8 @@
 // 0000011111 (one pixel clock period per symbol).
 //
 // OREG = 1 (default) adds one clk_x1 register stage in front of the
-// serialisers (the 30 data bits and rst; one clk_x1 of fixed latency). The
+// serialisers (the 30 data bits and rst; one clk_x1 of fixed latency). The rst
+// stage asserts asynchronously and releases on clk_x1 (tx-D). The
 // hop into the OSERDESE2 D and RST pins is not timed by nextpnr (its chipdb
 // has no OSERDESE2 arcs: docs/phases/data/tx-C.md), so it is kept short by
 // placement instead: these flip-flops drive only the OSERDESes, and the P&R
@@ -33,8 +34,15 @@ module hdmi_tx_phy #(
 			oreg_q0  <= q0;
 			oreg_q1  <= q1;
 			oreg_q2  <= q2;
-			oreg_rst <= rst;
 		end
+		// rst asserts asynchronously (the OSERDES reset must not wait for clk_x1: with TX_BUFIO the
+		// BUFR stops clk_x1 during an MMCM restart while the BUFIO's CLK may still toggle) and is
+		// released synchronously, one clk_x1 after rst
+		always @(posedge clk_x1 or posedge rst)
+			if (rst)
+				oreg_rst <= 1'b1;
+			else
+				oreg_rst <= 1'b0;
 	end else begin : direct
 		always @* begin
 			oreg_q0  = q0;
