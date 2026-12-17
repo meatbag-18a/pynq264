@@ -125,6 +125,10 @@ The rule kills a router if:
 - overuse is not below 500 by iteration 40;
 - it reaches iteration 150.
 
+Rule `slow` (for slow congestion growth, 0.25-0.35, which converges late: cp31 SC
+routed at iteration 97) allows 16 rising iterations, overuse below 500 by
+iteration 80, and stops at iteration 250.
+
 Every variant writes `--router2-heatmap` CSVs. A variant that routes
 writes `routed.json` and `top.fasm`.
 

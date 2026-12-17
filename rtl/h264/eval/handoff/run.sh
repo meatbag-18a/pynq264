@@ -93,10 +93,13 @@ run_np() {
 				if [[ $rule == stop[0-9]* ]]; then
 					r=$(echo "$vals" | awk -v n="${rule#stop}" '$1>=n{print "stop: iteration " n " reached (heatmaps written)"; exit}')
 				else
-					r=$(echo "$vals" | awk '{it=$1; ov=$2; if (NR>1 && ov>prev) up++; else up=0; prev=ov; if (ov<min||NR==1) min=ov}
-					END {if (it>=40 && min>=500) print "stop: iteration " it ", minimum overuse " min " (not < 500)";
-					     else if (up>=8) print "stop: overuse rising " up " iterations in a row, at iteration " it " (" ov ")";
-					     else if (it>=150) print "stop: iteration cap 150 (overuse " ov ")"}')
+					# rule "slow" (cp37): for slow present-cost growth (0.25-0.35), which converges late
+					# (cp31 SC: 97 iterations): 16 rising iterations, min < 500 by 80, cap 250
+					local nup=8 nmin=40 ncap=150; [[ $rule == slow ]] && { nup=16; nmin=80; ncap=250; }
+					r=$(echo "$vals" | awk -v nup=$nup -v nmin=$nmin -v ncap=$ncap '{it=$1; ov=$2; if (NR>1 && ov>prev) up++; else up=0; prev=ov; if (ov<min||NR==1) min=ov}
+					END {if (it>=nmin && min>=500) print "stop: iteration " it ", minimum overuse " min " (not < 500)";
+					     else if (up>=nup) print "stop: overuse rising " up " iterations in a row, at iteration " it " (" ov ")";
+					     else if (it>=ncap) print "stop: iteration cap " ncap " (overuse " ov ")"}')
 				fi
 				[[ -n $r ]] && { log "$(basename "$O"): $r"; kill "$p"; }
 			fi

@@ -2595,6 +2595,21 @@ Agent report `docs/phases/data/cp32-core-timing.md` (0530f05). Netlist `build/ar
   tiles; the limits are 100-tile hops). **`-o timing-opt=4,30` crashes** in round 0: `Assertion failure: index <
   length (common/kernel/relptr.h:56)` (fork 4ed0f189; `build/whatif/P7m/opt4/pnr.log`).
 
+### cp36: neither flow routed; cp37 re-routes (host, collected 2026-12-16 ~23:05)
+cp36 (cp35 + CAVLC option A, plan D93j, fork 71f9a5cf, seed 1, two flows), `build/results-cp36/`:
+
+| job | result |
+|---|---|
+| Pon (clock-tree=on, bram-place=on) | HeAP died at iteration 23: CARRY4 `replace_alu$213901…carry4` found no legal site (exit 125, 66 min); Eon skipped |
+| Pof (both off) | placed: clk_core 80.55, clk_px 204.79, clk_sys 141.32, aclk 102.89 after placement; LUT positions 67.9 % |
+| Eof (0.5 + box budget) | 86,000 → **403 at iteration 37**, then up to 1,390 at 68 (stopped: rising 8 in a row) |
+
+Eof's overuse sits in the motion-estimation area (X 65-100, Y 64-100: u_win / u_me / u_psad / u_p, u_x's edge),
+DOUBLE/SINGLE wires and LUT inputs, the spot cp26 EB stalled in. **cp37** (`make_cp37.sh`, `build/handoff/cp37.tgz`
+sha256 2ab212be…): the same netlist/binary/chipdb, Pof shipped, routed with slower growth (R35: 0.35, R25: 0.25;
+cp31 SC routed at 0.35 in 97 iterations) under a new stop rule `slow` in run.sh (16 rising, < 500 by 80, cap 250);
+back-up P68 → E68 (lut-density 0.68, as cp31 E8). The Pon carry failure and the clock-tree model are left for later.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

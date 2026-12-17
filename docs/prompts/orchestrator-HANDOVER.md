@@ -42,8 +42,13 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   `github.com/meatbag-18a/nextpnr-xilinx-meta` (made by the user), branch `zynq7-bufr` pushed (da0d3e60). Pin
   `cp35-nextpnr` once cp35 routes (push the fork branch first, with the user's OK). vendor/nextpnr.md.
 
+- **cp36 did not route; cp37 built** (23:15): Pon died in HeAP (CARRY4 with no legal site), Eof reached 403 overused
+  wires at iteration 37, then diverged (07-results "cp36"). **cp37** (`make_cp37.sh`, sha256 2ab212be…) routes cp36's
+  Pof with growth 0.35 / 0.25 (new run.sh stop rule `slow`) plus a back-up P68 → E68 (lut-density 0.68). Waiting for
+  `results-cp37.tgz`; item 1 below then applies to its routed job (clock-tree off flow only).
+
 ### 0.2 Next, in order
-1. **cp35 results:** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
+1. **cp37 results (was: cp35):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
    `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,
    clk_core target 71.43 (tx-D changed that). Then a board package (make_bt.sh) and the **TV soak with the lite
    counters**: `jtag_sw/hdmi_status.py --diag --watch 2 --json` while mode A runs.
