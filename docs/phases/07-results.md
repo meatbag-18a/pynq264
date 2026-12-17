@@ -2677,6 +2677,28 @@ cells, and the strict legaliser had no fallback for them. Pof (seed 1, cp36's ne
 box budget + `--tmg-ripup` (rule slow); PA (seed 1), PB (`-r`), PC (`-r`, lut-density 0.70); clocks timed as cp38. Built 08:03: `cp40.tgz` sha256 bc88df31…, host
 binary 5ad98e5e… (region matching on cp39_dsp with it: the same labels and audit as with cp35's binary).
 
+### cp40: EB routed, release v0.2; PA/PC died again (host, collected 2026-12-17 ~10:33)
+cp40 (`build/results-cp40/`; netlist cp39_dsp = rtl/h264 9b265f7, fork f631bdb2, every route 0.25 + box budget +
+`--tmg-ripup`):
+
+| job | result |
+|---|---|
+| PA (seed 1) | HeAP died (iteration ~23, 39 min): CARRY4 of `enc.core.s1f_wp` (`replace_alu$213387`), 99.8M attempts |
+| **PB → EB** (random seed 10096123950424812514) | placed clk_core 88.7, clk_px 199.1, clk_sys 165.5, aclk 103.9; **routed at iteration 53** (21 min): clk_core **77.18**, clk_sys **139.08**, clk_px 172.86, b.tx1 302.11, tclk_buf 611.62, aclk 96.63 |
+| PC (`-r`, density 0.70) | HeAP died the same way (`replace_alu$215678`) |
+
+**Why PA/PC still died:** f631bdb2's fallback ran (at the new 100M-attempt timeout) but its nearest-free-fit search
+found nothing: a carry cluster needs whole slices' bels free, and with the LUT-density limit nearly every slice
+holds a cell, so no empty run existed anywhere. Fix: fork **82ff38f7** (`cp40-nextpnr`): the cluster takes the
+nearest run where it fits by moving the single, weak cells there (of any region) and queuing them again (as
+`evict_for` does for a flip-flop); host binary build/nextpnr-cp40/obj (052bf4a9…; f631bdb2's kept as
+`build/nextpnr-cp40/nextpnr-himbaechel.f631bdb2`).
+
+**EB → release v0.2** (`releases/v0.2/`, tag `v0.2`): bitstream `build/bit/results-cp40-EB/mode_a_top.bit`
+(bc18aa3d…; PLL ×8, / 14 = 71.43 clk_core, / 5 = 200 MHz in the FASM), placement xz, board package **bt41**
+(c85027e4…, pump 5a291411). EB vs cp38 C25t: clk_core 77.18 vs 77.38, clk_sys 139.08 vs 141.20, b.tx1 302 vs 246;
+EB carries the retimed netlist (the old routed limit gone), C25t cp36's.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

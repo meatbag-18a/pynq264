@@ -764,4 +764,7 @@ cell type 'BUFR_BUFR'"); artix7/virtex7 have it (byte-identical, sha256 26780572
   nearest free fit (`place_outside_region`, as a region's cell does) instead of ending the run with "Unable to find
   legal placement" (cp33 P1/P2, cp36 Pon, cp39 PR/PRr). Runs only where that error was: a design that legalises is
   unchanged; reported as a warning "Cluster ... (no region) placed at the nearest free fit". Worktree
-  `build/nextpnr-cp40/src`, host binary `build/nextpnr-cp40/build_host.sh` → `build/nextpnr-cp40/obj/`, for cp40.
+  `build/nextpnr-cp40/src`, host binary `build/nextpnr-cp40/build_host.sh` → `build/nextpnr-cp40/obj/`, for cp40. 82ff38f7
+  (2026-12-17, cp40 PA/PC: the free-fit search found nothing): an unregioned cluster with no free fit anywhere moves
+  the single, weak cells off the nearest run where it fits (any region; queued again; at most 8 times per cluster;
+  other clusters never moved), warning "... by moving N single cells away". cp40 (v0.2) ran f631bdb2; cp41 82ff38f7.
