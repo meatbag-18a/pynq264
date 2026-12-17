@@ -18,11 +18,14 @@ transfers the next rising edge will make. The in-RTL checkers
 Test slmap: the composed suffixLength maps (stage Q) end to end: every
 start suffixLength 0..6 of a token times every magnitude class of its 1..4
 levels (classes split at the thresholds 3 << (s - 1)), ~11k blocks.
+Test ltedge: levelCodes at limit(sl) - 1 and limit(sl) on every lane and
+suffixLength (W's levelCode class, U's compare), ~3k blocks.
 
 Broken-variant self-test (must FAIL): build with the DUT parameter BUG=1
 (suffixLength escalation capped at 3), BUG=2 (a stalled coeff_token
 word is overwritten by the next token), ... BUG=6 (lane 3 gets lane 2's
-suffixLength), BUG=7 (a split token loses its last piece), e.g. with
+suffixLength), BUG=7 (a split token loses its last piece), BUG=8
+(levelCode limit 30 taken as 32), e.g. with
 sim/h264/run_variant.py cavlc BUG=1. CAVLC_BLOCKS sets the block count.
 """
 import itertools
@@ -388,5 +391,52 @@ async def slmap(dut):
     got, _, _ = await run(dut, blocks, 0.9, 0.7, rng)
     bad = compare(blocks, got)
     print(f"cavlc slmap: {len(blocks)} blocks, {bad} mismatches")
+    assert bad == 0
+    check_errors(dut)
+
+
+@cocotb.test()
+async def ltedge(dut):
+    """levelCode on both sides of every limit (stage W's class, U's compare):
+    limit(sl) - 1 and limit(sl) for sl 1..6 on every lane, 13/14 and 29/30
+    at sl 0, with and without the first level's -2 (T1 < 3)."""
+    await setup(dut)
+    rng = random.Random(13)
+    blocks, seen = [], set()
+    for _ in range(3000):
+        t1 = rng.choice((0, 1, 2, 3))
+        nl = rng.randint(1, 16 - t1)
+        sl = 1 if t1 + nl > 10 and t1 < 3 else 0
+        mags = []
+        for i in range(nl):
+            adj = 2 if i == 0 and t1 < 3 else 0
+            if rng.random() < 0.6:                  # a levelCode at a limit's edge
+                lim = rng.choice((14, 30)) if sl == 0 else 15 << sl
+                lc = lim - rng.randint(0, 1)
+                neg = lc & 1                        # lc = 2|level| - 2 + neg - adj
+                a = (lc + 2 + adj - neg) // 2
+                seen.add((sl, i % 4, lc, adj))
+                mags.append(-a if neg else a)
+            else:                                   # a level that keeps sl
+                a = rng.randint(2, max(2, 3 << (sl - 1)) if sl else 2)
+                mags.append(rng.choice((1, -1)) * a)
+            if sl == 0:
+                sl = 1
+            if abs(mags[-1]) > (3 << (sl - 1)) and sl < 6:
+                sl += 1
+        seq = [rng.choice((1, -1)) for _ in range(t1)] + mags     # highest frequency first
+        lv = [0] * 16
+        for p, c in zip(sorted(rng.sample(range(16), len(seq)), reverse=True), seq):
+            lv[p] = c
+        nc = rng.choice(NC_CHOICES)
+        if codable(lv, nc):
+            blocks.append((0, nc, lv, beats(0, lv, rng)))
+    want = {(0, 0, lc, adj) for lc in (13, 14, 29, 30) for adj in (0, 2)}
+    want |= {(s, ln, (15 << s) - d, 0) for s in range(1, 7) for ln in range(4) for d in (0, 1)}
+    want |= {(1, 0, 29 + d, 2) for d in (0, 1)}
+    assert want <= seen, f"limit edges not covered: {sorted(want - seen)}"
+    got, _, _ = await run(dut, blocks, 0.9, 0.7, rng)
+    bad = compare(blocks, got)
+    print(f"cavlc ltedge: {len(blocks)} blocks, {bad} mismatches")
     assert bad == 0
     check_errors(dut)

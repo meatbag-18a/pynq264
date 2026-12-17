@@ -35,7 +35,7 @@
 //      LV (up to four levels; the first with coeff_token, the last with
 //      the run piece) or CT (a block without levels: coeff_token + run
 //      piece); the next token's lane one-hots are one LUT from registers
-//   T -> W (|level|, levelCode, threshold flags, 4 lanes) -> Q (the
+//   T -> W (levelCode, magnitude flags, levelCode class, 4 lanes) -> Q (the
 //      suffixLength maps of the four levels composed: the suffixLength
 //      after 1, 2, 3, 4 levels as a table over the start value 1..6) ->
 //      U (start = first ? init : the loop register; every lane's
@@ -67,7 +67,10 @@ module h264_cavlc #(
     //     is dropped,
     // 6 = the fourth level of a token gets the third level's suffixLength
     //     (map composition one short),
-    // 7 = a token whose pieces go out alone loses its last piece
+    // 7 = a token whose pieces go out alone loses its last piece,
+    // 8 = the levelCode threshold 30 is taken as 32 (W's class: lc 30, 31
+    //     coded as if below the limit of suffixLength 1, or as the
+    //     19-bit escape at suffixLength 0)
     parameter BUG = 0
 ) (
     input             clk,
@@ -455,47 +458,86 @@ module h264_cavlc #(
     end
 
     // =====================================================================
-    // W: |level|, levelCode, comparison flags (4 lanes)
+    // W: levelCode, magnitude flags (4 lanes)
     // =====================================================================
+    // One short carry chain per lane: with x = v ^ {16{sign}} (|v| - 1 for
+    // v < 0, v for v > 0), levelCode = 2|v| - 2 + sign - adj (adj = 2 on
+    // lane 0 of a block's first token when T1 < 3) is {x - n, sign},
+    // n = !sign + adj/2. Only its bits 11:0 reach V (lvl_code), so the
+    // chain is 11 bits (x - n as ~n - ~x: the CARRY4 DI operand is then
+    // constant above bit 1, no LUT per bit) and its carry out (x[10:0] >= n)
+    // gives "levelCode bits 16:12 not all zero" = x[15:12] != 0 or (x[11]
+    // and no borrow), all the class below needs of them.
+    // gt (|level| > 3 << (k-1), for Q's maps): on lanes 1..3 (n = !sign)
+    // the chain gives |v| - 1, and |v| > t <=> |v| - 1 >= t, a reduction
+    // that shares the class's; on lane 0 (adj) it comes from x directly:
+    // |v| > t <=> sign ? x >= t : x > t. The levelCode's 8 limit flags
+    // (< 14, < 30, < 15 << s for s = 1..6) form a thermometer (15 << 1 is
+    // 30): w_m counts the thresholds 14, 30, 60, .. 960 that lc reaches,
+    // so lc < limit(sl) <=> w_m <= sl for every sl = 0..6 (limit(0) = 14),
+    // and the 19-bit escape (sl 0, lc < 30) is w_m <= 1. Each threshold
+    // is a reduction (lc >> s >= 15: a bit above s + 3 set, or bits
+    // s + 3..s all ones), no carry chain. Verified exhaustively (all
+    // 16-bit levels, both adj values) against the 17-bit levelCode and the
+    // comparisons they replace.
     reg         w_valid;
     reg  [1:0]  w_typ;
     reg  [8:0]  w_code;
     reg  [4:0]  w_len;
-    reg  [16:0] w_lc [0:3];
+    reg  [11:0] w_lc [0:3];         // levelCode bits 11:0
     reg  [5:1]  w_gt [0:3];         // |level| > 3 << (k-1), k = 1..5
-    reg  [7:0]  w_lt [0:3];         // levelCode < 14, < 30, < 15 << s (s = 1..6)
+    reg  [2:0]  w_m [0:3];          // thresholds 14, 30, 60, .. 960 reached by the levelCode
     reg  [3:1]  w_h;
     reg         w_first, w_slinit, w_last, w_run;
     wire        q_rdy;
     assign      w_rdy = !w_valid || q_rdy;
 
-    function [7:0] lt_flags;
+    function [2:0] lc_cls;
         input [16:0] lc;
+        reg [6:0] th;
         integer s;
         begin
-            lt_flags[0] = lc < 17'd14;
-            lt_flags[1] = lc < 17'd30;
-            for (s = 1; s <= 6; s = s + 1)
-                lt_flags[s + 1] = lc < (17'd15 << s);
+            th[0] = (|lc[16:4]) || (&lc[3:1]);                      // >= 14
+            for (s = 1; s <= 6; s = s + 1)                          // >= 15 << s
+                th[s] = (|(lc >> (s + 4))) || (((lc >> s) & 17'd15) == 17'd15);
+            if (BUG == 8)                                           // >= 32 for >= 30
+                th[1] = |lc[16:5];
+            lc_cls[2] = th[3];
+            lc_cls[1] = (th[1] & ~th[3]) | th[5];
+            lc_cls[0] = (th[0] & ~th[1]) | (th[2] & ~th[3]) | (th[4] & ~th[5]) | th[6];
         end
     endfunction
-    function [5:1] gt_flags;
-        input [15:0] m;
+    function [5:1] gt_am1;          // |v| > 3 << (k-1) from a = |v| - 1
+        input [15:0] a;
         integer k;
         begin
             for (k = 1; k <= 5; k = k + 1)
-                gt_flags[k] = m > (16'd3 << (k - 1));
+                gt_am1[k] = (|(a >> (k + 1))) || (((a >> (k - 1)) & 16'd3) == 16'd3);
+        end
+    endfunction
+    function [5:1] gt_flags;
+        input [15:0] x;
+        input        sgn;
+        integer k;
+        begin
+            for (k = 1; k <= 5; k = k + 1)
+                gt_flags[k] = (|(x >> (k + 1)))
+                              || ((((x >> (k - 1)) & 16'd3) == 16'd3) && (sgn || (|(x & ~(16'hFFFF << (k - 1))))));
         end
     endfunction
 
-    reg  [15:0] wm [0:3];
-    reg  [16:0] wlc [0:3];
+    reg  [15:0] wx [0:3];
+    reg  [1:0]  wn [0:3];
+    reg  [11:0] wd [0:3];           // {x[10:0] >= n, (x - n)[10:0]}
+    reg  [16:0] wlc [0:3];          // levelCode; bits 16:12 = "any of them set" (for the class)
     integer     wk;
     always @* begin
         for (wk = 0; wk < 4; wk = wk + 1) begin
-            wm[wk] = t_v[wk][15] ? -t_v[wk] : t_v[wk];
-            wlc[wk] = {wm[wk], 1'b0} - 17'd2 + {16'd0, t_v[wk][15]}
-                      - ((wk == 0 && t_first && t_t1lt3) ? 17'd2 : 17'd0);
+            wx[wk] = t_v[wk] ^ {16{t_v[wk][15]}};
+            // n = !sign + adj/2, 0..2
+            wn[wk] = (wk == 0 && t_first && t_t1lt3) ? {!t_v[wk][15], t_v[wk][15]} : {1'b0, !t_v[wk][15]};
+            wd[wk] = {1'b1, 9'h1FF, ~wn[wk]} - {1'b0, t_v[wk][10:0] ^ {11{!t_v[wk][15]}}};
+            wlc[wk] = {{5{(|wx[wk][15:12]) || (wx[wk][11] && wd[wk][11])}}, wd[wk][10:0], t_v[wk][15]};
         end
     end
 
@@ -508,9 +550,9 @@ module h264_cavlc #(
             w_code   <= t_code;
             w_len    <= t_len;
             for (wk = 0; wk < 4; wk = wk + 1) begin
-                w_lc[wk] <= wlc[wk];
-                w_gt[wk] <= gt_flags(wm[wk]);
-                w_lt[wk] <= lt_flags(wlc[wk]);
+                w_lc[wk] <= wlc[wk][11:0];
+                w_gt[wk] <= (wk == 0) ? gt_flags(wx[wk], t_v[wk][15]) : gt_am1(wlc[wk][16:1]);
+                w_m[wk]  <= lc_cls(wlc[wk]);
             end
             w_h      <= t_h;
             w_first  <= t_first;
@@ -547,8 +589,8 @@ module h264_cavlc #(
     reg  [1:0]  q_typ;
     reg  [8:0]  q_code;
     reg  [4:0]  q_len;
-    reg  [16:0] q_lc [0:3];
-    reg  [7:0]  q_lt [0:3];
+    reg  [11:0] q_lc [0:3];
+    reg  [2:0]  q_m [0:3];
     reg  [17:0] q_sl [1:4];         // [k]: 6 entries of 3 bits, start s = 1 in bits 2:0
     reg  [3:1]  q_h;
     reg         q_first, q_slinit, q_last, q_run;
@@ -581,7 +623,7 @@ module h264_cavlc #(
             q_len    <= w_len;
             for (qk = 0; qk < 4; qk = qk + 1) begin
                 q_lc[qk] <= w_lc[qk];
-                q_lt[qk] <= w_lt[qk];
+                q_m[qk]  <= w_m[qk];
                 q_sl[qk + 1] <= smap[qk + 1];
             end
             q_h      <= w_h;
@@ -599,7 +641,7 @@ module h264_cavlc #(
     reg  [1:0]  u_typ;
     reg  [8:0]  u_code;
     reg  [4:0]  u_len;
-    reg  [16:0] u_lc [0:3];
+    reg  [11:0] u_lc [0:3];
     reg  [2:0]  u_sl [0:3];
     reg  [3:0]  u_lt;               // normal code (prefix < 15)
     reg         u_e19;              // lane 0, suffixLength 0: 19-bit escape
@@ -624,13 +666,6 @@ module h264_cavlc #(
             endcase
         end
     endfunction
-    function bsel;                  // bit i of 8
-        input [7:0] f;
-        input [2:0] i;
-        begin
-            bsel = f[i];
-        end
-    endfunction
     wire [2:0]  usl1 = tsel(q_sl[1], uix);
     wire [2:0]  usl2 = tsel(q_sl[2], uix);
     wire [2:0]  usl3 = tsel(q_sl[3], uix);
@@ -652,11 +687,12 @@ module h264_cavlc #(
             u_sl[1] <= usl1;
             u_sl[2] <= usl2;
             u_sl[3] <= usl3;
-            u_lt[0] <= (ust == 3'd0) ? q_lt[0][0] : bsel(q_lt[0], ust + 3'd1);
-            u_lt[1] <= bsel(q_lt[1], usl1 + 3'd1);         // >= 1 past lane 0
-            u_lt[2] <= bsel(q_lt[2], usl2 + 3'd1);
-            u_lt[3] <= bsel(q_lt[3], usl3 + 3'd1);
-            u_e19   <= (ust == 3'd0) && q_lt[0][1];
+            // lc < limit(sl) <=> class <= sl (W)
+            u_lt[0] <= (q_m[0] <= ust);
+            u_lt[1] <= (q_m[1] <= usl1);
+            u_lt[2] <= (q_m[2] <= usl2);
+            u_lt[3] <= (q_m[3] <= usl3);
+            u_e19   <= (ust == 3'd0) && (q_m[0] <= 3'd1);
             u_h     <= q_h;
             u_last  <= q_last;
             u_first <= q_first;
@@ -669,21 +705,28 @@ module h264_cavlc #(
     // =====================================================================
     // V: level_prefix + level_suffix words {len[4:0], code[12:0]}
     // =====================================================================
+    // Only levelCode bits 11:0 reach the word: the prefix is lc >> sl < 15
+    // when lt (4 bits), the suffix of a plain code is lc's low sl <= 6
+    // bits, the escape suffix is (lc - limit) mod 4096, and the 19-bit
+    // escape's 4 bits lc - 14 equal (lc - 30) mod 16, the escape
+    // difference at suffixLength 0. Exhaustively equal (every 17-bit lc,
+    // sl 0..6, the lt/e19 the design gives) to the 17-bit form it replaces.
     function [17:0] lvl_code;
-        input [16:0] lc;
-        input [2:0]  sl;
+        input [11:0] lc;
+        input [2:0]  sl;            // 0..6
         input        lt;            // lc < limit: plain prefix/suffix
         input        e19;           // sl == 0, 14 <= lc < 30
-        reg [16:0] e, p;
+        reg [11:0] e;
+        reg [3:0]  p;
         begin
             p = lc >> sl;
-            e = lc - ((sl == 3'd0) ? 17'd30 : (17'd15 << sl));
+            e = lc - ((sl == 3'd0) ? 12'd30 : (12'd15 << sl));
             if (lt)
-                lvl_code = {p[4:0] + 5'd1 + {2'd0, sl}, (13'd1 << sl) | (lc[12:0] & ~(13'h1FFF << sl))};
+                lvl_code = {{1'b0, p} + 5'd1 + {2'd0, sl}, 6'd0, (7'd1 << sl) | (lc[6:0] & ~(7'h7F << sl))};
             else if (e19)
-                lvl_code = {5'd19, 9'd1, lc[3:0] - 4'd14};
+                lvl_code = {5'd19, 9'd1, e[3:0]};
             else
-                lvl_code = {5'd28, 1'b1, e[11:0]};
+                lvl_code = {5'd28, 1'b1, e};
         end
     endfunction
 
@@ -746,15 +789,27 @@ module h264_cavlc #(
     always @(posedge clk)
         if (!rst && t_valid && w_rdy && t_typ == TK_LV)
             for (sk_ = 0; sk_ < 4; sk_ = sk_ + 1)
-                if ((sk_ == 0 || t_h[sk_]) && wm[sk_] > 16'd2063) begin
+                if ((sk_ == 0 || t_h[sk_]) && (t_v[sk_][15] ? -t_v[sk_] : t_v[sk_]) > 16'd2063) begin
                     $display("%0t: h264_cavlc: ERROR: |level| > 2063", $time);
                     n_lvl_err = n_lvl_err + 1;
                 end
+    // the full 17-bit levelCode (W keeps bits 11:0), through W, Q, U
+    reg [16:0] w_lcs [0:3], q_lcs [0:3], u_lcs [0:3];
+    always @(posedge clk)
+        for (sk_ = 0; sk_ < 4; sk_ = sk_ + 1) begin
+            if (w_rdy)
+                w_lcs[sk_] <= {(t_v[sk_][15] ? -t_v[sk_] : t_v[sk_]), 1'b0} - 17'd2 + {16'd0, t_v[sk_][15]}
+                              - ((sk_ == 0 && t_first && t_t1lt3) ? 17'd2 : 17'd0);
+            if (q_rdy)
+                q_lcs[sk_] <= w_lcs[sk_];
+            if (u_rdy)
+                u_lcs[sk_] <= q_lcs[sk_];
+        end
     always @(posedge clk)
         if (!rst && u_valid && v_rdy && u_typ == TK_LV)
             for (sk_ = 0; sk_ < 4; sk_ = sk_ + 1)
                 if ((sk_ == 0 || u_h[sk_])
-                    && u_lc[sk_] >= ((u_sl[sk_] == 3'd0) ? 17'd30 : (17'd15 << u_sl[sk_])) + 17'd4096) begin
+                    && u_lcs[sk_] >= ((u_sl[sk_] == 3'd0) ? 17'd30 : (17'd15 << u_sl[sk_])) + 17'd4096) begin
                     $display("%0t: h264_cavlc: ERROR: level outside the Baseline escape range", $time);
                     n_lvl_err = n_lvl_err + 1;
                 end
