@@ -753,3 +753,9 @@ cell type 'BUFR_BUFR'"); artix7/virtex7 have it (byte-identical, sha256 26780572
 - Also pending adoption: branch `oserdes-timing` (d08caa7e on 4ed0f189: OSERDESE2/ISERDESE2 timing from DS187,
   docs/phases/data/tx-C-timing.md), in a clone in agent C's worktree. To pin both: one branch on 4ed0f189 with
   both, a host binary build, then the main repo's submodule pointer.
+- **Combined branch `cp35-nextpnr`** (2026-12-16, user: "combine it all into one branch"): e5359ebc = merge of
+  `oserdes-timing` (d08caa7e SERDES timing, 903690ef PS7 timing from X-Ray PSS2.sdf; agent C,
+  docs/phases/data/tx-C-timing.md, ps7-timing.md on its worktree branch) into `zynq7-bufr` (4701144c, 2d54c9b5), all on
+  4ed0f189. Clean merge, author meatbag-18a, not pushed. Host binary: `build/nextpnr-cp35/build_host.sh` →
+  `build/nextpnr-cp35/obj/nextpnr-himbaechel` (worktree `build/nextpnr-cp35/src`); with
+  `chipdb-xc7z020clg400-1-dspsdf-bufr.bin`, for cp35. The main repo still pins 4ed0f189 until cp35 routes.
