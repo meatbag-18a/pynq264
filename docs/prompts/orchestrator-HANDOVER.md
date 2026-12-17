@@ -22,7 +22,11 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   464 MHz (DS187 -1). Merged into master: agent B's TX clean-up clock (48ac034), C's OREG stage (d3389ba),
   hdmi_diag LITE (DIAG = 2, 963d8f6), and tx-D (84f494b): **HDMI OUT on bank-35's MMCM → BUFIO + BUFR / 5**,
   msys on the bank-35 PLL, **clk_core 71.43 MHz**.
-- **cp35 is the package to run next** (user has not started it): `build/handoff/cp35.tgz` sha256 54905699…,
+- **cp36 supersedes cp35** (21:30): `build/handoff/cp36.tgz` sha256 5b46e1ca…, `make_cp36.sh` = cp35 + CAVLC option A
+  (master c3e81c7 merged `cavlc-k4-trim`; netlist `build/areafix/cp36_dsp`, +1,217 LUT vs cp35), same toolchain, plan
+  D93j and the same two flows. The CAVLC branch's last gates (core, s3 on b01fdb5, BUG variants:
+  `build/wt_k4trim/build/chain2.sh` → `chain2.out`) were still running at merge (user: assume they pass); check them.
+- cp35 (superseded by cp36, never run): `build/handoff/cp35.tgz` sha256 54905699…,
   `make_cp35.sh`: netlist `build/areafix/cp35_dsp` (rtl/h264 4ad7a68, DIAG = 2), plan **D93j**, host binary
   `build/nextpnr-cp35/obj` = fork **71f9a5cf** (branch `cp35-nextpnr`/`clock-tree-z020`: BUFR sites, SERDES and
   PS7 timing, measured clock tree), chipdb `chipdb-xc7z020clg400-1-dspsdf-bufr.bin`. Two flows side by side,
