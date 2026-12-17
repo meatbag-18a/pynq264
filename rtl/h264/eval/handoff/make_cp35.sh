@@ -5,7 +5,10 @@
 # instead of BUFGs (DS187 -1: BUFG 464 MHz, BUFIO 600, BUFR 315); msys moved to PLLE2_ADV_X1Y2 (VCO 1000 MHz:
 # 200.0 MHz IDELAYCTRL ref, **clk_core 71.43 MHz**). Toolchain: fork branch cp35-nextpnr e5359ebc (zynq7 BUFR site +
 # OSERDES/ISERDES timing + PS7 timing), host binary build/nextpnr-cp35/obj, chipdb ...-dspsdf-bufr.bin (BUFR bels).
-# Plan D93j = D93i (S3 re-split) + the BUFR-side TX logic in clock region X1Y2. Three placements at once.
+# Plan D93j = D93i (S3 re-split) + the BUFR-side TX logic in clock region X1Y2.
+# Rebuilt 2026-12-16 ~21:10 (user): binary 71f9a5cf = cp35-nextpnr + agent C's measured clock tree for the xc7z020
+# (Y1->Y2 120 ps; enabling it also turns on bram-place). Two flows side by side, seed 1 both, to compare:
+#   Pon -> Eon: -o clock-tree=on -o bram-place=on;   Pof -> Eof: -o clock-tree=off -o bram-place=off
 # Package cp34: the TV drop-out package, second try (user, 2026-12-16). cp33 (D93g, full hdmi_diag) did not route:
 # two of three placements died on a carry chain (enc.regs.wr_ptr, enc.core.st_bits: unregioned logic), the third left
 # 233 capture cells outside its rectangle and routed badly (6,170 overused wires at iteration 11).
@@ -112,13 +115,11 @@ SP='--router2-stale-skip pop --router2-partition-box pins --router2-partition-le
 SP4='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 4'
 RD=$(python3 -I rtl/h264/eval/floorplan/plan.py --args-all D93j)   # capture regions included
 printf '%s\n' "$H0" \
-	"P1"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72"$'\t-\t-\t0' \
-	"P2"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72 -r"$'\t-\t-\t0' \
-	"P3"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72 -r"$'\t-\t-\t0' \
-	"E1"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP"$'\t-\t-\tP1\t0' \
-	"E2"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP"$'\t-\t-\tP2\t0' \
-	"E3"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP"$'\t-\t-\tP3\t0' > "$T/variants"
-GP="0 3"; PAR=3
+	"Pon"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72 -o clock-tree=on -o bram-place=on"$'\t-\t-\t0' \
+	"Pof"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72 -o clock-tree=off -o bram-place=off"$'\t-\t-\t0' \
+	"Eon"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP -o clock-tree=on"$'\t-\t-\tPon\t0' \
+	"Eof"$'\t-\trule\t'"--router2-cong-mult 0.5 --router2-bb-budget $SP -o clock-tree=off"$'\t-\t-\tPof\t0' > "$T/variants"
+GP="0 2"; PAR=2
 printf '%s\n' 'clk_px 155' 'clk_sys 130' 'clk_core 86' 'clk_rd 95' > "$T/gates"
 cat > "$T/readme.md" <<EOT
 # $TAG: mode A with HDMI OUT on BUFIO/BUFR (the TV drop-out package, third try)
@@ -131,8 +132,11 @@ SERDES and PS7 timing) and a chipdb with BUFR bels. Floorplan D93j.
 
 | job | when | what |
 |---|---|---|
-| P1, P2, P3 | at once | plan D93f placements: seed 1 and two random seeds |
-| E1, E2, E3 | as each placement ends | cp29 E5's router, 2 threads each |
+| Pon → Eon | at once with Pof | the measured clock-tree model on (\`-o clock-tree=on\`) and block-RAM re-placement on (\`-o bram-place=on\`) |
+| Pof → Eof | at once with Pon | both off (as every earlier package) |
+
+Both use seed 1, so the difference is the model. Routes use 2 threads each. Bring back \`results-$TAG.tgz\` when both
+routes have ended (or one has routed with all clocks passing, if the other drags).
 
 Any job that routes with all clocks passing is enough: \`./collect.sh\` and bring back \`results-$TAG.tgz\`
 (the others may be stopped then).
