@@ -28,9 +28,12 @@ cd "$(dirname "$0")/../../../.."
 H=rtl/h264/eval/handoff
 BIN=${1:-build/nextpnr-cp35/obj/nextpnr-himbaechel}
 N=${NETLIST:-build/areafix/cp38r_dsp}; N36=build/areafix/cp36_dsp; TAG=${TAG:-cp38}
+# NO_RETIME=1 (user, 01:40: "just build the new cp38.tgz now"; the retimed netlist was not ready): cp36's netlist as
+# inputs/top.json, no PR/ER; C25, C25t and P77 -> E77 at once. The retimed netlist then goes in a package of its own.
+RETIME=1; [[ ${NO_RETIME:-0} == 1 ]] && { RETIME=0; N=$N36; }
 PLAN=${PLAN:-D93j}   # the agent names D93k if the retimed netlist needed one
-grep -q "DIAG=2" "$N/synth.rev" && grep -q -- "-DSAD_DSP -DPACC_DSP" "$N/synth.rev" || { echo "make_cp38: $N/synth.rev lacks DIAG=2 or the CORE_DEFS" >&2; exit 1; }
-! grep -q dirty "$N/synth.rev" || { echo "make_cp38: $N was synthesised from a dirty tree" >&2; exit 1; }
+(( RETIME == 0 )) || grep -q "DIAG=2" "$N/synth.rev" && grep -q -- "-DSAD_DSP -DPACC_DSP" "$N/synth.rev" || { echo "make_cp38: $N/synth.rev lacks DIAG=2 or the CORE_DEFS" >&2; exit 1; }
+(( RETIME == 0 )) || ! grep -q dirty "$N/synth.rev" || { echo "make_cp38: $N was synthesised from a dirty tree" >&2; exit 1; }
 POF=${POF:-build/results-cp36/out/Pof/placed.json}
 [[ -f $POF ]] || { echo "make_cp38: $POF missing (tar xzf build/handoff/results-cp36.tgz -C build/results-cp36)" >&2; exit 1; }
 [[ $(sha256sum < "$N36/top.json") == $(sha256sum < build/handoff/cp36/inputs/top.json) ]] || { echo "make_cp38: $N36/top.json is not cp36's netlist" >&2; exit 1; }
@@ -48,6 +51,9 @@ printf '%s\n' "$H0" \
 	"ER"$'\t-\tslow\t'"--router2-cong-mult 0.25 --router2-bb-budget $SP -o clock-tree=off"$'\t-\t-\tPR\t0' \
 	"P77"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72 -o clock-tree=off -o bram-place=off"$'\t-\tcp36\t1' \
 	"E77"$'\t-\tslow\t'"--router2-cong-mult 0.25 --router2-bb-budget $SP -o clock-tree=off"$'\t-\t-\tP77\t1' > "$T/variants"
+if (( RETIME == 0 )); then   # drop PR/ER; P77 places inputs/top.json (= cp36's) in group 0 with the rest
+	grep -vP '^(PR|ER)\t' "$T/variants" | sed -E 's/\tcp36\t1$/\t-\t0/; s/\tP77\t1$/\tP77\t0/' > "$T/v2"; mv "$T/v2" "$T/variants"
+fi
 # clk_core timed one PLL divider faster than it runs (1000 / 13 instead of / 14)
 # clk_sys (the board's 125 MHz sysclk) timed at 133.33 MHz (user, 01:30: "aim clk_sys 133"); the msys PLL's derived
 # c200 follows (213 MHz, IDELAYCTRL reference: no logic); clk_core keeps its own 13.000 ns below
@@ -90,13 +96,30 @@ Peak RSS: placement ~1.6 GB, router ~2.2 GB each (three jobs: ~6.5 GB). Keep \`b
 Clock targets: clk_core 71.43 (timed at 76.92), clk_px 148.5, b.tx1 148.5, clk_sys 125 (timed at 133.33), FCLK0 90.91 MHz.
 Bring back \`results-$TAG.tgz\` into \`build/handoff/\` on the VM.
 EOT
+if (( RETIME == 0 )); then   # the README without the retimed netlist
+	python3 -I - "$T/readme.md" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace(', and the retimed netlist', '')
+s = re.sub(r"netlists (`[^`]*`) \(inputs/top\.json, retimed\) and\ncp36's \(inputs/cp36\.json\)\.",
+           r"netlist \1 (cp36's, unchanged; the retimed netlist follows in a package of its own).", s)
+s = re.sub(r"^\| PR → ER .*\n", "", s, flags=re.M)
+s = s.replace("cp36's netlist (`inputs/cp36.json`), placed for 76.92, routed as C25; starts when C25 or C25t has ended",
+              "a new placement with Pof's settings, placed for 76.92, then routed as C25")
+s = s.replace("C25, C25t and PR start at once (2 threads each; ER follows PR after ~40 min of placement)",
+              "All three start at once (2 threads each; E77 follows P77 after ~40 min of placement)")
+open(p, 'w').write(s)
+bad = [w for w in ('PR →', 'retimed)', 'inputs/cp36') if w in s]
+sys.exit(f"make_cp38: README still names the retimed job: {bad}" if bad else 0)
+PY
+fi
 CHIPDB=${CHIPDB:-build/chipdb/chipdb-xc7z020clg400-1-dspsdf-bufr.bin} \
 	PLACED="Pof=$POF" PLACED_NOTE="cp36 Pof (plan D93j, lut-density 0.72, clock-tree/bram-place off, seed 1) from results-cp36.tgz" \
 	PLACER_ARGS="" ROUTE_ARGS="-o carry-trim=on --timing-allow-fail" FREQ=90.91 FLOW=reload STALL_MIN=300 PARALLEL=$PAR GROUP_PARALLEL="$GP" \
 	VARIANTS_FILE="$T/variants" GATES="$T/gates" README_EXTRA="$T/readme.md" \
 	$H/make_package.sh $TAG $N/top.json "$T/clock.xdc" "$BIN"
 P=build/handoff/$TAG
-cp "$N36/top.json" $P/inputs/cp36.json   # P77's netlist
+(( RETIME == 0 )) || cp "$N36/top.json" $P/inputs/cp36.json   # P77's netlist
 echo 1 > $P/SKIP_PLACE   # no job P: every placement is a variant or shipped
 (cd $P && sha256sum inputs/* chipdb/* out/Pof/placed.json bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
 tar czf build/handoff/$TAG.tgz -C build/handoff $TAG

@@ -61,6 +61,10 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   All cp38 jobs time clk_core at 76.92 and **clk_sys at 133.33** (sysclk 7.5 ns; user 01:30; checked on a Pof reload:
   clk_px/b.tx1 unchanged, c200 213 MHz has no logic). clk_sys stays 125 on the board (user asked about 100 MHz:
   not done, it is the passthrough's control clock).
+- **01:20: cp38 built WITHOUT the retimed netlist** (user: "just build the new cp38.tgz now"; the agent was still
+  working): `NO_RETIME=1 make_cp38.sh`, `build/handoff/cp38.tgz` sha256 df16831e…: C25, C25t, P77 → E77 at once on
+  cp36's netlist, clk_core timed 76.92, clk_sys 133.33. The first build is kept as `cp38a(.tgz)`. The retimed
+  netlist (`build/areafix/cp38r_dsp`, once the agent's gates pass) goes in **cp39** (PR → ER with these clocks).
 
 ### 0.2 Next, in order
 1. **cp37 R25 / cp38 results (was: cp35):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
