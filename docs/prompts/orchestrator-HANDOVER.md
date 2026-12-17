@@ -85,6 +85,14 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   u_cavlc y 100-156). Agent C: SERDES timing done (fork branch `oserdes-timing` d08caa7e in a clone in its worktree);
   DS187: -1 BUFG max 464 MHz vs our 742.5 MHz x5 clocks (strongest drop-out lead; BUFIO/BUFR TX clocking not
   started); now the clock-skew measurement image, then PS7 timing.
+- **~20:50: cp35** (`make_cp35.sh`, sha256 9f879c03…): cp35_dsp (master 84f494b: tx-D HDMI OUT on bank-35 MMCM ->
+  BUFIO + BUFR/5, msys on PLLE2_ADV_X1Y2, clk_core 71.43 MHz; DIAG = 2), plan D93j (D93i S3 re-split + tx-D regions),
+  host binary build/nextpnr-cp35/obj (fork branch cp35-nextpnr e5359ebc = zynq7-bufr + oserdes-timing incl. PS7
+  timing), chipdb -dspsdf-bufr. Meta fork github.com/meatbag-18a/nextpnr-xilinx-meta (zynq7-bufr pushed).
+  Clock-skew measured on the board (Y1->Y2 ~111-126 ps, Y0->Y1 ~0): agent C folding it into clock_tree.cc on
+  cp35-nextpnr (then rebuild the host binary). bitstream.sh: check clock names (tclk_g renamed tclk_buf by tx-B; add
+  b.tx1 >= 148.5) before making cp35's bitstream. CAVLC: option A on `cavlc-k4-trim` (lead finishing trims + gates);
+  floorplan D93i/j already sized for it.
 
 ### 0.2 What to do next, in order
 1. **cp31 on the host** (cp30 did not route; see §0.1's last entry). Earlier: **cp30 built** (2026-12-16 00:17, `build/handoff/cp30.tgz`, sha256 2a06a39a…, `make_cp30.sh`): netlist
