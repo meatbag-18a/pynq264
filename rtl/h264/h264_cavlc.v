@@ -832,6 +832,26 @@ module h264_cavlc #(
     wire [4:0]  vla = g_hold ? vl2 : vl0;
     wire [12:0] vcb = (g_hold && BUG == 7) ? 13'd0 : g_hold ? vc3 : vc1;
     wire [4:0]  vlb = (g_hold && BUG == 7) ? 5'd0 : g_hold ? vl3 : vl1;
+    // S's grouping sums, registered here (S then starts from registers):
+    // A + B, coeff_token + A, all three, and their fits in 32 bits
+    wire [5:0]  gla = v_big ? {1'b0, vla} : vl01;
+    wire [5:0]  glb = v_big ? {1'b0, vlb} : vl23;
+    wire [4:0]  glc = (v_hasct && !g_hold) ? v_ctl : 5'd0;
+    wire [6:0]  glab = {1'b0, gla} + {1'b0, glb};
+    wire [6:0]  glca = {2'd0, glc} + {1'b0, gla};
+    wire [7:0]  glall = {1'b0, glab} + {3'd0, glc};
+    reg  [5:0]  g_lab, g_lca, g_all;
+    reg         g_fab, g_fca, g_fall;
+
+    always @(posedge clk)
+        if (g_en) begin
+            g_lab  <= glab[5:0];
+            g_lca  <= glca[5:0];
+            g_all  <= glall[5:0];
+            g_fab  <= (glab <= 7'd32);
+            g_fca  <= (glca <= 7'd32);
+            g_fall <= (glall <= 8'd32);
+        end
 
     always @(posedge clk) begin
         if (rst) begin
@@ -841,11 +861,11 @@ module h264_cavlc #(
             g_valid <= v_valid;
             g_hold  <= v_valid && v_p1;
             g_ct    <= (v_hasct && !g_hold) ? v_ct : 9'd0;
-            g_ctl   <= (v_hasct && !g_hold) ? v_ctl : 5'd0;
+            g_ctl   <= glc;
             g_p01   <= v_big ? {19'd0, vca} : (({19'd0, vc0} << vl1) | {19'd0, vc1});
-            g_lp01  <= v_big ? {1'b0, vla} : vl01;
+            g_lp01  <= gla;
             g_p23   <= v_big ? {19'd0, vcb} : (({19'd0, vc2} << vl3) | {19'd0, vc3});
-            g_lp23  <= v_big ? {1'b0, vlb} : vl23;
+            g_lp23  <= glb;
             g_hasct <= v_hasct && !g_hold;
             g_run   <= v_run && !v_p1;
             g_last  <= v_last && !v_p1;
@@ -863,26 +883,23 @@ module h264_cavlc #(
     // A and B do not fit in one word).
     wire [5:0]  g_lc = {1'b0, g_ctl};
     wire [31:0] g_c  = {23'd0, g_ct};
-    wire [6:0]  g_lab = {1'b0, g_lp01} + {1'b0, g_lp23};
-    wire [6:0]  g_lca = {1'b0, g_lc} + {1'b0, g_lp01};
-    wire [7:0]  g_all = {1'b0, g_lab} + {2'd0, g_lc};
     wire [31:0] g_ab = (g_p01 << g_lp23) | g_p23;
     reg  [31:0] g_w0, g_w1;
     reg  [5:0]  g_l0, g_l1, g_ll;
     reg  [1:0]  g_lst;              // last occupied slot
     always @* begin
         g_w1 = 32'd0; g_l1 = 6'd0;
-        if (g_all <= 8'd32) begin                   // one word
-            g_w0 = (g_c << g_lab[5:0]) | g_ab;      g_l0 = g_all[5:0];
-            g_lst = 2'd0;                           g_ll = g_all[5:0];
-        end else if (g_lca <= 7'd32) begin          // coeff_token + A | B
-            g_w0 = (g_c << g_lp01) | g_p01;         g_l0 = g_lca[5:0];
+        if (g_fall) begin                           // one word
+            g_w0 = (g_c << g_lab) | g_ab;           g_l0 = g_all;
+            g_lst = 2'd0;                           g_ll = g_all;
+        end else if (g_fca) begin                   // coeff_token + A | B
+            g_w0 = (g_c << g_lp01) | g_p01;         g_l0 = g_lca;
             g_w1 = g_p23;                           g_l1 = g_lp23;
             g_lst = 2'd1;                           g_ll = g_lp23;
-        end else if (g_lab <= 7'd32) begin          // coeff_token | A + B
+        end else if (g_fab) begin                   // coeff_token | A + B
             g_w0 = g_c;                             g_l0 = g_lc;
-            g_w1 = g_ab;                            g_l1 = g_lab[5:0];
-            g_lst = 2'd1;                           g_ll = g_lab[5:0];
+            g_w1 = g_ab;                            g_l1 = g_lab;
+            g_lst = 2'd1;                           g_ll = g_lab;
         end else begin                              // coeff_token | A | B (slot 2 = B)
             g_w0 = g_c;                             g_l0 = g_lc;
             g_w1 = g_p01;                           g_l1 = g_lp01;
