@@ -74,6 +74,24 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
 - **Fork vs original nextpnr:** same placement, fork router: 174/140 MHz (clk_px/clk_sys) against the
   original's own full flow 162/133 on the passthrough. The fork's timing model is not stricter; when a
   fork build misses, look at its placement (03-dropout-survey §8.x).
+- **What the pinned fork (4ed0f189) does not time** (found 2026-12-16; fixed on fork branch `cp35-nextpnr`,
+  first used in cp35): the **PS7's AXI/EMIO pins** (no PS7 variant in the chipdb: every path into or out of
+  HP0-3/GP0 was ignored; X-Ray's `PSS2.sdf` has the data, `-o ps7-timing=xray`, default on; on P7m it exposed
+  a 12.2 ns PS7 → `p_refwin` path over 89 tiles: clk_core 87.98 → 85.93 after placement), the **OSERDESE2 /
+  ISERDESE2 fabric pins** (`-o serdes-timing=ds187`, default on; DS187 -1 figures, two stand-ins), and the
+  **clock tree** of this die (no measured insertion delay: skew between rows/trees unmodelled; measured on
+  the board with carry-chain TDCs: row Y1 → Y2 = 120 ± 16 ps, Y0 → Y1 ≈ 0; `clock_tree.cc` entry, 71f9a5cf).
+  Images routed before cp35 were blind to these paths; when a gap is suspected, check the chipdb's timing
+  variants (`xilinx_gen.py` `add_cell_variant`) for the cell type: a cell with none is TMG_IGNORE on every port.
+- **Enabling the clock-tree model also turns on `bram-place`** for the die ("dies with measured clock delays
+  only"): a block-RAM re-placement pass never run on mode A. cp35 compares `-o clock-tree=on -o bram-place=on`
+  with both off; `-o place-from` refuses placements once bram-place moves BRAMs.
+- **Clock buffer ratings (DS187, -1):** BUFG 464 MHz, BUFIO 600, BUFR 315; OSERDES DDR 950 Mb/s. HDMI's x5
+  serial clock is 742.5 MHz at 1080p60: on a BUFG it is 60 % over (TV drop-outs only in busy mode A images);
+  cp35 moves it to a **BUFIO + BUFR / 5**. On the xc7z020 **only an MMCM reaches BUFIO/BUFR** (PERF lines; a
+  PLL can't), and the zynq7 chipdb had **no BUFR bel** until `site_type_BUFR.json` was added (meta fork, chipdb
+  `…-dspsdf-bufr.bin`; `.place` bel indices shift: re-dump). From cp35 clk_core comes from the bank-35 PLL at
+  **71.43 MHz** (VCO 1000 / 14; IDELAYCTRL ref exactly 200.0).
 - **Unconstrained clocks** (the JTAG TCK of BSCANE2 chains) are timed at `--freq`; harmless.
 - **Encoder clock budget:** at 71.67 MHz a 1080p60 frame has 1,194,500 cycles; on the board the
   slowest frame took 1,152,256–1,222,133 (`v_max_cycles`), absorbed by the DDR input buffers
@@ -133,7 +151,14 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
     cells took the small one's sites; fixed in the fork, but still bad placement);
   - **don't overlap** two dense regions (plan B's P-cluster/u_x overlap was where the last 700
     overused wires sat); overlapping on a BRAM column only (D93) is fine;
-  - keep each region ≤ ~70 % LUT-full, BRAM/DSP ≥ 15 % spare (plan.py checks both).
+  - keep each region ≤ ~70 % LUT-full, BRAM/DSP ≥ 15 % spare (plan.py checks both);
+  - **flip-flop control sets fill a region before LUTs do:** cp33 (capture rectangle 8 rows shorter, D93g, plus
+    the full hdmi_diag's 320-bit JTAG register bank) pushed 72-246 capture cells outside in HeAP and two of
+    three placements died on a carry chain of *unregioned* logic (`enc.regs.wr_ptr`, `enc.core.st_bits`) with
+    no legal site. Keep the capture rectangle at y 0-99 (D93h+) and wide register banks out of it (DIAG = 2);
+  - region prefixes match names exactly: name the cells (`keep`) and pick a prefix that can't also catch
+    neighbours through net aliases (`b.txp.oreg_`, not `b.txp.`); check "N of N labelled cells constrained";
+  - DSP/BRAM cells named `$flatten\a.\b.\…` (inferred multipliers) may get no label: `audit.py` section A.
   - **`u_cavlc` must not overlap `u_mbw`** (user, 2026-12-16; it may grow, pre-emptively too, if there are no
     second-order problems). Note: since plan B (cp26) and in D93/D93e the S3 rectangles already share x 143–150
     (`u_mbw`/`u_pk`/`u_arb` x 119–150, `u_cavlc`/`u_feed`/`u_sh` x 143–186, both y 104–156); `u_cavlc`'s sits
@@ -214,6 +239,11 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
   1440).
 - Typical: E5 iteration 1 at 80k overused wires, 0 at 34, 17 min on the host (4 threads), 2.6 GB.
 
+- **`-o timing-opt=R`** (upstream timing-driven placement): no gain on P7m at radius 2 (the limits are
+  100-tile hops, it moves cells ≤ 2 tiles); radius 4 crashes (`relptr.h:56`).
+- **VM routes:** never hold a heavy-lock slot for a route that doesn't converge (a 2-hour clk_skew route held
+  every agent's jobs): stop after ~20-30 min and make the design smaller.
+
 ## 6. Host packages
 
 ### 6.1 Making one
@@ -226,6 +256,10 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
 - `PLACED="NAME=path"` ships a placement as `out/NAME/placed.json` (`SKIP_PLACE` follows);
   `CHIPDB=` picks the chipdb (the DSP-SDF one);
 - the user's habit: the single most likely attempt first and alone, then experiments 4 at a time.
+
+- **Before every package** (VM, minutes): `rtl/h264/eval/floorplan/check.sh <plan> <netlist>` (with
+  `BIN=`/`DB=` for a new toolchain) and `audit.py <labels.tsv> <synth top.json> --plan <plan>`. Heavy VM jobs
+  go through `build/heavy.sh` (two lock slots, the second only with ≥ 2.5 GB free).
 
 ### 6.2 Running and resuming
 
@@ -241,7 +275,9 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
 `build/nextpnr-cpNN/build_host.sh` (copy of `rtl/h264/eval/handoff/build_host_nextpnr.sh`): the
 host is a Hades Canyon NUC (Kaby Lake, GCC has no kabylake target): `-O3 -march=skylake
 -mtune=skylake`, LTO, TCMalloc (`-ltcmalloc_minimal`), debug info kept, empty Xilinx device list
-(the chipdb ships separately; never regenerate chipdbs: pypy, 2.5 GB each). A from-scratch LTO build
+(the chipdb ships separately). Regenerating a chipdb with the venv's CPython (`build/chipdb-bufr/gen.sh`,
+the dspsdf recipe) took 77 s on 2026-12-16; only pypy runs were heavy. Generate new files next to the old ones,
+never overwrite. A from-scratch LTO build
 takes 4–60 min on the VM depending on what is cached; `--version` is the smoke test. FMA
 non-determinism is accepted (user).
 
@@ -260,6 +296,11 @@ non-determinism is accepted (user).
 - **DSP inference:** `SAD_DSP`, `PACC_DSP` move SAD/accumulator adders into DSP48E1 SIMD. yosys
   `xilinx_dsp` asserts in the abc9 + flatten flow for some patterns (PLAN TODO, bea944a). Use the DSP's
   own A/B/M/P registers (PREG=1) to break long paths into and out of DSPs.
+- **CARRY4 as a delay line** (agent C, clk_skew): abc9 dissolves instantiated CARRY4s into LUTs; a `keep`
+  CARRY4 breaks the fork's carry packer (XORCY ports on deleted nets); identical chains are merged by
+  `opt_merge`. What works: the chain as an adder with kept per-bit operand flip-flops.
+- **Constant multiplies on narrow operands** become unregistered DSPs that may escape their region (p_refwin
+  `div3`): a 7-bit table is cheaper and stays put (f0c7f11).
 - Design rules that bit us: an adder in front of a registered flag (fe_afifo `full`: compute both
   outcomes from registers, select with the late input); a high-fanout reset or snapshot enable routed
   across a region (register it locally: 0314962).
