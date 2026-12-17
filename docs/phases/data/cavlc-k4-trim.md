@@ -11,7 +11,7 @@ LUT over master), h264_mbwriter 1428 / 848 (+213): **S3 +1189 LUT** block alone.
 | gate on b01fdb5 | status |
 |---|---|
 | cavlc bench, 5000 blocks (5 tests) | pass (5/5, 0 mismatches, throughput unchanged) |
-| cavlc bench, 100k blocks | see "Gates" (was running at the pause) |
+| cavlc bench, 100k blocks | **pass**: 5/5 (random 100,000 blocks, slmap 10,878, ltedge 3,000), 0 mismatches, checkers 0 |
 | s3 (3 tests) | **passed on 53602a5** (same mbwriter; cavlc before b01fdb5); not re-run on b01fdb5 |
 | s3 MBW_BUG=1 (streams) | fails as it must (on 53602a5) |
 | 54-case `regress.py --quick --profile new --ab` vs master's model | **run**: NAL bytes + recon identical 54/54; cycles -3.3 % total, 12 cases with frames up by <= 0.43 cycles/MB (details below) |
@@ -20,7 +20,7 @@ LUT over master), h264_mbwriter 1428 / 848 (+213): **S3 +1189 LUT** block alone.
 | BUG variants on the merged RTL: cavlc BUG 1..8, s3 CAVLC_BUG 2..7, FEED_BUG 1, MBW_BUG 1 | **not run** (the trim agents ran theirs on their own branches: T1 BUG 1/6/8, T2 BUG 2/3/4/5/7) |
 | 48 I-frame runs vs baseline | **not run** |
 
-To continue: `build/wt_k4trim/build/chain2.sh` (minus its first line if the 100k result below is a pass) runs core,
+To continue: `build/wt_k4trim/build/chain2.sh` (its cavlc 100k line removed, as that passed) runs core,
 s3 and every BUG variant via `build/heavy.sh`; then, last and once, the I-frame runs:
 `build/heavy.sh python3 build/cavlc_k4/iframes.py build/wt_k4trim/build/vl_core_trim/tb_core
 build/cavlc_k4/trim_iframes.jsonl crowd_run,old_town,minecraft,csgo,fractal,graphics,noisy,vhs_old_town 0,4,8,12,16,20`
