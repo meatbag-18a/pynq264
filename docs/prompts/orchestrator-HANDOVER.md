@@ -1,16 +1,65 @@
-# Orchestrator hand-over: mode A, 2026-12-16 ~00:00
+# Orchestrator hand-over: mode A, 2026-12-16 ~21:20
 
 For the orchestrator (or any agent) that continues without the context of the sessions of
 2026-12-12 to 12-16. Read it with `CLAUDE.md`, PLAN.md §13 and the auto-memory index (it does not
 repeat them), and **`docs/pnr-tips.md`** (everything learned about placing and routing this design,
 the fork's options, device and yosys quirks, board/JTAG quirks). **§0 is the current state and
-supersedes everything below it where they differ;** §§1–8 are the 2026-12-13 note (still valid for
+supersedes everything below it where they differ;** §0a is the day's running log (2026-12-16); §§1–8 are the 2026-12-13 note (still valid for
 §4's timing/area knowledge and the watch-outs; its state and plan are old). Earlier states are in git
 history (`git log -p -- docs/prompts/orchestrator-HANDOVER.md`). Check `git log`, `git status`,
 running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the VM) and
 `ls -t build/handoff/` before relying on any state.
 
-## 0. Current state (2026-12-16 ~00:00)
+## 0. Current state (2026-12-16 ~21:20, end of day)
+
+### 0.1 Where things stand
+- **Phase 7 complete** (user, 12-16). Production bitstream so far: **cp31 E7** (`build/bit/results-cp31-E7/`,
+  9940cc4a…): v0.1 + colour fix (`in_range`), all clocks pass (clk_core 72.33). Colour check passed on the board
+  (bt36). Board-test packages: **bt38** = E7 + pump edb4684 + run.sh fixes (`--no-load`, ping/EPERM, record
+  `--force`); `make_bt.sh` now ships `jtag_sw/` (hdmi_status.py with the lite diag decoder).
+- **TV drop-outs on HDMI OUT, mode A only** (never with the original-nextpnr passthrough-only images; the
+  capture stays clean, so the input is healthy). Leading cause: the 742.5 MHz x5 serial clock on a BUFG rated
+  464 MHz (DS187 -1). Merged into master: agent B's TX clean-up clock (48ac034), C's OREG stage (d3389ba),
+  hdmi_diag LITE (DIAG = 2, 963d8f6), and tx-D (84f494b): **HDMI OUT on bank-35's MMCM → BUFIO + BUFR / 5**,
+  msys on the bank-35 PLL, **clk_core 71.43 MHz**.
+- **cp35 is the package to run next** (user has not started it): `build/handoff/cp35.tgz` sha256 54905699…,
+  `make_cp35.sh`: netlist `build/areafix/cp35_dsp` (rtl/h264 4ad7a68, DIAG = 2), plan **D93j**, host binary
+  `build/nextpnr-cp35/obj` = fork **71f9a5cf** (branch `cp35-nextpnr`/`clock-tree-z020`: BUFR sites, SERDES and
+  PS7 timing, measured clock tree), chipdb `chipdb-xc7z020clg400-1-dspsdf-bufr.bin`. Two flows side by side,
+  seed 1: Pon→Eon (`-o clock-tree=on -o bram-place=on`) vs Pof→Eof (both off). cp33/cp34 did not route or were
+  superseded (07-results; hand-over §0a).
+- **CAVLC speed-up (option A, user):** K = 4 levels/clock + 4-code walker + trims T1/T2 + header merge on branch
+  `cavlc-k4-trim` (lead agent, `docs/phases/data/cavlc-k4-trim.md` there): S3 alone 103-120 cycles/MB on the
+  high-rate cases (was 155-178); +1,293 LUT before the two last trims. T3 (K = 3) not merged, written up. Gates
+  still to run: core, BUG variants on the merged RTL, 54-case regression, 48 I-frame runs. Plan D93i/D93j
+  already re-split S3 for it (u_mbw x 119-140, u_cavlc x 141-186, y 100-156).
+- **Toolchain:** the main repo still pins fork 4ed0f189. Fork branches (local in `pynq/src/nextpnr`):
+  `zynq7-bufr`, `oserdes-timing`, `cp35-nextpnr` = 71f9a5cf (all of it). Meta fork
+  `github.com/meatbag-18a/nextpnr-xilinx-meta` (made by the user), branch `zynq7-bufr` pushed (da0d3e60). Pin
+  `cp35-nextpnr` once cp35 routes (push the fork branch first, with the user's OK). vendor/nextpnr.md.
+
+### 0.2 Next, in order
+1. **cp35 results:** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
+   `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,
+   clk_core target 71.43 (tx-D changed that). Then a board package (make_bt.sh) and the **TV soak with the lite
+   counters**: `jtag_sw/hdmi_status.py --diag --watch 2 --json` while mode A runs.
+2. **CAVLC:** the lead's remaining gates; review; merge `cavlc-k4-trim` to master; a package with it on D93j.
+3. Pin the fork (`cp35-nextpnr`) and push it (user's OK); host binary from the pin.
+4. TODOs: post-placement register duplication (PLAN, "Broseph optimization"); regions/RTL for `u_cb`, `u_wr`
+   (running row-start address instead of `a_y * fw`), `enc.regs`, `enc.core` top level (audit B); the 90-92 MHz
+   core paths (`u_p.c16` → p_pdec, `u_wr.b_n` → s2_ipred); the PS7 → p_refwin path the new timing exposed;
+   CAVLC T3 if area demands; keyframe-every-frame (`idr=1`) board test.
+
+### 0.3 Tools and rules added today
+- `build/heavy.sh <cmd>`: two heavy-job slots (second only with >= 2.5 GB free); every agent brief uses it.
+- Placement what-ifs `rtl/h264/eval/placement/` (dump/refine/paths/edit), pre-flight `audit.py`, `check.sh BIN= DB=`,
+  `collect.sh` per-clock table (`TABLE_ONLY=1`). Agent briefs of the day: `docs/prompts/agent-*.md`.
+- Agents in worktrees can't commit in the main checkout's submodule (isolation): fork work goes to a clone,
+  then `git fetch` into `pynq/src/nextpnr`.
+- User preferences saved to memory: quality first (no bitrate crutches, keyframe-every-frame ideal), clever
+  arithmetic, two heavy jobs at a time.
+
+## 0a. The day's log (2026-12-16 ~00:00 → ~21:00; superseded by §0 where they differ)
 
 ### 0.1 Where things stand
 - **Phase 7 is done; tag `v0.1`** (4df426f, `releases/v0.1/`: bitstream fc2f4f87…, its placement
