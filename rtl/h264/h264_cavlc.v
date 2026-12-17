@@ -19,7 +19,8 @@
 //     + all run_before (<= 30 bits, from the run walker). A token's
 //     pieces go out in words of <= 32 bits (usually one word; level pairs
 //     are joined first, then coeff_token/pair/pair grouped greedily; a
-//     pair longer than 32 bits sends every piece of the token alone). A
+//     token with a pair longer than 32 bits goes through G/S unjoined in
+//     two passes, {coeff_token, lane 0, lane 1} and {lane 2, lane 3}). A
 //     block with no levels (TotalCoeff 0 or trailing ones only) is the
 //     coeff_token piece and its run piece.
 //
@@ -42,8 +43,9 @@
 //      suffixLength is one 6:1 mux of 3 bits; the loop is the same mux)
 //      -> V (level_prefix/suffix words; a two-entry skid stage, so the
 //      ready seen by U and earlier is registered) -> G (level pairs
-//      joined) -> S (coeff_token/pair/pair grouped into <= 3 words, or
-//      every piece alone; the run piece appended to the last one or
+//      joined, or two unjoined passes; V holds the token for the first)
+//      -> S (coeff_token/A/B grouped into <= 3 words in slots 0..2; the
+//      run piece appended to the last one or
 //      sent after it) -> output FIFO (4 words) -> out
 //   run walker: concatenates total_zeros and the emitted run_before
 //      codes, four per cycle, into a 4-entry FIFO read by S. Its input is
@@ -67,7 +69,8 @@ module h264_cavlc #(
     //     is dropped,
     // 6 = the fourth level of a token gets the third level's suffixLength
     //     (map composition one short),
-    // 7 = a token whose pieces go out alone loses its last piece,
+    // 7 = the second pass of a big token (a level pair over 32 bits)
+    //     loses lane 3,
     // 8 = the levelCode threshold 30 is taken as 32 (W's class: lc 30, 31
     //     coded as if below the limit of suffixLength 1, or as the
     //     19-bit escape at suffixLength 0)
@@ -738,20 +741,39 @@ module h264_cavlc #(
     // s_rdy drives only S, G, V and X. Throughput stays one token per clock
     // and the U -> V -> G latency is unchanged (X is filled only on a
     // stall); the extra entry lets the upstream run one token further.
-    localparam TW = 4 * 18 + 9 + 5 + 4 + 3;   // token: 4 x {code, len}, ct, ctl, has[3:0], hasct, run, last
+    localparam TW = 1 + 4 * 18 + 9 + 5 + 4 + 3;   // token: big, 4 x {code, len}, ct, ctl, has[3:0], hasct, run, last
     reg         v_valid, x_valid;
     reg  [TW-1:0] v_tok, x_tok;
     wire        g_en;               // G loads (S takes G or G empty)
     assign      v_rdy = !x_valid;               // registered: U -> V/X move
-    wire        v_en = !v_valid || g_en;        // V loads (G takes V or V empty)
+    wire        v_en;               // V loads (G takes V's token, last pass, or V empty)
     wire        u_mv = u_valid && !x_valid;     // U's token moves this clock
     wire [17:0] lw0 = lvl_code(u_lc[0], u_sl[0], u_lt[0], u_e19);
     wire [17:0] lw1 = lvl_code(u_lc[1], u_sl[1], u_lt[1], 1'b0);
     wire [17:0] lw2 = lvl_code(u_lc[2], u_sl[2], u_lt[2], 1'b0);
     wire [17:0] lw3 = lvl_code(u_lc[3], u_sl[3], u_lt[3], 1'b0);
     wire        u_lv = (u_typ == TK_LV);
-    // U's token: {lane 3..0 as {len[4:0], code[12:0]}, ct, ctl, has[3:0], hasct, run, last}
-    wire [TW-1:0] u_tok = {lw3, lw2, lw1, lw0, u_code, u_len, u_lv && u_h[3], u_lv && u_h[2], u_lv && u_h[1], u_lv,
+    // a + b > 32 as gates (no '+', which maps to a CARRY4 chain)
+    function gt32;
+        input [4:0] a, b;
+        integer j;
+        reg c;
+        reg [4:0] s;
+        begin
+            c = 1'b0;
+            for (j = 0; j < 5; j = j + 1) begin
+                s[j] = a[j] ^ b[j] ^ c;
+                c = (a[j] & b[j]) | (a[j] & c) | (b[j] & c);
+            end
+            gt32 = c && (s != 5'd0);
+        end
+    endfunction
+    // big: a level pair over 32 bits (G takes the token unjoined; decided
+    // here so that V/X's load enable sees a register)
+    wire        u_big = u_lv && (gt32(lw0[17:13], u_h[1] ? lw1[17:13] : 5'd0)
+                                 || (u_h[2] && gt32(lw2[17:13], u_h[3] ? lw3[17:13] : 5'd0)));
+    // U's token: {big, lane 3..0 as {len[4:0], code[12:0]}, ct, ctl, has[3:0], hasct, run, last}
+    wire [TW-1:0] u_tok = {u_big, lw3, lw2, lw1, lw0, u_code, u_len, u_lv && u_h[3], u_lv && u_h[2], u_lv && u_h[1], u_lv,
                            u_first, u_run, u_last};
     wire [TW-1:0] v_d = x_valid ? x_tok : u_tok;  // select is a register
 
@@ -779,8 +801,8 @@ module h264_cavlc #(
     wire [8:0]  v_ct;
     wire [4:0]  v_ctl;
     wire [3:0]  v_has;
-    wire        v_hasct, v_run, v_last;
-    assign {v_l3, v_c3, v_l2, v_c2, v_l1, v_c1, v_l0, v_c0, v_ct, v_ctl, v_has, v_hasct, v_run, v_last} = v_tok;
+    wire        v_hasct, v_run, v_last, v_bigr;
+    assign {v_bigr, v_l3, v_c3, v_l2, v_c2, v_l1, v_c1, v_l0, v_c0, v_ct, v_ctl, v_has, v_hasct, v_run, v_last} = v_tok;
 `ifdef SIM
     // S2 clamps levels to +-2063 (Baseline, level_prefix <= 15 at suffixLength 0);
     // n_lvl_err counts violations (the bench requires 0)
@@ -818,114 +840,132 @@ module h264_cavlc #(
     // =====================================================================
     // G: level pairs joined, {lane 0, lane 1} and {lane 2, lane 3}
     // =====================================================================
-    // A pair longer than 32 bits keeps its first level in the pair field
-    // and its second one in the extra field (x); absent pieces have length
-    // 0 and value 0.
+    // G's two fields A (g_p01) and B (g_p23) are the token's level pieces;
+    // absent pieces have length 0 and value 0. Normally A = pair 01 and
+    // B = pair 23, each joined. A token with a pair over 32 bits ("big",
+    // 4-6 % of tokens) goes through G unjoined, in two passes:
+    // {coeff_token, A = lane 0, B = lane 1}, then {A = lane 2, B = lane 3}
+    // with the run piece and the last flag. V keeps the token during the
+    // first pass (g_hold: G holds pass 1). A big token without lane 2 takes
+    // one pass. Each pass is grouped by S like a normal token (no field is
+    // over 28 bits), so S has no split mode; its words are never more than
+    // every piece alone. S spends >= 2 clocks on one of the two passes
+    // (a pair over 32 bits is two words), so the extra G load costs no
+    // output clock. The split is decided at the U -> V/X move (u_big, a
+    // token bit), so v_en is made of registers and s_rdy only.
     reg         g_valid;
     reg  [8:0]  g_ct;
     reg  [4:0]  g_ctl;
     reg  [31:0] g_p01, g_p23;
     reg  [5:0]  g_lp01, g_lp23;
-    reg  [12:0] g_x1, g_x3;
-    reg  [4:0]  g_lx1, g_lx3;
     reg         g_hasct, g_run, g_last;
+    reg         g_hold;             // G holds pass 1 of a two-pass token (V keeps it)
     wire        s_rdy;
     assign      g_en = !g_valid || s_rdy;
     wire [4:0]  vl0 = v_has[0] ? v_l0 : 5'd0;
     wire [4:0]  vl1 = v_has[1] ? v_l1 : 5'd0;
     wire [4:0]  vl2 = v_has[2] ? v_l2 : 5'd0;
     wire [4:0]  vl3 = v_has[3] ? v_l3 : 5'd0;
-    wire [31:0] vc0 = v_has[0] ? {19'd0, v_c0} : 32'd0;
-    wire [31:0] vc1 = v_has[1] ? {19'd0, v_c1} : 32'd0;
-    wire [31:0] vc2 = v_has[2] ? {19'd0, v_c2} : 32'd0;
-    wire [31:0] vc3 = v_has[3] ? {19'd0, v_c3} : 32'd0;
+    wire [12:0] vc0 = v_has[0] ? v_c0 : 13'd0;
+    wire [12:0] vc1 = v_has[1] ? v_c1 : 13'd0;
+    wire [12:0] vc2 = v_has[2] ? v_c2 : 13'd0;
+    wire [12:0] vc3 = v_has[3] ? v_c3 : 13'd0;
     wire [5:0]  vl01 = {1'b0, vl0} + {1'b0, vl1};
     wire [5:0]  vl23 = {1'b0, vl2} + {1'b0, vl3};
-    wire        f01 = (vl01 <= 6'd32);
-    wire        f23 = (vl23 <= 6'd32);
+    wire        v_big = v_bigr;     // registered at the U -> V/X move
+`ifdef SIM
+    always @(posedge clk)
+        if (!rst && v_valid && v_bigr != (gt32(vl0, vl1) || gt32(vl2, vl3))) begin
+            $display("%0t: h264_cavlc: ERROR: V's big flag disagrees with its lengths", $time);
+            n_lvl_err = n_lvl_err + 1;
+        end
+`endif
+    wire        v_p1 = v_big && v_has[2] && !g_hold;    // this load is pass 1 of two
+    assign      v_en = !v_valid || (g_en && !v_p1);
+    // the unjoined lanes of this pass
+    wire [12:0] vca = g_hold ? vc2 : vc0;
+    wire [4:0]  vla = g_hold ? vl2 : vl0;
+    wire [12:0] vcb = (g_hold && BUG == 7) ? 13'd0 : g_hold ? vc3 : vc1;
+    wire [4:0]  vlb = (g_hold && BUG == 7) ? 5'd0 : g_hold ? vl3 : vl1;
+    // S's grouping sums, registered here (S then starts from registers):
+    // A + B, coeff_token + A, all three, and their fits in 32 bits
+    wire [5:0]  gla = v_big ? {1'b0, vla} : vl01;
+    wire [5:0]  glb = v_big ? {1'b0, vlb} : vl23;
+    wire [4:0]  glc = (v_hasct && !g_hold) ? v_ctl : 5'd0;
+    wire [6:0]  glab = {1'b0, gla} + {1'b0, glb};
+    wire [6:0]  glca = {2'd0, glc} + {1'b0, gla};
+    wire [7:0]  glall = {1'b0, glab} + {3'd0, glc};
+    reg  [5:0]  g_lab, g_lca, g_all;
+    reg         g_fab, g_fca, g_fall;
+
+    always @(posedge clk)
+        if (g_en) begin
+            g_lab  <= glab[5:0];
+            g_lca  <= glca[5:0];
+            g_all  <= glall[5:0];
+            g_fab  <= (glab <= 7'd32);
+            g_fca  <= (glca <= 7'd32);
+            g_fall <= (glall <= 8'd32);
+        end
 
     always @(posedge clk) begin
-        if (rst)
+        if (rst) begin
             g_valid <= 1'b0;
-        else if (g_en) begin
+            g_hold  <= 1'b0;
+        end else if (g_en) begin
             g_valid <= v_valid;
-            g_ct    <= v_hasct ? v_ct : 9'd0;
-            g_ctl   <= v_hasct ? v_ctl : 5'd0;
-            g_p01   <= f01 ? ((vc0 << vl1) | vc1) : vc0;
-            g_lp01  <= f01 ? vl01 : {1'b0, vl0};
-            g_x1    <= f01 ? 13'd0 : vc1[12:0];
-            g_lx1   <= f01 ? 5'd0 : vl1;
-            g_p23   <= f23 ? ((vc2 << vl3) | vc3) : vc2;
-            g_lp23  <= f23 ? vl23 : {1'b0, vl2};
-            g_x3    <= f23 ? 13'd0 : vc3[12:0];
-            g_lx3   <= f23 ? 5'd0 : vl3;
-            g_hasct <= v_hasct;
-            g_run   <= v_run;
-            g_last  <= v_last;
+            g_hold  <= v_valid && v_p1;
+            g_ct    <= (v_hasct && !g_hold) ? v_ct : 9'd0;
+            g_ctl   <= glc;
+            g_p01   <= v_big ? {19'd0, vca} : (({19'd0, vc0} << vl1) | {19'd0, vc1});
+            g_lp01  <= gla;
+            g_p23   <= v_big ? {19'd0, vcb} : (({19'd0, vc2} << vl3) | {19'd0, vc3});
+            g_lp23  <= glb;
+            g_hasct <= v_hasct && !g_hold;
+            g_run   <= v_run && !v_p1;
+            g_last  <= v_last && !v_p1;
         end
     end
 
     // =====================================================================
-    // S: token pieces -> word slots 0..4, then the run piece (appended to
+    // S: token pieces -> word slots 0..2, then the run piece (appended to
     // the last word if it fits, else one more word)
     // =====================================================================
-    // Both pairs joined: {coeff_token, pair 01, pair 23} grouped greedily
-    // into <= 3 words in slots 0..2 (as the K = 2 engine grouped its three
-    // pieces). Else (rare: a pair over 32 bits) every piece goes alone:
-    // slots {coeff_token, lane 0 or pair 01, lane 1, lane 2 or pair 23,
-    // lane 3}, empty slots skipped.
-    wire        g_split = (g_lx1 != 5'd0) || (g_lx3 != 5'd0);
+    // {coeff_token, A, B} grouped greedily into <= 3 words (as the K = 2
+    // engine grouped its three pieces). A and B are <= 32 bits and
+    // coeff_token <= 16, so the occupied slots are always 0..g_lst (a
+    // coeff_token-alone slot needs coeff_token present; B is present when
+    // A and B do not fit in one word).
     wire [5:0]  g_lc = {1'b0, g_ctl};
     wire [31:0] g_c  = {23'd0, g_ct};
-    wire [6:0]  g_lab = {1'b0, g_lp01} + {1'b0, g_lp23};
-    wire [6:0]  g_lca = {1'b0, g_lc} + {1'b0, g_lp01};
-    wire [7:0]  g_all = {1'b0, g_lab} + {2'd0, g_lc};
     wire [31:0] g_ab = (g_p01 << g_lp23) | g_p23;
-    reg  [31:0] g_w0, g_w1, g_w2;
-    reg  [5:0]  g_l0, g_l1, g_l2;
-    reg  [4:0]  g_pres;             // slots holding a word
+    reg  [31:0] g_w0, g_w1;
+    reg  [5:0]  g_l0, g_l1, g_ll;
+    reg  [1:0]  g_lst;              // last occupied slot
     always @* begin
-        g_w1 = 32'd0; g_l1 = 6'd0; g_w2 = 32'd0; g_l2 = 6'd0;
-        if (g_split) begin                          // every piece alone
+        g_w1 = 32'd0; g_l1 = 6'd0;
+        if (g_fall) begin                           // one word
+            g_w0 = (g_c << g_lab) | g_ab;           g_l0 = g_all;
+            g_lst = 2'd0;                           g_ll = g_all;
+        end else if (g_fca) begin                   // coeff_token + A | B
+            g_w0 = (g_c << g_lp01) | g_p01;         g_l0 = g_lca;
+            g_w1 = g_p23;                           g_l1 = g_lp23;
+            g_lst = 2'd1;                           g_ll = g_lp23;
+        end else if (g_fab) begin                   // coeff_token | A + B
+            g_w0 = g_c;                             g_l0 = g_lc;
+            g_w1 = g_ab;                            g_l1 = g_lab;
+            g_lst = 2'd1;                           g_ll = g_lab;
+        end else begin                              // coeff_token | A | B (slot 2 = B)
             g_w0 = g_c;                             g_l0 = g_lc;
             g_w1 = g_p01;                           g_l1 = g_lp01;
-            g_w2 = {19'd0, g_x1};                   g_l2 = {1'b0, g_lx1};
-            g_pres = {(g_lx3 != 5'd0) && (BUG != 7), g_lp23 != 6'd0, g_lx1 != 5'd0, 1'b1, g_hasct};
-        end else if (g_all <= 8'd32) begin          // one word
-            g_w0 = (g_c << g_lab[5:0]) | g_ab;      g_l0 = g_all[5:0];      g_pres = 5'b00001;
-        end else if (g_lca <= 7'd32) begin          // coeff_token + pair 01 | pair 23
-            g_w0 = (g_c << g_lp01) | g_p01;         g_l0 = g_lca[5:0];
-            g_w1 = g_p23;                           g_l1 = g_lp23;          g_pres = 5'b00011;
-        end else if (g_lab <= 7'd32) begin          // coeff_token | both pairs
-            g_w0 = g_c;                             g_l0 = g_lc;
-            g_w1 = g_ab;                            g_l1 = g_lab[5:0];      g_pres = 5'b00011;
-        end else begin                              // coeff_token | pair 01 | pair 23
-            g_w0 = g_c;                             g_l0 = g_lc;
-            g_w1 = g_p01;                           g_l1 = g_lp01;
-            g_w2 = g_p23;                           g_l2 = g_lp23;          g_pres = 5'b00111;
+            g_lst = 2'd2;                           g_ll = g_lp23;
         end
-    end
-    // first and last occupied slot, length of the last word
-    reg  [2:0]  g_fst, g_lst;
-    reg  [5:0]  g_ll;
-    integer     gi;
-    always @* begin
-        g_fst = 3'd0;
-        for (gi = 4; gi >= 0; gi = gi - 1)
-            if (g_pres[gi]) g_fst = gi;
-        g_lst = 3'd0;
-        for (gi = 0; gi < 5; gi = gi + 1)
-            if (g_pres[gi]) g_lst = gi;
-        g_ll = g_pres[4] ? {1'b0, g_lx3} : g_pres[3] ? g_lp23 : g_pres[2] ? g_l2 : g_pres[1] ? g_l1 : g_l0;
     end
 
     reg         s_valid;
-    reg  [31:0] s_w0, s_w1, s_w2, s_w3;
-    reg  [12:0] s_w4;
-    reg  [5:0]  s_l0, s_l1, s_l2, s_l3, s_ll;
-    reg  [4:0]  s_l4;
-    reg  [4:0]  s_pres;
-    reg  [2:0]  s_idx, s_lst;       // current slot (5: the run piece alone), last slot
+    reg  [31:0] s_w0, s_w1, s_w2;
+    reg  [5:0]  s_l0, s_l1, s_l2, s_ll;
+    reg  [1:0]  s_idx, s_lst;       // current slot (3: the run piece alone), last slot
     reg         s_run, s_ct, s_last;
 
     wire        rf_empty;           // run FIFO (walker -> S)
@@ -935,22 +975,15 @@ module h264_cavlc #(
 
     reg  [31:0] s_cw;
     reg  [5:0]  s_cl;
-    reg  [2:0]  s_nxt;              // next occupied slot after s_idx
-    integer     si;
     always @* begin
         case (s_idx)
-            3'd0: begin s_cw = s_w0; s_cl = s_l0; end
-            3'd1: begin s_cw = s_w1; s_cl = s_l1; end
-            3'd2: begin s_cw = s_w2; s_cl = s_l2; end
-            3'd3: begin s_cw = s_w3; s_cl = s_l3; end
-            default: begin s_cw = {19'd0, s_w4}; s_cl = {1'b0, s_l4}; end
+            2'd0: begin s_cw = s_w0; s_cl = s_l0; end
+            2'd1: begin s_cw = s_w1; s_cl = s_l1; end
+            default: begin s_cw = s_w2; s_cl = s_l2; end
         endcase
-        s_nxt = 3'd5;
-        for (si = 4; si >= 1; si = si - 1)
-            if (s_pres[si] && si > s_idx) s_nxt = si;
     end
     wire        s_atl = (s_idx == s_lst);           // the token's last grouped word
-    wire        s_rw = (s_idx == 3'd5);             // the run piece alone
+    wire        s_rw = (s_idx == 2'd3);             // the run piece alone
     // the run-piece fit uses s_ll (registered: the last grouped word's
     // length), not the s_idx-selected s_cl: s_rfit is only used at s_atl,
     // where they are equal, and it keeps the s_idx mux out of s_rdy
@@ -981,25 +1014,20 @@ module h264_cavlc #(
     always @(posedge clk) begin
         if (rst) begin
             s_valid <= 1'b0;
-            s_idx   <= 3'd0;
+            s_idx   <= 2'd0;
         end else begin
             if ((s_push || (BUG == 3 && s_valid && of_full)) && !s_fin)
-                s_idx <= s_atl ? 3'd5 : s_nxt;
+                s_idx <= s_atl ? 2'd3 : s_idx + 2'd1;
             if (s_rdy) begin
                 s_valid <= g_valid;
                 s_w0    <= g_w0;
                 s_w1    <= g_w1;
-                s_w2    <= g_w2;
-                s_w3    <= g_p23;
-                s_w4    <= g_x3;
+                s_w2    <= g_p23;
                 s_l0    <= g_l0;
                 s_l1    <= g_l1;
-                s_l2    <= g_l2;
-                s_l3    <= g_lp23;
-                s_l4    <= g_lx3;
+                s_l2    <= g_lp23;
                 s_ll    <= g_ll;
-                s_pres  <= g_pres;
-                s_idx   <= g_fst;
+                s_idx   <= 2'd0;
                 s_lst   <= g_lst;
                 s_run   <= g_run;
                 s_ct    <= g_hasct;
