@@ -41,13 +41,20 @@ cycles/MB × 489,600 MB/s for 1080p60, × 244,800 for 1080p30. The core runs at
 
 | 10-frame groups (IDR every 10, as on the board; 32: 8 sources × QP 0/8/16/24) | v0.1 | v0.2 |
 |---|---|---|
-| group average, cycles/MB | _pending_ | _pending_ |
-| clock it needs for 1080p60 / 1080p30 | _pending_ | _pending_ |
-| worst single frame, cycles/MB | _pending_ | _pending_ |
-| clock it needs for 1080p60 / 1080p30 | _pending_ | _pending_ |
+| group average, cycles/MB | 147.0 | **135.1** (−8 %) |
+| clock it needs for 1080p60 / 1080p30 | 72.0 / 36.0 MHz | **66.2 / 33.1 MHz** |
+| worst group (noisy, QP 0), cycles/MB | 224.6 | **166.5** (−26 %) |
+| clock it needs for 1080p60 / 1080p30 | 109.9 / 55.0 MHz | **81.5 / 40.8 MHz** |
+| worst single frame, cycles/MB | 224.8 | **167.5** (−25 %) |
+| clock it needs for 1080p60 / 1080p30 | 110.0 / 55.0 MHz | **82.0 / 41.0 MHz** |
 
 The DDR input buffers absorb a frame that runs over its 1/60 s: the
-average sets the sustained rate. For comparison, the original hardh264
+average sets the sustained rate. At 71.43 MHz v0.2 sustains 1080p60 on 28 of
+the 32 groups (v0.1: 23). The four it doesn't would need 809–1,562 Mb/s, far
+above the 240 Mb/s cap. Within the cap (at most 490 bits/MB at 1080p60) both
+cores average ~130 cycles/MB (64 MHz), and the worst group needs 67 MHz:
+v0.2's gain is on dense frames, which means the large IDR frames and 1080p30
+at high rates (up to ~980 bits/MB). For comparison, the original hardh264
 (2008) needed ~860–1,400 cycles/MB and could not reach 1080p30 with one
 core.
 
