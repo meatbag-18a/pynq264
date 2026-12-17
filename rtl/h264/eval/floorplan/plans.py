@@ -75,3 +75,14 @@ _CAPH = (119, 0, 183, 99)
 _S3H = (151, 100, 186, 156)
 PLANS['D93h'] = [(p, _CAPH) if p in ('b.', 'fe.', 'ps.cap.') else (p, _S3H) if r == _S3F else (p, r)
                  for p, r in PLANS['D93g']]
+# Plan D93i (2026-12-16): D93h with S3 re-split for CAVLC option A (K = 4 + 4-code walker + trims + header merge:
+# u_cavlc +1,080 LUT, u_mbw +213, block alone). u_mbw/u_pk/u_arb x 119-140, u_cavlc/u_feed/u_sh x 141-186, both
+# y 100-156 (u_mbw also takes the free rows y 100-103). plan.py on cp31 P7 + the estimated growth: u_mbw group
+# ~2,410 / 3,360 LUT positions (~72 %), u_cavlc group ~3,640 / 5,184 (~70 %) (D93h: ~52 % / ~94 %). No overlap
+# between them or with the capture rectangle (y 0-99). DSP column x 147 now lies in u_cavlc's rectangle; the u_mbw
+# group has no DSP in the current netlist (plan.py's "1 DSP" there was cp31's stray u_win div3 DSP, gone since cp32).
+def _s3split(b):   # u_mbw/u_pk/u_arb x 119..b-1, u_cavlc/u_feed/u_sh x b..186, both y 100-156
+    m3 = (C + 'u_mbw.', C + 'u_pk.', C + 'u_arb.'); c3 = (C + 'u_cavlc.', C + 'u_feed.', C + 'u_sh.')
+    return [(p, (119, 100, b - 1, 156)) if p in m3 else (p, (b, 100, 186, 156)) if p in c3 else (p, r)
+            for p, r in PLANS['D93h']]
+PLANS['D93i'] = _s3split(141)
