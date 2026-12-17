@@ -64,7 +64,12 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
 - **01:20: cp38 built WITHOUT the retimed netlist** (user: "just build the new cp38.tgz now"; the agent was still
   working): `NO_RETIME=1 make_cp38.sh`, `build/handoff/cp38.tgz` sha256 df16831e…: C25, C25t, P77 → E77 at once on
   cp36's netlist, clk_core timed 76.92, clk_sys 133.33. The first build is kept as `cp38a(.tgz)`. The retimed
-  netlist (`build/areafix/cp38r_dsp`, once the agent's gates pass) goes in **cp39** (PR → ER with these clocks).
+  netlist goes in **cp39** (PR → ER with these clocks).
+- **01:35: cp39 built BEFORE the agent's gates** (user: "assume the bench will pass"): agent commit 9b265f7 (s2_fwd
+  `in_ready` a register one clock ahead, exact; core `SLOT_CHECK=0`), synthesised by main into
+  `build/areafix/cp39_dsp` (-168 LUT, -47 FF; check.sh/audit.py as cp36_dsp's), `make_cp39.sh`, `cp39.tgz` sha256
+  51a35258…: PR → ER (Pof's settings, seed 1) and PRr → ERr (`-r`), both timed 76.92 / 133.33. **Read the agent's
+  gate results (`docs/phases/data/cp38-ready-retime.md`) before making a bitstream from cp39.**
 
 ### 0.2 Next, in order
 1. **cp37 R25 / cp38 results (was: cp35):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
