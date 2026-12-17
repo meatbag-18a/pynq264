@@ -1089,3 +1089,26 @@ reader), so the delay models could not be compared on identical routing. Routing
 targets, better than the original's own full flow. So the fork's router and timing model are not what fails; the
 difference is the fork's placement of this design (one seed, no regions). The original's own reload is not a
 clean control: its reload times every clock at 100 MHz (151.61 / 141.44).
+
+## 9. Mode A only: the over-driven output clock (2026-12-16)
+
+**Observation (user):** no TV drop-outs with the passthrough-only images (all built with the original
+nextpnr); drop-outs with every mode A image, idle or recording; a mode A recording made during drop-outs is clean
+(`err_sticky` 0, lanes locked, no capture gaps). The input side is healthy; the fault is after the capture tap.
+
+**Findings** (agents B, C, D; docs/phases/data/tx-{A,B,C,D}.md):
+- The fork's placement of the repeater → OSERDES hop is not the cause: E7's routed hop (FASM trace, 0.69–1.76 ns)
+  is no longer than in the known-good images, its CLK/CLKDIV routes are balanced and its IO tile settings identical.
+  The hop was untimed in both nextpnrs (no OSERDESE2 timing in the chipdb; fixed on the fork branch).
+- **DS187 (-1): FMAX_BUFG 464 MHz, FMAX_BUFIO 600, FMAX_BUFR 315; OSERDES DDR 950 Mb/s.** The x5 serial clock
+  (742.5 MHz at 1080p60) ran on a BUFG, 60 % over its rating, in every image; a busy die (mode A) plausibly eats the
+  remaining duty-cycle/jitter margin. This is the leading cause.
+- `sink_hpd = 0` in the status words is the TV asserting HPD (active-low pin): normal.
+
+**Changes (master):** B: TX clocks from their own LOW-bandwidth clock stage with an elastic buffer (48ac034); C: an
+OREG stage before the OSERDES inputs, placed next to the pins (d3389ba); D: **HDMI OUT on bank 35's MMCM → BUFIO
+(x5) + BUFR / 5 (x1)**, msys on the bank PLL, clk_core 71.43 MHz (84f494b); A's MMCM bandwidth tables are used by D.
+hdmi_diag LITE (`DIAG = 2`) for mode A diagnostic images, with the TX clock status (963d8f6).
+
+**Status:** cp36 (= cp35 + CAVLC) carries all of it; not yet on the board. Next: route it, then a TV soak in mode A
+with `jtag_sw/hdmi_status.py --diag --watch 2 --json` logging the counters.

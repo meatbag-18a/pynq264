@@ -22,7 +22,7 @@ The design itself (and the decisions log) is in [PLAN.md](../../PLAN.md).
 | 8 | [JPEG-LS mode](08-jpegls-mode.md) | Mode B: lossless / NEAR ≤ 2, FFV1/x265 recording | 3, 5, (7) | not started |
 | 9 | [H.264 quality improvements](09-h264-quality.md) | Phase 6's improvement list, re-measured | 6, 7 | started (rate-control pumping fix confirmed on the board; colour range override passed on the board (cp31 E7, bt36); `qp_min`) |
 | 10 | [Polish](10-polish.md) | Robustness, full CLI, latency, docs | 7, 8 | not started (board-test package and audio silence done; silence confirmed on the board) |
-| 11 | [H.264 1080p60](11-h264-1080p60.md) | Mode A at 1080p60 (one core, `frames=all`) | 7, 9 | **largely working on the board** (2026-12-15: 60 fps, no dropped frames at 100/240 Mb/s; hard content and the exit runs at 60 fps open) |
+| 11 | [H.264 1080p60](11-h264-1080p60.md) | Mode A at 1080p60 (one core, `frames=all`) | 7, 9 | **largely working on the board** (2026-12-15: 60 fps, no dropped frames at 100/240 Mb/s; hard content and the exit runs at 60 fps open); CAVLC speed-up for dense I frames merged 2026-12-16 (cp36) |
 
 Phase 6 needs only the toolchain, so it can run in parallel with Phases 1–5.
 That's worth doing early, since it decides the main recording path.

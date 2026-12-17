@@ -769,6 +769,10 @@ with goal, dependencies, step checklist and exit criteria. Summary:
 - clk_core may route down to 63.31 MHz (2026-12-15, user): 1080p60 with no
   margin (after the s2_quant stages); 71.67 (1080p60 + 10 %) stays the aim.
   `rtl/top/bitstream.sh` passes 63.31–71.67 with a warning.
+  **Superseded 2026-12-16 (user):** clk_core is **71.43 MHz** from cp35 on (msys
+  moved to the bank-35 PLL, VCO 1000 / 14; the IDELAYCTRL reference is exactly
+  200.0 MHz), freeing the bank-35 MMCM for HDMI OUT; bitstream.sh's target
+  follows (63.31 stays the floor).
 - Board IP 192.168.2.254/24 (2026-12-15, user): 192.168.1.0/24 is another
   network at the user's; the recording host is 192.168.2.100/24 on the
   board's port. Compiled into pump (`sw/pump/app.h`); mirrorctl's default.
@@ -793,5 +797,37 @@ with goal, dependencies, step checklist and exit criteria. Summary:
   SIMD (FOUR12) as an option (`SAD_DSP`), first as a host-routed
   experiment. The capture placement region (`b.`, `fe.`) is widened from
   cp20 on.
+- HDMI OUT clocking (2026-12-16, user): the TV drop-outs happen only with mode
+  A images; the x5 serial clock (742.5 MHz at 1080p60) ran on a BUFG rated
+  464 MHz (DS187, -1). HDMI OUT moves to Xilinx's OSERDES clocking: bank 35's
+  MMCM (LOW bandwidth, its own DRP classes) → **BUFIO** (x5) + **BUFR / 5**
+  (x1 and the TX-side logic, which gets a floorplan region in clock region
+  X1Y2), via a TX elastic buffer from the RX clock domain (tx_cdc). Agents B,
+  C, D (docs/phases/data/tx-B/C/D.md). The passthrough stays a symbol-exact
+  repeater (fixed latency, ~12 pixel clocks more). 1080p60 HDMI out of a -1
+  part stays out of spec (BUFIO 600 MHz, OSERDES 950 Mb/s): the goal is the
+  most margin the silicon allows.
+- Drop-out diagnostics in mode A (2026-12-16, user): only for diagnostic
+  images, and trimmed: `DIAG = 2` (hdmi_diag LITE, 128 bits: the counters the
+  TV question needs plus the TX clock status; 265 FF instead of 701).
+  Production images: `DIAG = 0`, or `2` while the TV question is open.
+- Floorplan (2026-12-16, user): `u_cavlc` must not overlap `u_mbw`; the
+  capture rectangle keeps y 0–99 (D93h+: shrinking it with the full
+  diagnostics did not place); S3 re-split for the CAVLC growth (D93i: u_mbw
+  group x 119–140, u_cavlc group x 141–186, y 100–156).
+- CAVLC speed-up (2026-12-16, user): **option A** (K = 4 levels per token,
+  4-code run walker, trims T1/T2, 13-bit level path, merged header words;
+  S3 +1,189 LUT; byte-identical streams). K = 3 (T3) not merged, documented
+  in docs/phases/data/cavlc-k4-trim.md for later; the header merge can be
+  removed for −213 LUT if area is needed. No quality levers (I-frame caps,
+  shorter IDR periods) to save cycles: the bitrate budget is for quality.
+- Toolchain (2026-12-16, user): one combined fork branch (`cp35-nextpnr`:
+  BUFR sites for the xc7z020, OSERDES/ISERDES timing from DS187, PS7 timing
+  from X-Ray's PSS2.sdf, the board-measured clock tree) and a meatbag-18a
+  fork of `nextpnr-xilinx-meta`; pinned once a package routes. cp35/cp36
+  run two flows side by side to judge the clock-tree model and its
+  bram-place pass (on vs off).
+- VM (2026-12-16, user): two heavy jobs at a time (`build/heavy.sh`, the
+  second slot only with ≥ 2.5 GB free).
 
 No open questions at the moment.
