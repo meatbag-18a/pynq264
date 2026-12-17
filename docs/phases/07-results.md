@@ -2703,6 +2703,35 @@ EB carries the retimed netlist (the old routed limit gone), C25t cp36's.
 test of the fix) → EA; S1 (EB + `--router2-slack-order`) and S2 (growth 0.15) on cp40 PB's shipped placement; PD
 (`-r`, `--placer-heap-timingweight 20`) → ED; PE (`-r`) → EE. Clocks timed as cp38-cp40; every route `--tmg-ripup`.
 
+### cp41: S1 the best route yet (release v0.21); PA and ED still failed (host, collected 2026-12-17 ~15:18)
+cp41 (`build/results-cp41/`; v0.2's netlist cp39_dsp, binary 82ff38f7, every route 0.25 + box budget + `--tmg-ripup`,
+clocks timed at 76.92 / 133.33):
+
+| job | iterations | clk_core | clk_sys | clk_px | aclk | b.tx1 | note |
+|---|---|---|---|---|---|---|---|
+| **S1** (v0.2's placement, + `--router2-slack-order`) | 41 | **78.73** | **139.88** | 173.97 | 98.46 | 309.69 | release **v0.21** |
+| S2 (v0.2's placement, growth 0.15) | 76 | 78.09 | 138.54 | 157.75 | 94.53 | 302.11 | clk_px lower |
+| PE → EE (`-r`) | 73 | 77.55 | 134.59 | 170.79 | 93.75 | 282.97 | placed 85.0 |
+| PD → ED (`-r`, timing weight 20) | 254 (cap) | – | – | – | – | – | placed 79.5, aclk 85.8: legal from it. ~104, never ended |
+| PA → EA (seed 1) | – | – | – | – | – | – | HeAP died after 5 chain evictions |
+
+- **S1 / v0.21:** the slack-ordered queue beat EB on the same placement on every clock (clk_core +1.55) and converged
+  sooner (41 vs 53). Bitstream `build/bit/results-cp41-S1/mode_a_top.bit` (a6f9df92…; PLL ×8, / 14, / 5 in the
+  FASM), board package **bt42** (2ba1f5a7…). S1's clk_core limit (12.70 ns, 9.84 routing): `enc.core.u_wr.b_n`
+  (`p_recwr.v:75`, `a_y * fw + a_x` on a DSP at X68 Y129) → the compare at `p_recwr.v:77` (X57 Y115) → hops over X57–112,
+  Y108–148 → a CE: `u_wr` has no floorplan region (audit B) and the multiply is the known TODO (a running row-start
+  address instead of `a_y * fw`).
+- **Timing weight 20 (PD) hurt:** clk_core 79.5 and aclk 85.8 after placement (PB: 88.7 / 103.9).
+- **ED never finished:** with `--tmg-ripup` router2 rips up timing-failing nets until iteration 1500; ED was legal
+  from iteration ~104 with ~240 failing arcs (targets above the real clocks it could not meet: aclk 90.91 is real),
+  ran to run.sh's cap of 250 and wrote nothing. Fork dd7d75f0: `--router2-tmg-ripup-patience N` finishes once the
+  routing has been legal N iterations in a row.
+- **PA died anyway:** 82ff38f7's eviction placed five chains (moving 1–7 cells each, 100M attempts apiece), then a
+  2-CARRY4 chain of `enc.core.u_cb` (`maccmap`, `w_addr`) found no run holding only single cells: at this density most
+  LUTs sit in LUT+FF / LUT6_2 clusters. Fork dd7d75f0: the eviction also moves small non-chain clusters (≤ 8 weak cells,
+  root queued again), and a region's chain with no free fit gets it too. Host binary 1c7d672c… (82ff38f7's kept as
+  `build/nextpnr-cp40/nextpnr-himbaechel.82ff38f7`). Not yet run on the host.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

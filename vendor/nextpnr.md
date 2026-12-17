@@ -767,4 +767,7 @@ cell type 'BUFR_BUFR'"); artix7/virtex7 have it (byte-identical, sha256 26780572
   `build/nextpnr-cp40/src`, host binary `build/nextpnr-cp40/build_host.sh` → `build/nextpnr-cp40/obj/`, for cp40. 82ff38f7
   (2026-12-17, cp40 PA/PC: the free-fit search found nothing): an unregioned cluster with no free fit anywhere moves
   the single, weak cells off the nearest run where it fits (any region; queued again; at most 8 times per cluster;
-  other clusters never moved), warning "... by moving N single cells away". cp40 (v0.2) ran f631bdb2; cp41 82ff38f7.
+  other clusters never moved), warning "... by moving N single cells away". cp40 (v0.2) ran f631bdb2; cp41 82ff38f7. dd7d75f0 (cp41 PA/ED): the eviction also moves small non-chain clusters (≤ 8 weak
+  cells, no CARRY member; root queued again) and serves a region's chain with no free fit; router2
+  `--router2-tmg-ripup-patience N` (with `--tmg-ripup`: finish once legal N iterations in a row; default 0 = as
+  upstream, timing rip-up until iteration 1500). Host binary 1c7d672c…; not yet run on the host.

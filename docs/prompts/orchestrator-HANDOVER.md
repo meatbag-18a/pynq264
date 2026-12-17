@@ -85,8 +85,13 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   for the chain; **cp41** (d4e33585…) runs PA again, S1/S2 router variants on PB, PD (timing weight 20), PE. A cycle
   measurement v0.1 vs v0.2 (48 I frames + 32 1080p 10-frame groups per model) runs in `build/v02meas/` (heavy slots).
 
+- **2026-12-17 ~15:30: release v0.21 = cp41 S1** (tag `v0.21`, local; bt42 2ba1f5a7…): v0.2's placement re-routed
+  with `--router2-slack-order`: clk_core 78.73, clk_sys 139.88. PA died after 5 evictions (cluster-held LUTs), ED
+  never ended (tmg rip-up until 1500): fork dd7d75f0 fixes both (binary 1c7d672c…), not yet packaged. S1's limit:
+  unregioned `u_wr` (`b_n = a_y * fw + a_x` → compare) — region + running row-start address are the next step.
+
 ### 0.2 Next, in order
-1. **cp41 results, bt41 soak (was: cp40 results, bt40 soak):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
+1. **A cp42 with dd7d75f0 (`--router2-tmg-ripup-patience`, slack order on every route), bt42 soak (was: cp41 results):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
    `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,
    clk_core target 71.43 (tx-D changed that). Then a board package (make_bt.sh) and the **TV soak with the lite
    counters**: `jtag_sw/hdmi_status.py --diag --watch 2 --json` while mode A runs.
