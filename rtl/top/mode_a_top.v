@@ -19,7 +19,7 @@
 // Not timing-closed and not on the board yet (docs/phases/data/enc/encoder-half.md).
 `default_nettype none
 module mode_a_top #(
-	parameter integer DIAG = 0   // 1: hdmi_diag counters on BSCANE2 USER3 (diagnostic images only, e.g. cp33d)
+	parameter integer DIAG = 0   // hdmi_diag on BSCANE2 USER3: 1 full, 2 lite (diagnostic images only: cp33 full, cp34 lite)
 ) (
 	input wire sysclk, input wire hdmi_in_clk_p, hdmi_in_clk_n, input wire [2:0] hdmi_in_data_p, hdmi_in_data_n,
 	output wire hdmi_in_hpd, inout wire hdmi_in_scl, inout wire hdmi_in_sda, input wire hdmi_out_hpd,

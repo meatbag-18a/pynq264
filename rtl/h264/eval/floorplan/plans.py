@@ -67,3 +67,11 @@ PLANS['D93f'] = ([('b.', _CAPF), ('fe.', _CAPF)]
 # `b.txp.oreg_` (a plain `b.txp.` catches the repeater flops and tx_rst through net aliases). 31 FFs nested in the
 # capture rectangle: check "31 of 31 labelled cells constrained" in the log (docs/phases/data/tx-C.md).
 PLANS['D93g'] = PLANS['D93f'] + [('b.txp.oreg_', (176, 16, 176, 35))]
+# Plan D93h (2026-12-16, user): D93g with the capture rectangle 4 rows taller again (x 119-183, y 0-99; b., fe.,
+# ps.cap.): cp33 (D93g, y 0-95, with the full hdmi_diag) left 72-246 capture flip-flops outside in HeAP and two of
+# three placements died on a carry chain. u_cavlc/u_feed/u_sh start above it (x 151-186, y 100-156): no overlap with
+# the capture rectangle nor u_mbw (x 119-150).
+_CAPH = (119, 0, 183, 99)
+_S3H = (151, 100, 186, 156)
+PLANS['D93h'] = [(p, _CAPH) if p in ('b.', 'fe.', 'ps.cap.') else (p, _S3H) if r == _S3F else (p, r)
+                 for p, r in PLANS['D93g']]

@@ -20,6 +20,15 @@
 //   224 last sink HPD edge (s) 16   240 last blank (s) 16   256 last LOCKED low (s) 16
 //   272 last source HPD drop (s) 16 288 last RX reset (s) 16 304 txresync pulses 8
 //   312 0
+// LITE = 1 (DIAG = 2 in hdmi_rx_board; user 2026-12-16: only what the TV drop-out question needs, ~1/3 of the
+// flip-flops: the full map's wide register bank would not fit the capture rectangle with mode A): W = 128,
+// version 2. Counters yosys sees unread (timers, time stamps, buttons) are removed by synthesis.
+//     0 magic 16'hD1A6     16 version 8 (2)  24 modes 4       28 modes at configuration 4
+//    32 uptime s 16
+//    48 TX resets 8   56 RX resets 8   64 repeater blanks 8   72 RX MMCM LOCKED lows 8
+//    80 lane unlocks 8   88 sink HPD qualified changes 8   96 source HPD drops by sink HPD 8
+//   104 TX clean-up clock (tx_st, TX_CLEAN): relocks 8, slips 6 (tx1 domain, read twice), tx_ok 1, PLL locked 1
+//   120 0
 // ctrl (the bits shifted in, latched on Update-DR): [0] clear the counters, [1] write the
 // mode bits from [7:4] = {txresync, txsplit, lockf, hpdq}. A status read shifts zeros:
 // no effect.
@@ -27,7 +36,8 @@ module hdmi_diag #(
 	parameter integer     CLK_HZ   = 125000000,
 	parameter [3:0]       MODES0   = 4'b0111,     // {txresync, txsplit, lockf, hpdq} at configuration
 	parameter integer     QUAL_MS  = 99,
-	parameter integer     JTAG     = 1            // 0: no BSCANE2 (modes stay MODES0)
+	parameter integer     JTAG     = 1,           // 0: no BSCANE2 (modes stay MODES0)
+	parameter integer     LITE     = 0            // 1: the 128-bit map above (version 2)
 ) (
 	input  wire       clk,            // sysclk
 	output reg  [3:0] modes = MODES0,
@@ -42,9 +52,10 @@ module hdmi_diag #(
 	input  wire       s_valid,        // recovered clock: deskew locked (repeater not blanking)
 	input  wire       lanes_locked,   // recovered clock: &lane_locked
 	input  wire       rx_rst, tx_rst, // recovered clock (asynchronous assert)
-	input  wire       clk_ok          // msys locked & IDELAYCTRL ready
+	input  wire       clk_ok,         // msys locked & IDELAYCTRL ready
+	input  wire [15:0] tx_st          // LITE: {PLL locked, tx_ok, slips[5:0], relocks[7:0]} (0 without TX_CLEAN)
 );
-	localparam integer W = 320;
+	localparam integer W = LITE ? 128 : 320;
 	localparam integer TICK = CLK_HZ / 62500;      // 16 us
 
 	// ---- time base
@@ -158,7 +169,13 @@ module hdmi_diag #(
 	end
 
 	localparam [7:0] QMS = QUAL_MS;
+	function [7:0] sat8; input [11:0] v; sat8 = |v[11:8] ? 8'hff : v[7:0]; endfunction
+	generate if (LITE) begin : lt
+		assign st = {8'd0, tx_st, n_ds, n_sq, n_lane, sat8(n_lk), sat8(n_blank), n_rx, n_tx,
+		             up_s[15:0], MODES0, modes, 8'd2, 16'hD1A6};
+	end else begin : full
 	assign st = {8'd0, n_rs, t_rx, t_drop, t_lk, t_blank, t_hpd, n_b2, n_b0, n_clk, n_tx, n_rx,
 	             w_lmax, n_lk, n_lane, w_bmax, n_blank, n_dr, n_dk, n_ds, n_sq, w_hmin, n_hpd,
 	             QMS, up_s, MODES0, modes, 8'd1, 16'hD1A6};
+	end endgenerate
 endmodule

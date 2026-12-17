@@ -91,12 +91,22 @@ DIAG_FIELDS = {
     "t_hpd": (224, 16), "t_blank": (240, 16), "t_lock": (256, 16), "t_drop": (272, 16),
     "t_rx_reset": (288, 16), "resyncs": (304, 8),
 }
+# version 2 ("lite", DIAG = 2: 128 bits, read through the same 320-bit scan; bits above 127 read 0)
+W_DIAG_LITE = 128
+DIAG_FIELDS_LITE = {
+    "magic": (0, 16), "version": (16, 8), "modes": (24, 4), "modes_cfg": (28, 4),
+    "uptime_s": (32, 16),
+    "tx_resets": (48, 8), "rx_resets": (56, 8), "blanks": (64, 8), "lock_lows": (72, 8),
+    "lane_unlocks": (80, 8), "hpd_qual_changes": (88, 8), "drop_sink": (96, 8),
+    "txc_relocks": (104, 8), "txc_slips": (112, 6), "txc_ok": (118, 1), "txc_pll_locked": (119, 1),
+}
 MODE_BITS = {"hpdq": 0, "lockf": 1, "txsplit": 2, "txresync": 3}
 TICK_US = 16
 
 
 def diag_decode(x):
-    return {k: (x >> lsb) & ((1 << w) - 1) for k, (lsb, w) in DIAG_FIELDS.items()}
+    fields = DIAG_FIELDS_LITE if (x >> 16) & 0xff == 2 else DIAG_FIELDS
+    return {k: (x >> lsb) & ((1 << w) - 1) for k, (lsb, w) in fields.items()}
 
 
 def read_diag():
@@ -117,6 +127,15 @@ def modes_text(m):
 
 
 def show_diag(d):
+    if d.get("version") == 2:
+        print(f"diag (lite): modes {modes_text(d['modes'])} (at configuration {modes_text(d['modes_cfg'])})"
+              f"   uptime {d['uptime_s']} s")
+        print(f"  TX:        resets {d['tx_resets']};  clean-up clock: PLL locked {d['txc_pll_locked']},"
+              f" running {d['txc_ok']}, relocks {d['txc_relocks']}, buffer slips {d['txc_slips']}")
+        print(f"  RX:        resets {d['rx_resets']}, MMCM LOCKED lows {d['lock_lows']},"
+              f" repeater blanks {d['blanks']}, lane unlocks {d['lane_unlocks']}")
+        print(f"  HPD:       sink qualified changes {d['hpd_qual_changes']}, source drops by sink {d['drop_sink']}")
+        return
     def t(x):
         return "none" if x == 0xffff else f"{x * TICK_US / 1000:.3f} ms"
     print(f"diag:        modes {modes_text(d['modes'])} (at configuration {modes_text(d['modes_cfg'])})"
@@ -437,7 +456,7 @@ def main():
         ctrl = 1 if a.diag_clear else 0
         if a.modes:
             ctrl |= 2 | parse_modes(a.modes, d["modes"]) << 4
-        scan(ctrl, IR_DIAG, W_DIAG)
+        scan(ctrl, IR_DIAG, W_DIAG_LITE if d.get("version") == 2 else W_DIAG)   # the register's own length
         print("sent:", ", ".join(x for x in (("diag clear" if a.diag_clear else ""),
                                             (f"modes {modes_text(ctrl >> 4)}" if a.modes else "")) if x))
         time.sleep(0.2)

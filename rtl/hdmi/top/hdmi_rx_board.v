@@ -85,7 +85,7 @@ module hdmi_rx_board #(
 	// lockf, hpdq}, and the sticky diagnostics on BSCANE2 USER3 (hdmi_diag; also with DEBUG = 0)
 	parameter integer HPD_QUAL    = 12375000,
 	parameter [3:0]   FIX_MODES   = 4'b0111,
-	parameter integer DIAG        = 1,
+	parameter integer DIAG        = 1,      // hdmi_diag on USER3: 0 none, 1 full (320 bits), 2 lite (128 bits, TX clock status)
 	parameter integer TX_CLEAN    = 0      // TX clocks from the clean-up PLL (see above)
 ) (
 	input  wire       sysclk,
@@ -399,12 +399,12 @@ module hdmi_rx_board #(
 
 	// ---------------- drop-out diagnostics and fix modes (BSCANE2 USER3; sysclk)
 	generate if (DIAG) begin : dg
-		hdmi_diag #(.MODES0(FIX_MODES), .QUAL_MS((HPD_QUAL + 62500) / 125000)) dgn (.clk(sysclk),
+		hdmi_diag #(.MODES0(FIX_MODES), .QUAL_MS((HPD_QUAL + 62500) / 125000), .LITE(DIAG == 2)) dgn (.clk(sysclk),
 			.modes(fix_modes), .sink_hpd(sink_hpd), .sink_q(sink_q), .drop_sink(hpd_sink_ev),
 			.drop_kick(hpd_kick), .drop_replug(edid_replug), .lk_low(lk_low), .resync(resync),
 			.btn0(btn_sys[0] & ~btn_sys_d[0]), .btn2(btn_sys[2] & ~btn_sys_d[2]),
 			.s_valid(s_valid), .lanes_locked(&lane_locked), .rx_rst(rx_rst), .tx_rst(tx_rst_sel),
-			.clk_ok(l200 & idc_rdy));
+			.clk_ok(l200 & idc_rdy), .tx_st(tx_st));
 	end else begin : nodg
 		assign fix_modes = FIX_MODES;
 	end endgenerate
