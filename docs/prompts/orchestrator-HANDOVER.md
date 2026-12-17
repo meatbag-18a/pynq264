@@ -52,6 +52,13 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   clk_core timed at 76.92 (one PLL divider up, XDC on `b.mcore.ccore_u`; netlist stays / 14): C25, C25t
   (`--tmg-ripup`), P77 → E77. Waiting for `results-cp38.tgz`; the best routed clk_core of R25/cp38 gives the bitstream.
 
+- **01:15: bitstream from R25** `build/bit/results-cp37-R25/mode_a_top.bit` (1486f85d…; bitstream.sh now checks
+  `b.rxp.tclk_buf` and `b.tx1`), board package **bt39** (R25 + pump 5a291411 = bt38's; `bt39.tgz` 5ec1a269…) for the
+  TV soak with `jtag_sw/hdmi_status.py --diag --watch 2 --json`. cp38 is being REBUILT (user): a sub-agent retimes
+  the s2_ipred → s2_xform ready loop (`docs/prompts/agent-cp38-ready-retime.md` → `build/areafix/cp38r_dsp`,
+  report `docs/phases/data/cp38-ready-retime.md`); then `make_cp38.sh` (second build: C25, C25t, PR → ER on the
+  retimed netlist at once, then P77 → E77 on `inputs/cp36.json`); move the first build to `cp38a` before running it.
+
 ### 0.2 Next, in order
 1. **cp37 R25 / cp38 results (was: cp35):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
    `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,

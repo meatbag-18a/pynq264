@@ -171,8 +171,10 @@ do_route() {
 	local extra=(--router2-heatmap out/$v/hm)
 	[[ $stop != stop[0-9]* ]] && extra+=(--write out/$v/routed.json -o fasm=out/$v/top.fasm)
 	if [[ $stop == place ]]; then
-		log "$v start (placement only): placer '$placer', clock $freq MHz"
-		NO_FMAX_LINE=1 run_np out/$v none --json inputs/top.json "${DEV[@]}" -o xdc="$xdc" --freq "$freq" $placer \
+		# a placement-only variant's 7th column may name another netlist shipped as inputs/<name>.json
+		local inj=inputs/top.json; [[ $src != P && -f inputs/$src.json ]] && inj=inputs/$src.json
+		log "$v start (placement only, $inj): placer '$placer', clock $freq MHz"
+		NO_FMAX_LINE=1 run_np out/$v none --json "$inj" "${DEV[@]}" -o xdc="$xdc" --freq "$freq" $placer \
 			$(cat ROUTE_ARGS 2>/dev/null) \
 			-o place-metrics=out/$v/place_metrics.txt -o place-metrics-paths=200 \
 			-o place-metrics-hops=out/$v/place_hops.txt -o place-metrics-hops-paths=40 \

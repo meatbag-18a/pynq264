@@ -35,7 +35,8 @@
 #      its cap applies instead of PARALLEL (e.g. "0 1": a first attempt that runs alone).
 #      Variants file: stop rule stopN stops after iteration N; an optional 6th column
 #      gives the expected overused wires after iteration 1 (run.log prints PASS/DIFFERS);
-#      an optional 7th column names the shipped placement the variant routes (default P);
+#      an optional 7th column names the shipped placement the variant routes (default P); for a
+#      placement-only variant (stop rule "place") it may name a second netlist, inputs/<name>.json;
 #      an optional 8th column is the job's group (default 1): no job starts while a job of a
 #      lower group is still queued.
 # Writes build/handoff/<tag>/ and build/handoff/<tag>.tgz (+ .sha256).
