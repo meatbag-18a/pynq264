@@ -19,7 +19,8 @@
 // Not timing-closed and not on the board yet (docs/phases/data/enc/encoder-half.md).
 `default_nettype none
 module mode_a_top #(
-	parameter integer DIAG = 0   // hdmi_diag on BSCANE2 USER3: 1 full, 2 lite (diagnostic images only: cp33 full, cp34 lite)
+	parameter integer DIAG = 0,  // hdmi_diag on BSCANE2 USER3: 1 full, 2 lite (diagnostic images only: cp33 full, cp34 lite)
+	parameter MMCM_BW = "OPTIMIZED"   // RX/TX MMCM BANDWIDTH (hdmi_rx_board)
 ) (
 	input wire sysclk, input wire hdmi_in_clk_p, hdmi_in_clk_n, input wire [2:0] hdmi_in_data_p, hdmi_in_data_n,
 	output wire hdmi_in_hpd, inout wire hdmi_in_scl, inout wire hdmi_in_sda, input wire hdmi_out_hpd,
@@ -36,7 +37,7 @@ module mode_a_top #(
 	wire [32:0]  pts_gray, pts_now;
 	wire [127:0] gp0_st;
 	hdmi_rx_board #(.PASSTHROUGH(1), .AUDIO(1), .EDID_PROXY(1), .CAPTURE(2), .DEBUG(0), .MSYS_CORE(1),
-		.STATUS_GP0(1), .DIAG(DIAG), .TX_CLEAN(1)) b (
+		.STATUS_GP0(1), .DIAG(DIAG), .TX_CLEAN(1), .MMCM_BW(MMCM_BW)) b (
 		.sysclk(sysclk), .hdmi_in_clk_p(hdmi_in_clk_p), .hdmi_in_clk_n(hdmi_in_clk_n),
 		.hdmi_in_data_p(hdmi_in_data_p), .hdmi_in_data_n(hdmi_in_data_n), .hdmi_in_hpd(hdmi_in_hpd),
 		.hdmi_in_scl(hdmi_in_scl), .hdmi_in_sda(hdmi_in_sda), .hdmi_out_hpd(hdmi_out_hpd),

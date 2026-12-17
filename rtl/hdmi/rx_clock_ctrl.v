@@ -11,7 +11,8 @@ module rx_clock_ctrl #(
 	parameter integer CLK_MHZ    = 125,
 	parameter integer WIN_US     = 1000,
 	parameter integer LOCK_MS    = 10,
-	parameter integer INIT_CLASS = 0
+	parameter integer INIT_CLASS = 0,
+	parameter         MMCM_BW    = "OPTIMIZED"    // MMCM BANDWIDTH: picks the DRP table's loop filter
 ) (
 	input  wire        clk,
 	input  wire        rst,
@@ -85,7 +86,7 @@ module rx_clock_ctrl #(
 	reg        drp_start;
 	reg  [1:0] drp_cls;
 	wire       drp_busy, drp_done, drp_rst;
-	mmcm_drp drp (.clk(clk), .rst(rst), .start(drp_start), .cls(drp_cls), .busy(drp_busy),
+	mmcm_drp #(.MMCM_BW(MMCM_BW)) drp (.clk(clk), .rst(rst), .start(drp_start), .cls(drp_cls), .busy(drp_busy),
 		.done(drp_done), .error(drp_error), .mmcm_rst(drp_rst),
 		.daddr(daddr), .di(di), .dout(dout), .den(den), .dwe(dwe), .drdy(drdy));
 

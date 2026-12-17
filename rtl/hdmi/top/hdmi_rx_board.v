@@ -72,6 +72,10 @@ module hdmi_rx_board #(
 	parameter integer EDID_PROXY  = 0,
 	parameter integer CAPTURE     = 0,      // needs AUDIO
 	parameter integer INIT_CLASS  = 0,     // RX MMCM class in the bitstream (rx_clock_ctrl)
+	// RX MMCM BANDWIDTH ("OPTIMIZED", "LOW", "HIGH"), attribute and DRP table alike. Its outputs
+	// also clock HDMI OUT, so it shapes both the RX sampling and the jitter the TV sees
+	// (docs/phases/data/tx-A.md). HIGH programs the same loop filter as OPTIMIZED.
+	parameter         MMCM_BW     = "OPTIMIZED",
 	parameter integer DEBUG       = 1,     // JTAG status chains and statistics (see above)
 	parameter integer MSYS_CORE   = 0,     // msys also makes clk_core (see above)
 	parameter integer STATUS_GP0  = 0,     // bring-up status words on GP0 (see above)
@@ -152,7 +156,7 @@ module hdmi_rx_board #(
 	wire [6:0]  drp_addr;
 	wire [15:0] drp_di, drp_do;
 	wire        drp_en, drp_we, drp_rdy;
-	hdmi_rx_phy #(.INIT_CLASS(INIT_CLASS)) rxp (.clk_p(hdmi_in_clk_p), .clk_n(hdmi_in_clk_n),
+	hdmi_rx_phy #(.INIT_CLASS(INIT_CLASS), .MMCM_BW(MMCM_BW)) rxp (.clk_p(hdmi_in_clk_p), .clk_n(hdmi_in_clk_n),
 		.d_p(hdmi_in_data_p), .d_n(hdmi_in_data_n), .mmcm_rst(mmcm_rst), .clk_x5(rx5), .clk_x1(rx1),
 		.locked(rx_locked), .tclk_tog(tclk_tog), .tclk_buf(tclk_buf), .dclk(sysclk), .den(drp_en), .dwe(drp_we),
 		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .drdy(drp_rdy),
@@ -173,7 +177,7 @@ module hdmi_rx_board #(
 	// counter (closure plan A4: sys_rst_cnt started long reset paths in CP14)
 	reg         sys_rst = 1'b1;
 	always @(posedge sysclk) sys_rst <= sys_rst_cnt < 4'he;
-	rx_clock_ctrl #(.INIT_CLASS(INIT_CLASS)) clkctl (.clk(sysclk), .rst(sys_rst),
+	rx_clock_ctrl #(.INIT_CLASS(INIT_CLASS), .MMCM_BW(MMCM_BW)) clkctl (.clk(sysclk), .rst(sys_rst),
 		.tclk_tog(tclk_tog), .locked_async(rx_locked), .mmcm_rst(mmcm_rst),
 		.daddr(drp_addr), .di(drp_di), .dout(drp_do), .den(drp_en), .dwe(drp_we), .drdy(drp_rdy),
 		.tmds_khz(rx_khz), .cls(rx_cls), .cls_valid(rx_cls_valid), .locked(rx_locked_s),

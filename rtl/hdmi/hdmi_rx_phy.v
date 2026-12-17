@@ -4,7 +4,8 @@
 // rx_clock_ctrl reprograms it over the DRP for 15..240 MHz. tclk_tog toggles every 8 raw
 // TMDS clock cycles (BUFG'd copy of the input clock), for frequency measurement.
 module hdmi_rx_phy #(
-	parameter integer INIT_CLASS = 0
+	parameter integer INIT_CLASS = 0,
+	parameter         MMCM_BW    = "OPTIMIZED"    // MMCM BANDWIDTH (rx_clock_ctrl's DRP table must match)
 ) (
 	input  wire        clk_p, clk_n,
 	input  wire [2:0]  d_p, d_n,
@@ -30,7 +31,7 @@ module hdmi_rx_phy #(
 	xil_tmds_ibuf ibc (.i_p(clk_p), .i_n(clk_n), .o(tclk));
 	localparam integer M = 5 << INIT_CLASS;     // 5, 10, 20, 40
 	xil_mmcm #(.CLKIN_PERIOD(6.734 * (1 << INIT_CLASS)), .DIVCLK(1), .MULT_F(M),
-	           .DIV0_F(1 << INIT_CLASS), .DIV1(M), .DIV2(5))
+	           .DIV0_F(1 << INIT_CLASS), .DIV1(M), .DIV2(5), .BANDWIDTH(MMCM_BW))
 		mm (.clkin(tclk), .rst(mmcm_rst), .clk0(x5_u), .clk1(x1_u), .clk2(), .locked(locked),
 		    .dclk(dclk), .den(den), .dwe(dwe), .daddr(daddr), .di(di), .dout(dout), .drdy(drdy));
 	wire tclk_g;

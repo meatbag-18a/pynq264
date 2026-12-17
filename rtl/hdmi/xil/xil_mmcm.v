@@ -3,13 +3,16 @@
 // 600..1200 MHz on a -1 part; Fout_n = Fvco / DIVn. Only CLKOUT0 may be
 // fractional. rst is asynchronous and must be pulsed after CLKIN returns.
 // The DRP port (dclk domain) reconfigures it at run time (mmcm_drp.v); tie den/dwe low if unused.
+// BANDWIDTH: OPTIMIZED (= HIGH's loop filter in the open flow), HIGH or LOW; a DRP-reprogrammed
+// MMCM must be given the same setting as its DRP table (mmcm_drp MMCM_BW).
 module xil_mmcm #(
 	parameter real    CLKIN_PERIOD = 8.0,
 	parameter integer DIVCLK       = 1,
 	parameter real    MULT_F       = 8.0,
 	parameter real    DIV0_F       = 8.0,
 	parameter integer DIV1         = 8,
-	parameter integer DIV2         = 8
+	parameter integer DIV2         = 8,
+	parameter         BANDWIDTH    = "OPTIMIZED"
 ) (
 	input  wire clkin,
 	input  wire rst,
@@ -27,7 +30,7 @@ module xil_mmcm #(
 );
 	wire fb;
 	MMCME2_ADV #(
-		.BANDWIDTH("OPTIMIZED"), .COMPENSATION("INTERNAL"),
+		.BANDWIDTH(BANDWIDTH), .COMPENSATION("INTERNAL"),
 		.CLKIN1_PERIOD(CLKIN_PERIOD), .DIVCLK_DIVIDE(DIVCLK),
 		.CLKFBOUT_MULT_F(MULT_F), .CLKFBOUT_PHASE(0.0),
 		.CLKOUT0_DIVIDE_F(DIV0_F), .CLKOUT0_PHASE(0.0), .CLKOUT0_DUTY_CYCLE(0.5),

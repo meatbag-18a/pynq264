@@ -25,6 +25,9 @@
 #   DIAG=0|1                         mode_a_top only: the hdmi_diag counters (BSCANE2 USER3). Default 0;
 #                                    1 for diagnostic images (cp33d). Recorded in synth.rev
 #   FE_ROOT=<dir>                    rtl/fe from <dir>/rtl/fe (default: the working tree)
+#   MMCM_BW=LOW|HIGH|OPTIMIZED       TOP=mode_a_top only: the RX/TX MMCM BANDWIDTH (hdmi_rx_board
+#                                    MMCM_BW, docs/phases/data/tx-A.md); recorded in synth.rev.
+#                                    Default unset = the RTL default (OPTIMIZED)
 #   CORE_DEFS="-DSAD_DSP"            defines for rtl/h264 (SAD_DSP: s1_sad64's DSP48E1 variant); recorded
 #                                    in synth.rev. Default none
 # Needs `source pynq/env.sh` and build/chipdb/chipdb-xc7z020clg400-1.bin (rtl/h264/eval/pnr.sh).
@@ -74,6 +77,9 @@ if [[ ${STAGE:-all} != pack ]]; then
 		for f in "$FER"/rtl/fe/*.v; do TF="$TF $f"; done
 		for f in rtl/enc/*.v rtl/top/mode_a_top.v; do TF="$TF $R/$f"; done
 		HIER="hierarchy -top mode_a_top -chparam DIAG ${DIAG:-0}"
+		# hierarchy -chparam cannot take a string; chparam -set can
+		if [[ -n ${MMCM_BW:-} ]]; then HIER="chparam -set MMCM_BW \"$MMCM_BW\" mode_a_top
+$HIER"; fi
 		FE=-; SG=1
 	else
 		TF="$R/rtl/top/fe_standin.v $R/rtl/top/mode_a_draft_top.v"
@@ -90,7 +96,7 @@ check
 tee -o synth.stat stat
 write_json top.json
 EOT
-	echo "$TOP, rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG, CORE_DEFS='${CORE_DEFS:-}'$([[ $TOP == mode_a_top ]] && echo " DIAG=${DIAG:-0}")" >"$B/synth.rev"
+	echo "$TOP, rtl/h264 from $REV, FE_STANDIN=$FE STATUS_GP0=$SG, CORE_DEFS='${CORE_DEFS:-}'$([[ $TOP == mode_a_top ]] && echo " DIAG=${DIAG:-0} MMCM_BW=${MMCM_BW:-default}")" >"$B/synth.rev"
 	wait_mem
 	t0=$(date +%s)
 	(cd "$B" && nice -n 19 yosys -q -l synth.log -s synth.ys)
