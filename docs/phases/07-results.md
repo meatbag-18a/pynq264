@@ -2610,6 +2610,25 @@ sha256 2ab212be…): the same netlist/binary/chipdb, Pof shipped, routed with sl
 cp31 SC routed at 0.35 in 97 iterations) under a new stop rule `slow` in run.sh (16 rising, < 500 by 80, cap 250);
 back-up P68 → E68 (lut-density 0.68, as cp31 E8). The Pon carry failure and the clock-tree model are left for later.
 
+### cp37: R25 routed, all clocks pass; cp38 aims clk_core one PLL step higher (host, collected 2026-12-17 ~01:02)
+cp37 (`build/results-cp37/`): cp36's Pof re-routed with slower growth, plus a back-up placement.
+
+| job | result |
+|---|---|
+| **R25** (0.25 + box budget, Pof) | **routed at iteration 95** (56 min): clk_core **73.17** (71.43), clk_px 154.23, clk_sys **125.99** (125), aclk 99.00, b.tx1 245.70 |
+| R35 (0.35, Pof) | min 173 at it. 60, then 3,438 at 115 (stopped: 16 rising) |
+| P68 → E68 (lut-density 0.68) | placed clk_core 77.7; E68 stuck at 41-47 overused wires to the 150 cap |
+
+R25's clk_core path (13.67 ns, 11.25 of it routing, 11 LUTs): s2_ipred `out_blk` → s2_xform's `in_ready` (it looks at
+`in_blk`) → back through s2_ipred's hand-shake → `u_p.u_mc.lm` BRAM address; it hops between u_ip (Y 105+) and
+Y 46-92 (u_x / u_win). An RTL fix (register the ready) is the real cure; clk_sys (+0.8 %) is the thinnest clock.
+
+**cp38** (`make_cp38.sh`, `build/handoff/cp38.tgz`): the user asked for clk_core aimed one divider higher. `clock.xdc`
+gains `create_clock -period 13.000 [get_nets { b.mcore.ccore_u }]` (the msys PLL's core output): the fork overrides the
+derived 71.43 with it, `b.clk_core` is timed at **76.92** (1000 / 13), the other clocks unchanged (checked on the VM).
+The netlist PLL stays / 14. Jobs: C25 (R25 at 76.92), C25t (+ `--tmg-ripup`), P77 → E77 (Pof's settings placed at
+76.92, routed as C25).
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

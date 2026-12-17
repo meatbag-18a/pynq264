@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Package cp38 (user, 2026-12-17: "a quick cp38 for better margins on the core clock"; "set the core clock target at
+# one divider higher than 71.43 MHz ... tell the tools we want it faster"). cp37's results (07-results "cp37"):
+#   R25 (growth 0.25 on cp36 Pof) ROUTED at iteration 95: clk_core 73.17 (target 71.43, +2.4 %), clk_px 154.23,
+#     clk_sys 125.99 (target 125), aclk 99.00, b.tx1 245.70; R35 diverged (min 173 at 60, 3,438 at 115);
+#     E68 (lut-density 0.68) stalled at 41-47 overused wires to the 150-iteration cap.
+#   R25's clk_core path: s2_ipred out_blk -> s2_xform in_ready (looks at in_blk) -> ... -> u_mc's lm BRAM address,
+#     11 LUTs, 13.67 ns, 11.25 ns of it routing (hops between u_ip Y105+ and u_x/u_win Y46-92).
+# cp38: the same netlist, binary and chipdb; clock.xdc gains `create_clock -period 13.000` on the msys PLL's core
+# output b.mcore.ccore_u: clk_core is TIMED at 76.92 MHz (VCO 1000 / 13), the netlist PLL stays / 14 (71.43 MHz).
+# Only clk_core moves (tested on the VM: clk_sys 125, clk_px 148.5, c200 200 unchanged). bitstream.sh judges Fmax
+# against 71.43 as before.
+#   C25:  R25 again (0.25 + box budget on cp36 Pof, rule slow) at the 76.92 target
+#   C25t: as C25 + --tmg-ripup (timing-driven rip-up)
+#   P77 -> E77: Pof's placement settings (D93j, lut-density 0.72, models off, seed 1) placed at the 76.92 target,
+#               routed as C25
+set -euo pipefail
+cd "$(dirname "$0")/../../../.."
+H=rtl/h264/eval/handoff
+BIN=${1:-build/nextpnr-cp35/obj/nextpnr-himbaechel}
+N=${NETLIST:-build/areafix/cp36_dsp}; TAG=${TAG:-cp38}
+POF=${POF:-build/results-cp36/out/Pof/placed.json}
+[[ -f $POF ]] || { echo "make_cp38: $POF missing (tar xzf build/handoff/results-cp36.tgz -C build/results-cp36)" >&2; exit 1; }
+[[ $(sha256sum < "$N/top.json") == $(sha256sum < build/handoff/cp36/inputs/top.json) ]] || { echo "make_cp38: $N/top.json is not cp36's netlist" >&2; exit 1; }
+[[ $(sha256sum < "$BIN") == $(sha256sum < build/handoff/cp36/bin/nextpnr-himbaechel) ]] || { echo "make_cp38: $BIN is not cp36's binary" >&2; exit 1; }
+T=$(mktemp -d); trap 'rm -rf "${T:?}"' EXIT
+PL='--placer-heap-beta 0.5 -o heap-patience=15'
+H0='# name<TAB>clock MHz (-)<TAB>stop rule<TAB>router args (-)<TAB>placer args (-)<TAB>expected iteration-1 overuse (-)<TAB>placement<TAB>group'
+SP='--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2 --router2-spec-batch 8 --threads 2'
+RD=$(python3 -I rtl/h264/eval/floorplan/plan.py --args-all D93j)
+printf '%s\n' "$H0" \
+	"C25"$'\t-\tslow\t'"--router2-cong-mult 0.25 --router2-bb-budget $SP -o clock-tree=off"$'\t-\t-\tPof\t0' \
+	"C25t"$'\t-\tslow\t'"--router2-cong-mult 0.25 --router2-bb-budget --tmg-ripup $SP -o clock-tree=off"$'\t-\t-\tPof\t0' \
+	"P77"$'\t-\tplace\t-\t'"$PL $RD -o lut-density=0.72 -o clock-tree=off -o bram-place=off"$'\t-\t-\t0' \
+	"E77"$'\t-\tslow\t'"--router2-cong-mult 0.25 --router2-bb-budget $SP -o clock-tree=off"$'\t-\t-\tP77\t0' > "$T/variants"
+# clk_core timed one PLL divider faster than it runs (1000 / 13 instead of / 14)
+{ cat "$N/top.xdc"; printf '\n# cp38: clk_core over-constrained to the next PLL divider (VCO 1000 / 13 = 76.92 MHz; the netlist PLL stays / 14 = 71.43)\ncreate_clock -period 13.000 [get_nets { b.mcore.ccore_u }]\n'; } > "$T/clock.xdc"
+GP="0 3"; PAR=3
+printf '%s\n' 'clk_px 155' 'clk_sys 130' 'clk_core 86' 'clk_rd 95' > "$T/gates"
+cat > "$T/readme.md" <<EOT
+# $TAG: cp37's routed recipe, with the core clock asked for one PLL step faster
+
+**What it runs.** cp36's design and toolchain unchanged (\`$(cat "$N/synth.rev" 2>/dev/null)\`). cp37's R25 routed
+(clk_core 73.17 MHz against 71.43). cp38 tells the tools to aim clk_core at **76.92 MHz** (the next PLL divider,
+1000 / 13): \`inputs/clock.xdc\` has a \`create_clock -period 13.000\` on the core clock. The chip still runs it at
+71.43; the reports show how far above that the route gets (\`FAIL at 76.92\` with an Fmax above 71.43 is fine).
+
+| job | what |
+|---|---|
+| C25 | cp37 R25 again (growth 0.25 + box budget on cp36's Pof, shipped), core timed at 76.92 |
+| C25t | as C25, plus timing-driven rip-up (\`--tmg-ripup\`) |
+| P77 → E77 | a new placement with Pof's settings, placed for 76.92, then routed as C25 |
+
+All three start at once (2 threads each; E77 starts when P77 has placed, ~40 min). Stop rule \`slow\` (16 rising
+iterations, < 500 by iteration 80, cap 250). cp37 R25 took 56 min; expect 1-2.5 hours.
+
+Let all routes end if you can (the point is the best clk_core), then \`./collect.sh\` and bring back
+\`results-$TAG.tgz\`.
+
+\`\`\`bash
+sha256sum -c $TAG.tgz.sha256
+tar xzf $TAG.tgz && cd $TAG
+STALL_ROUTE_MIN=1440 ./run.sh      # screen session cp-$TAG; or NO_SCREEN=1 ...
+tail -f run.log
+./collect.sh                       # during routing, and at the end
+\`\`\`
+
+Peak RSS: placement ~1.6 GB, router ~2.2 GB each (three jobs: ~6.5 GB). Keep \`bin/\` unchanged during the run.
+Clock targets: clk_core 71.43 (timed at 76.92), clk_px 148.5, b.tx1 148.5, clk_sys 125, FCLK0 90.91 MHz.
+Bring back \`results-$TAG.tgz\` into \`build/handoff/\` on the VM.
+EOT
+CHIPDB=${CHIPDB:-build/chipdb/chipdb-xc7z020clg400-1-dspsdf-bufr.bin} \
+	PLACED="Pof=$POF" PLACED_NOTE="cp36 Pof (plan D93j, lut-density 0.72, clock-tree/bram-place off, seed 1) from results-cp36.tgz" \
+	PLACER_ARGS="" ROUTE_ARGS="-o carry-trim=on --timing-allow-fail" FREQ=90.91 FLOW=reload STALL_MIN=300 PARALLEL=$PAR GROUP_PARALLEL="$GP" \
+	VARIANTS_FILE="$T/variants" GATES="$T/gates" README_EXTRA="$T/readme.md" \
+	$H/make_package.sh $TAG $N/top.json "$T/clock.xdc" "$BIN"
+P=build/handoff/$TAG
+echo 1 > $P/SKIP_PLACE   # no job P: every placement is a variant or shipped
+(cd $P && sha256sum inputs/* chipdb/* out/Pof/placed.json bin/nextpnr-himbaechel tools/*.py tools/db/zynq7/xc7z020/tilegrid.json > SHA256SUMS)
+tar czf build/handoff/$TAG.tgz -C build/handoff $TAG
+(cd build/handoff && sha256sum $TAG.tgz > $TAG.tgz.sha256); ls -la build/handoff/$TAG.tgz

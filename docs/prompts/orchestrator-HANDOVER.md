@@ -47,8 +47,13 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
   Pof with growth 0.35 / 0.25 (new run.sh stop rule `slow`) plus a back-up P68 → E68 (lut-density 0.68). Waiting for
   `results-cp37.tgz`; item 1 below then applies to its routed job (clock-tree off flow only).
 
+- **cp37 R25 routed** (2026-12-17 01:02; 07-results "cp37"): clk_core 73.17, clk_sys 125.99, all clocks pass:
+  `build/results-cp37/out/R25/top.fasm` is the bitstream candidate. **cp38** (`make_cp38.sh`, sha256 ba8de4f4…):
+  clk_core timed at 76.92 (one PLL divider up, XDC on `b.mcore.ccore_u`; netlist stays / 14): C25, C25t
+  (`--tmg-ripup`), P77 → E77. Waiting for `results-cp38.tgz`; the best routed clk_core of R25/cp38 gives the bitstream.
+
 ### 0.2 Next, in order
-1. **cp37 results (was: cp35):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
+1. **cp37 R25 / cp38 results (was: cp35):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
    `bitstream.sh` first: its clock checks name `tclk_g` (renamed `tclk_buf` by tx-B) and need `b.tx1` >= 148.5,
    clk_core target 71.43 (tx-D changed that). Then a board package (make_bt.sh) and the **TV soak with the lite
    counters**: `jtag_sw/hdmi_status.py --diag --watch 2 --json` while mode A runs.
