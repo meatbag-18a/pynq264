@@ -11,7 +11,7 @@ board. You replace earlier sessions and have none of their context.
 2. **`docs/prompts/orchestrator-HANDOVER.md` §0** (the current state, what to do next, the tools and rules
    added; §0a is the 12-16 log) and **`docs/pnr-tips.md`** (how to place and route this design; §3.1 lists
    what the pinned toolchain does not time and the clock buffer ratings). §4 (timing and area knowledge, §4.2 "must not be undone") before any
-   RTL change; §3 for how a host package is made (cp22–cp25 scripts in rtl/h264/eval/handoff/ are the
+   RTL change; §3 for how a host package is made (make_cp33.sh–make_cp35.sh in rtl/h264/eval/handoff/ are the
    latest examples).
 3. Only as needed: docs/phases/07-results.md (newest subsections at the end and before "Area pass
    (agent C)": cp19–cp25), vendor/nextpnr.md (fork branches), PLAN.md §13 (decisions).
@@ -35,7 +35,7 @@ Longer: 1080p60 per-frame (Phase 11), quality (Phase 9), keyframe-every-frame id
   they don't re-explore the repo; review each result (commit, bench output, key numbers) before you
   record it, build on it, or repeat a figure. Say "the agent's figure" for what you have not re-run.
 - On the critical path: targeted benches first, full suites later in the background when the VM is
-  quiet. One heavy job at a time on the VM.
+  quiet. At most two heavy jobs at a time on the VM (build/heavy.sh).
 - Short status tables with ETAs when asked; plan-level decisions with a recommendation; settle small
   things yourself and say so. Quality first: no bitrate or IDR crutches to save cycles.
 - Heavy VM jobs through `build/heavy.sh` (two slots); briefs say so, and say never to hold a slot for a
