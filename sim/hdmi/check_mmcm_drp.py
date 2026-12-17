@@ -7,8 +7,9 @@ phase/delay) of CLKOUT0, CLKOUT1, CLKFBOUT and DIVCLK, the lock table and the lo
 
 The FASM of a design whose RX MMCM starts in that class (hdmi_rx_board: INIT_CLASS 0 -> A;
 mmcm_probe_top: A-D), optionally :BANDWIDTH (OPTIMIZED by default; the design's MMCM_BW):
-the loop filter is checked against that bandwidth's table. Exit status non-zero on any
-difference.
+the loop filter is checked against that bandwidth's table. A design with two MMCMs in the
+same class (TX_BUFIO: the RX MMCM at X178Y61 and the TX MMCM at X178Y113) picks one with
+@<tile substring>, e.g. A:LOW@X178Y113. Exit status non-zero on any difference.
 """
 import re
 import sys
@@ -29,11 +30,14 @@ def mmcms(fasm):
 
 
 def check(fasm, cls):
+    cls, _, tsel = cls.partition("@")
     cls, _, bw = cls.partition(":")
     bw = bw or "OPTIMIZED"
     name, rng, mult, d0, d1 = next(c for c in g.MMCM_CLASSES if c[0] == cls)
     want = {"CLKFBOUT": mult, "CLKOUT0": d0, "CLKOUT1": d1, "DIVCLK": 1}
     for tile, f in mmcms(fasm).items():
+        if tsel and tsel not in tile:
+            continue
         hl = f.get("CLKFBOUT_CLKOUT1_HIGH_TIME", 0) + f.get("CLKFBOUT_CLKOUT1_LOW_TIME", 0)
         if hl != mult or f.get("LKTABLE") != g.MMCM_LK[mult]:
             continue
