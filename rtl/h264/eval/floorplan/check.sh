@@ -5,11 +5,12 @@ P=$1; N=${2:-cp26_dsp}; O=build/floorplan/chk_${P}_$N; mkdir -p $O
 [ -f build/floorplan/clock.xdc ] || cp build/handoff/cp25/inputs/clock.xdc build/floorplan/clock.xdc  # cp25 P0 clocks
 ARGS=$(python3 rtl/h264/eval/floorplan/plan.py --args-all $P)   # the capture regions too (D93f has its own)
 source pynq/env.sh >/dev/null 2>&1
-exec flock build/todo_heavy.lock bash -c '
+BIN=${BIN:-build/nextpnr-cp25/obj/nextpnr-himbaechel}; DB=${DB:-build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin}   # cp35+: BIN=build/nextpnr-cp35/obj/nextpnr-himbaechel DB=...-dspsdf-bufr.bin
+exec build/heavy.sh bash -c '
 while [ $(awk "/MemAvailable/{print int(\$2/1024)}" /proc/meminfo) -lt 2048 ]; do timeout 30 tail -f /dev/null; done
 rm -f '$O'/labels.tsv
-nice -n 19 build/nextpnr-cp25/obj/nextpnr-himbaechel --json build/areafix/'$N'/top.json \
-  --chipdb build/chipdb/chipdb-xc7z020clg400-1-dspsdf.bin --device xc7z020clg400-1 --seed 1 \
+nice -n 19 '"$BIN"' --json build/areafix/'$N'/top.json \
+  --chipdb '"$DB"' --device xc7z020clg400-1 --seed 1 \
   -o xdc=build/floorplan/clock.xdc --freq 90.91 --placer-heap-beta 0.5 -o heap-patience=15 \
   '"$ARGS"' -o lut-density=0.72 -o carry-trim=on \
   --timing-allow-fail -o region-labels='$O'/labels.tsv --no-route > '$O'/pnr.log 2>&1 &

@@ -86,3 +86,8 @@ def _s3split(b):   # u_mbw/u_pk/u_arb x 119..b-1, u_cavlc/u_feed/u_sh x b..186, 
     return [(p, (119, 100, b - 1, 156)) if p in m3 else (p, (b, 100, 186, 156)) if p in c3 else (p, r)
             for p, r in PLANS['D93h']]
 PLANS['D93i'] = _s3split(141)
+# Plan D93j (2026-12-16): D93i + the BUFR-clocked TX logic of tx-D (agent, docs/phases/data/tx-D.md) in clock region
+# X1Y2 (CLB rows y 1-51) next to the HDMI OUT IOIs: tx_cdc (171 cells) and the TX clock controller's BUFR-side
+# flops (b.txc.tck.mm.bck., 15 of 17; the 2 others are the BUFIO/BUFR cells) at x 162-176, y 10-45; C's
+# b.txp.oreg_ stays at x 176, y 16-35 (inside it). Expect "171 of 171" / "15 of 17" in the region log.
+PLANS['D93j'] = PLANS['D93i'] + [('b.txc.cdc.', (162, 10, 176, 45)), ('b.txc.tck.mm.bck.', (162, 10, 176, 45))]
