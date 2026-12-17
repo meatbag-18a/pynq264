@@ -62,7 +62,7 @@ recipe). You cannot place or route the full design yourself.
   routability is density-limited, so keep it small (report synth.stat deltas). Don't touch the floorplan
   unless the change moves logic between regions (then a new plan `D93k` in `plans.py`, never edit `D93j`,
   and run `check.sh` + `audit.py`).
-- **Must not be undone**: `docs/prompts/orchestrator-HANDOVER.md` §4.2 (lines ~266–337) lists the copies,
+- **Must not be undone**: `docs/prompts/orchestrator-HANDOVER.md` §4.2 (lines ~383–455) lists the copies,
   stages and cuts that look removable but are not; in this area in particular the `s2_ipred` `lseq[0]`
   copies, `kpar` in LUT-RAM, `s2_inv` registered candidate set, `s2_ldc_rep` copies, `s2_quant` Qs/Db
   stages, `h264_coefbuf` registered `mi_ready`, the `p_mc` `sl` copies.
