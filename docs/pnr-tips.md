@@ -156,6 +156,12 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
     the full hdmi_diag's 320-bit JTAG register bank) pushed 72-246 capture cells outside in HeAP and two of
     three placements died on a carry chain of *unregioned* logic (`enc.regs.wr_ptr`, `enc.core.st_bits`) with
     no legal site. Keep the capture rectangle at y 0-99 (D93h+) and wide register banks out of it (DIAG = 2);
+  - **unregioned carry chains kill HeAP** (cp33 P1/P2, cp36 Pon, cp39 PR and PRr: "Unable to find legal placement"
+    for a CARRY4 of `enc.regs` / `enc.core` 32-bit counters after ~800M attempts, 50-85 min in): an unconstrained chain
+    may not take sites held by region cells and had no fallback. 74 such chains (214 CARRY4) in cp39_dsp. Fork
+    f631bdb2 (cp40-nextpnr) gives them the nearest-free-fit fallback; `--placer-heap-cell-placement-timeout 64` makes
+    it come after ~100M attempts. Regions for `enc.regs.`, `enc.core.u_wr.`, `u_cb.`, the core's top level are still
+    a TODO (audit B);
   - region prefixes match names exactly: name the cells (`keep`) and pick a prefix that can't also catch
     neighbours through net aliases (`b.txp.oreg_`, not `b.txp.`); check "N of N labelled cells constrained";
   - DSP/BRAM cells named `$flatten\a.\b.\…` (inferred multipliers) may get no label: `audit.py` section A.
@@ -225,6 +231,12 @@ yosys synth_xilinx -flatten -abc9  ->  nextpnr-himbaechel (our fork, xilinx uarc
   691 overused at iteration 27; cp29 E5: 0 at 34). Faster present-cost growth or no box budget did
   worse on the same placement (cp27: growth 2.0 → 2,762; 1.0 → 1,935; 0.5 without the box budget →
   2,935). `--router2-bb-budget-max N` (default 60) is the loosest box for a slack net.
+- **Slower growth + timing-driven rip-up is the current best** (cp37/cp38, plan D93j, cp36 Pof): growth 0.25 +
+  box budget routed in 95 iterations (R25: clk_core 73.17, clk_sys 125.99) where 0.5 diverged after 403 overused wires
+  (cp36 Eof) and 0.35 after 173 (cp37 R35); adding **`--tmg-ripup`** (cp38 C25t, 142 iterations, 57 min) gave clk_core
+  **77.38**, clk_sys 141.20, clk_px 174.67 on the same placement. Asking for faster clocks alone (XDC
+  `create_clock` on `b.mcore.ccore_u` / a shorter sysclk period) changed nothing: C25 = R25 and P77 = Pof bit for bit.
+  Use run.sh's stop rule `slow` (16 rising iterations, < 500 by 80, cap 250) with slow growth.
 - **parallel-nextpnr's router2 speed-ups** (defaults in our fork since 286bb6a6):
   `--router2-stale-skip pop --router2-partition-box pins --router2-partition-levels 2
   --router2-spec-batch 8` (~2.6× on cp23's congested state). `--threads 4` alone, 2 when several jobs

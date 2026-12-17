@@ -759,3 +759,9 @@ cell type 'BUFR_BUFR'"); artix7/virtex7 have it (byte-identical, sha256 26780572
   4ed0f189. Clean merge, author meatbag-18a, not pushed. Host binary: `build/nextpnr-cp35/build_host.sh` →
   `build/nextpnr-cp35/obj/nextpnr-himbaechel` (worktree `build/nextpnr-cp35/src`); with
   `chipdb-xc7z020clg400-1-dspsdf-bufr.bin`, for cp35. The main repo still pins 4ed0f189 until cp35 routes.
+- **Branch `cp40-nextpnr`** (2026-12-17, from `cp35-nextpnr` 71f9a5cf; not pushed): f631bdb2 `placer_heap`: an
+  unregioned cluster (a carry chain of logic with no soft region) that runs out of strict-legaliser attempts takes the
+  nearest free fit (`place_outside_region`, as a region's cell does) instead of ending the run with "Unable to find
+  legal placement" (cp33 P1/P2, cp36 Pon, cp39 PR/PRr). Runs only where that error was: a design that legalises is
+  unchanged; reported as a warning "Cluster ... (no region) placed at the nearest free fit". Worktree
+  `build/nextpnr-cp40/src`, host binary `build/nextpnr-cp40/build_host.sh` → `build/nextpnr-cp40/obj/`, for cp40.

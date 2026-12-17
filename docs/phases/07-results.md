@@ -2647,6 +2647,35 @@ netlist `build/areafix/cp39_dsp` (9b265f7; the agent's `cp38r_dsp` has the ident
 `b.mcore.ccore_u`; the PLL stays / 14) and **clk_sys at 133.33** (sysclk 7.5 ns; runs 125). Board package **bt39**
 = cp37 R25's bitstream (1486f85d…) + bt38's pump.
 
+### cp38 / cp39 results: C25t routed with margin (bitstream, bt40); cp39 did not place (host, 2026-12-17 ~07:45)
+**cp38** (cp36's netlist; clk_core timed at 76.92, clk_sys at 133.33; `build/results-cp38/`):
+
+| job | iterations | clk_core | clk_sys | clk_px | aclk | b.tx1 |
+|---|---|---|---|---|---|---|
+| C25 (R25 again) | 95 | 73.17 | 125.99 | 154.23 | 99.00 | 245.70 |
+| **C25t** (+ `--tmg-ripup`) | 142 | **77.38** | **141.20** | 174.67 | 96.78 | 245.70 |
+| P77 → E77 | 95 | 73.17 | 125.99 | 154.23 | 99.00 | 245.70 |
+
+C25 is R25 bit for bit and P77 is Pof (after placement 80.55 / 204.79 / 141.32 / 102.89, as Pof): the tighter
+targets alone changed nothing; timing-driven rip-up made all the difference. **Bitstream from C25t**:
+`build/bit/results-cp38-C25t/mode_a_top.bit` (e361cce4…), all clocks pass against the real targets; checked in the
+placement and the FASM: msys PLL ×8 (VCO 1000), CLKOUT1 / 14 = **71.43 MHz** clk_core, CLKOUT0 / 5 = 200 MHz;
+clk_sys is the board's 125 MHz oscillator (BUFG). The netlist (cp36_dsp, synthesised 12-16 21:26) has every HDMI
+fix: drop-out fixes F1–F3/F5 (547ddd4, 0314962), input range (b2eafb6), TX clean-up PLL (48ac034), OREG (d3389ba),
+DIAG lite (963d8f6), HDMI OUT on BUFIO/BUFR (84f494b); nothing outside rtl/h264 changed since. Board package
+**bt40** (`bt40.tgz` a93f23c6…, pump 5a291411 = bt38's).
+
+**cp39** (the retimed netlist, 9b265f7): **PR and PRr both died in HeAP** (iterations 22 and 15, 54 and 86 min):
+"Unable to find legal placement" for a CARRY4 of `enc.core.st_bits` (PRr) / `enc.core.s1f_wp` (PR); ER/ERr never ran.
+The same failure as cp36 Pon (`enc.regs.wr_ptr`) and cp33 P1/P2: carry chains of logic with **no floorplan region**
+(74 chains, 214 CARRY4 in cp39_dsp; the long ones are `enc.regs` c_frames/c_drop/c_axi/c_aborts/wr_ptr,
+`enc.core` st_cycles/st_bits, 8 CARRY4 each; `u_wr.wr_req_addr`, `rd_req_addr` 7) may not take sites held by region
+cells, and the strict legaliser had no fallback for them. Pof (seed 1, cp36's netlist) got through by luck.
+
+**cp40** (`make_cp40.sh`): fork branch `cp40-nextpnr` f631bdb2 (the fallback; vendor/nextpnr.md), host binary
+`build/nextpnr-cp40/obj`, `--placer-heap-cell-placement-timeout 64`; netlist cp39_dsp; every route growth 0.25 +
+box budget + `--tmg-ripup` (rule slow); PA (seed 1), PB (`-r`), PC (`-r`, lut-density 0.70); clocks timed as cp38.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink
