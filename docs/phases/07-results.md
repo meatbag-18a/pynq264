@@ -2629,6 +2629,24 @@ derived 71.43 with it, `b.clk_core` is timed at **76.92** (1000 / 13), the other
 The netlist PLL stays / 14. Jobs: C25 (R25 at 76.92), C25t (+ `--tmg-ripup`), P77 → E77 (Pof's settings placed at
 76.92, routed as C25).
 
+### cp38r: the s2_ipred → s2_xform ready loop registered; cp38 / cp39 packages (VM, 2026-12-17)
+Agent (brief `docs/prompts/agent-cp38-ready-retime.md`, report `docs/phases/data/cp38-ready-retime.md`), commit
+**9b265f7**: s2_fwd's room test is a register `rdy_r` computed one clock ahead (exact, SIM-checked every cycle); the
+core instantiates s2_xform with `SLOT_CHECK=0` (s2_ipred never issues into an owned slot; SIM-checked), so `x_ready`
+is one flop. Gates (agent's figures; the regression summary re-read by main): s2_xform 6/6, s2_broken 12/12 variants
+caught (new RDY), s2_ipred/intra 5/5 + 5/5, ipred_broken all caught (PACC variant needs -DPACC_DSP), core 9/9,
+`regress.py --quick --profile new --ab` **54/54, NAL bytes, recon and cycles identical**. Netlist: −168 LUT, −47 FF,
+DSP/BRAM equal; wsta: the ready loop's endpoints 2.7 → 1.6 ns, `u_mc.lm` address 3.79 → 3.96 ns (picker logic inside
+u_ip, unchanged RTL; abc9 noise, no control synth). Same-shape sibling left: `p_recwr` `rec_ready` → s2_ipred → s2_xform
+(3.0-3.4 ns in wsta).
+
+Packages: **cp38** (`NO_RETIME=1 make_cp38.sh`, sha256 df16831e…; first build kept as `cp38a`): cp36's netlist, C25,
+C25t (`--tmg-ripup`), P77 → E77. **cp39** (`make_cp39.sh`, 51a35258…, built before the gates by the user's choice):
+netlist `build/areafix/cp39_dsp` (9b265f7; the agent's `cp38r_dsp` has the identical synth.stat and wsta), PR → ER
+(Pof's settings) and PRr → ERr (`-r`). Both time **clk_core at 76.92** (`create_clock -period 13.000` on
+`b.mcore.ccore_u`; the PLL stays / 14) and **clk_sys at 133.33** (sysclk 7.5 ns; runs 125). Board package **bt39**
+= cp37 R25's bitstream (1486f85d…) + bt38's pump.
+
 ### Area pass (agent C), 2026-12-13
 
 Real-top breakdown (m5 netlist 5b32de4, LUTs attributed to source files through net names and sink

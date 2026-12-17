@@ -68,8 +68,9 @@ running processes (`pgrep -af nextpnr`, each one's cwd: other projects share the
 - **01:35: cp39 built BEFORE the agent's gates** (user: "assume the bench will pass"): agent commit 9b265f7 (s2_fwd
   `in_ready` a register one clock ahead, exact; core `SLOT_CHECK=0`), synthesised by main into
   `build/areafix/cp39_dsp` (-168 LUT, -47 FF; check.sh/audit.py as cp36_dsp's), `make_cp39.sh`, `cp39.tgz` sha256
-  51a35258…: PR → ER (Pof's settings, seed 1) and PRr → ERr (`-r`), both timed 76.92 / 133.33. **Read the agent's
-  gate results (`docs/phases/data/cp38-ready-retime.md`) before making a bitstream from cp39.**
+  51a35258…: PR → ER (Pof's settings, seed 1) and PRr → ERr (`-r`), both timed 76.92 / 133.33. The agent's gates then
+  **all passed on 9b265f7** (54/54 identical incl. cycles; 07-results "cp38r"): cp39 stands. Sibling left: `p_recwr`
+  `rec_ready` → s2_ipred → s2_xform (fix only if a route shows it).
 
 ### 0.2 Next, in order
 1. **cp37 R25 / cp38 results (was: cp35):** compare Eon vs Eof (clocks per the collect.sh table, convergence, bram-place's effect);
