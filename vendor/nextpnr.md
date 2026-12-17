@@ -744,7 +744,7 @@ The xc7z020 lacked `zynq7/site_type_BUFR.json`, so BUFR sites had no placeable b
 cell type 'BUFR_BUFR'"); artix7/virtex7 have it (byte-identical, sha256 26780572…74a2).
 - **meta fork:** `https://github.com/meatbag-18a/nextpnr-xilinx-meta` (made by the user, 2026-12-16). Branch
   `zynq7-bufr` = e87f1b16 + da0d3e6 (the file copied from artix7, unchanged). Local remote `meatbag` in the nested
-  checkout; **not pushed yet** (push needs the user's OK).
+  checkout (fetch https, push ssh). **Pushed 2026-12-16** (user's OK): `zynq7-bufr` → da0d3e60 on the fork.
 - **nextpnr fork:** branch `zynq7-bufr` = 4ed0f189 + 4701144c (meta gitlink → da0d3e6) + 2d54c9b5 (`.gitmodules`
   url → the meatbag-18a meta fork). Not pushed, not pinned: the main repo still pins 4ed0f189.
 - **chipdb:** `build/chipdb/chipdb-xc7z020clg400-1-dspsdf-bufr.bin` (sha256 437d54ff…): the dspsdf recipe plus
