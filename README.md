@@ -1,6 +1,6 @@
-# fpga-video-mirror
+# Pynq264
 
-HDMI video mirror on a **PYNQ-Z1** (Zynq XC7Z020):
+Pynq264 is a 1080p60 HDMI passthrough and H.264 video capture bitstream designed for a **PYNQ-Z1** (Zynq XC7Z020) FPGA development board. Features include:
 
 - **1080p60 HDMI passthrough**, bit-exact, audio included.
 - **Two capture modes**, streamed over Gigabit Ethernet:
@@ -54,9 +54,9 @@ the 32 groups (v0.1: 23). The four it doesn't would need 809–1,562 Mb/s, far
 above the 240 Mb/s cap. Within the cap (at most 490 bits/MB at 1080p60) both
 cores average ~130 cycles/MB (64 MHz), and the worst group needs 67 MHz:
 v0.2's gain is on dense frames, which means the large IDR frames and 1080p30
-at high rates (up to ~980 bits/MB). For comparison, the original hardh264
+at high rates (up to ~980 bits/MB). For comparison, **the original hardh264
 (2008) needed ~860–1,400 cycles/MB and could not reach 1080p30 with one
-core.
+core.**
 
 **A few of the tricks that got it there:**
 
